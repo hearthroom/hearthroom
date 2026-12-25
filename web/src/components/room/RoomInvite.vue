@@ -56,7 +56,6 @@ function share() {
     </div>
     <p v-if="copyFailed" class="notice" role="alert">{{ $t("rooms.invite.copyFailed") }}</p>
     <button v-if="canShare" type="button" class="btn btn--lg" data-testid="room-share" @click="share">{{ $t("rooms.invite.share") }}</button>
-    <p class="subtle">{{ $t("rooms.invite.expire") }}</p>
   </template>
 </template>
 

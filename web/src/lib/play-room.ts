@@ -44,9 +44,6 @@ export interface RoomSocketDeps {
 /** 畫布現在裝著哪一份內容；沒有 workshopHash＝說不準。 */
 export interface LoadedPage { workshopHash?: string; assetVersion?: number }
 
-/** 房間結束後保留聊天供檢舉的時數；跟房間服務的 ROOM_KEEP_MS 同一個數字。 */
-const KEEP_HOURS = 24;
-
 /** 房間要的那一版卡片（GET /v1/rooms/:code/card），只有房裡的人讀得到。 */
 export interface RoomCard { cardNumber: string; roleId: string; version: string; name: string }
 export async function fetchRoomCard(code: string, token: string): Promise<RoomCard> {
@@ -62,7 +59,7 @@ export function roomCodeOf(raw: unknown): string | null {
 /** 平台面板露出來的方法（RoomPanels.vue）。 */
 export interface RoomPanelsRef {
   open(panel: RoomPanelName, memberId?: string | null): boolean;
-  confirmStart(retentionHours?: number | null, extensions?: readonly RoomExtension[]): Promise<boolean>;
+  confirmStart(extensions?: readonly RoomExtension[]): Promise<boolean>;
   showRestricted(until: number): void;
   showWithdrawn(): void;
 }
@@ -150,7 +147,7 @@ export function createPlayRoom(gate: RoomGate) {
             skew = frame.now - Date.now();
             const { code } = frame.info;
             // 房間裡還不能存檔，不請玩家存
-            state.value = { code, url: page?.link(code) ?? null, cardName: page?.cardName ?? "", hasSaves: false, retentionHours: KEEP_HOURS, info: frame.info, members: frame.members, leadId: frame.lead.id };
+            state.value = { code, url: page?.link(code) ?? null, cardName: page?.cardName ?? "", hasSaves: false, info: frame.info, members: frame.members, leadId: frame.lead.id };
           } else if (frame.t === "room") set({ info: frame.info, members: frame.members });
           else if (frame.t === "lead") set({ leadId: frame.lead.id });
           else if (frame.t === "end") {
@@ -207,7 +204,7 @@ export function createPlayRoom(gate: RoomGate) {
         wanted.value = true;
         if ("create" in request) {
           const { extensions } = await call<{ extensions: RoomExtension[] }>(`/rooms/extensions?card=${encodeURIComponent(at.number)}`);
-          if (!(await (await panel()).confirmStart(KEEP_HOURS, extensions))) throw failure("UNAUTHORIZED");
+          if (!(await (await panel()).confirmStart(extensions))) throw failure("UNAUTHORIZED");
         }
         const mine = (opens += 1);
         let left = false;

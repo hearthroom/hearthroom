@@ -919,7 +919,7 @@ async function resolveCardForNewRoom(
 }
 
 /**
- * 供開房前確認畫面（`confirmStart(retentionHours, extensions)`）讀取「房主當下啟用的擴充清單」。
+ * 供開房前確認畫面（`confirmStart(extensions)`）讀取「房主當下啟用的擴充清單」。
  */
 export async function previewHostRoomExtensions(
   env: Env,

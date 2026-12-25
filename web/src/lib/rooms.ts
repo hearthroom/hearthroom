@@ -41,8 +41,6 @@ export interface RoomPanelState {
   hasSaves: boolean;
   info: RoomPanelInfo;
   members: readonly RoomPanelMember[];
-  /** 房間結束後幾小時刪掉聊天；還不知道就不寫時數。 */
-  retentionHours?: number | null;
   /** 現任主控者。停住時是空著的，或是還沒回來的那一位。 */
   leadId: string | null;
 }
@@ -59,9 +57,8 @@ export interface RoomPanelHost {
   takeover(memberId: string): Promise<unknown>;
 }
 
-/** 全員離線幾分鐘、開房最多幾小時就結束（D-20261225-11）。 */
-export const ROOM_IDLE_MINUTES = 30;
-export const ROOM_MAX_HOURS = 24;
+/** 房間結束後聊天留幾小時供檢舉；跟房間服務的 ROOM_KEEP_MS 同一個數字，隱私頁照它寫。 */
+export const ROOM_KEEP_HOURS = 24;
 
 /** 玩家在房間裡點了某一句話才打開面板時，帶著那句話。 */
 export interface RoomAnchor { seq: number; text: string }
@@ -248,7 +245,6 @@ export type RoomInvite =
       memberCount: number;
       seatsLeft: number;
       canSpectate: boolean;
-      retentionHours?: number | null;
       /** 沒有就不提。有一個不能用就不能加入：全房要用同一組。 */
       extensions?: readonly RoomExtension[];
       self: { name: string; avatarUrl: string };

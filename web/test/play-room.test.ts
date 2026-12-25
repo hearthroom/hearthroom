@@ -51,7 +51,7 @@ describe("開房", () => {
     const { room, open, page, panels, tell } = rig();
     await open(create);
     expect(asked).toEqual([{ path: "/rooms/extensions?card=7", body: undefined }, { path: "/rooms", body: { card: "7", options: { capacity: 4 }, page: { roleId: "role", workshopHash: "h", assetVersion: 3 } } }]);
-    expect(panels.confirmStart).toHaveBeenCalledWith(24, []);
+    expect(panels.confirmStart).toHaveBeenCalledWith([]);
     expect([page.mark.mock.calls, page.load.mock.calls.length]).toEqual([[[CODE]], 0]);
     tell(sync(CODE));
     expect(room.host.state).toMatchObject({ code: CODE, url: `https://site.test/r/${CODE}`, cardName: "狼人殺", leadId: "a", hasSaves: false });

@@ -119,7 +119,7 @@ describe("遊戲停住時誰能接手", () => {
   it("停住時自己出現，有人接手就收掉", async () => {
     const { host, calls } = fakeHost(room("yu", paused));
     await mount(RoomPanels, { host });
-    expect(byId("room-paused")!.textContent).toContain("遊戲停住了");
+    expect(byId("room-paused")!.textContent).toContain("遊戲暫停中");
     await click("room-pick");
     await click([...document.querySelectorAll<HTMLElement>(".room-row")].find((r) => r.textContent!.includes("阿凱"))!);
     expect(calls).toEqual([["takeover", "kai"]]);
@@ -134,7 +134,7 @@ describe("遊戲停住時誰能接手", () => {
     await mount(RoomPanels, { host });
     await click("room-pick");
     await click([...document.querySelectorAll<HTMLElement>(".room-row")].find((r) => r.textContent!.includes("阿凱"))!);
-    expect(text()).toContain("阿凱現在不在，請選別人");
+    expect(text()).toContain("阿凱已離線，請選其他人");
   });
   it("房主其實還在：說明等房主選，按鈕還在", async () => {
     const { host, fail } = fakeHost(room("kai", paused));
@@ -165,12 +165,12 @@ describe("卡片不能再玩，房間要結束了", () => {
     expect(byId("room-closing")).toBeNull();
     host.state = closing();
     await flush();
-    expect(bar()).toMatch(/^這張卡現在不能玩了，房間將在 (60|59) 秒後結束，要留的進度請先存檔。$/);
+    expect(bar()).toMatch(/^這張卡已停止開放，房間將在 (60|59) 秒後結束，請先存檔。$/);
   });
   it("沒有存檔的卡不提存檔", async () => {
     const { host } = fakeHost(closing("kai", { hasSaves: false }));
     await mount(RoomPanels, { host });
-    expect(bar()).toMatch(/^這張卡現在不能玩了，房間將在 (60|59) 秒後結束。$/);
+    expect(bar()).toMatch(/^這張卡已停止開放，房間將在 (60|59) 秒後結束。$/);
     // 倒數途中卡片第一次寫了存檔
     host.state = { ...host.state!, hasSaves: true };
     await flush();
@@ -223,7 +223,7 @@ describe("卡片不能再玩，房間要結束了", () => {
     await click("room-closing-hide");
     host.state = null; panels.value.showWithdrawn();
     await flush();
-    expect(bar()).toBe("房間已結束，這張卡現在不能玩了。");
+    expect(bar()).toBe("房間已結束，這張卡已停止開放。");
     await click("room-closing-dismiss");
     expect(byId("room-closing")).toBeNull();
     panels.value.showWithdrawn(); await flush();
@@ -250,14 +250,14 @@ describe("卡片不能再玩，房間要結束了", () => {
     await mount(RoomPanels, { host });
     host.state = null;
     await flush();
-    expect(text()).not.toContain("不能玩了");
+    expect(text()).not.toContain("停止開放");
   });
   it("遊戲這時停住：兩條都在，還是能接手", async () => {
     const { host, calls } = fakeHost(room("kai", { closingAt: Date.now() + 60_000, leadPaused: true, presence: "lead" }));
     await mount(RoomPanels, { host });
     expect(byId("room-closing")).not.toBeNull();
     // 房間快沒了，不能再說進度都還在
-    expect(byId("room-paused")!.textContent).not.toContain("進度都還在");
+    expect(byId("room-paused")!.textContent).not.toContain("就能繼續");
     await click("room-takeover-self");
     expect(calls).toEqual([["takeover", "kai"]]);
   });
@@ -267,7 +267,7 @@ describe("卡片不能再玩，房間要結束了", () => {
     panels.value.open("invite"); await flush();
     expect(byId("room-link")).toBeNull();
     expect(byId("room-unlock")).toBeNull();
-    expect(text()).toContain("朋友打開連結也進不來");
+    expect(text()).toContain("朋友打開連結也無法加入");
     panels.value.open("members"); await flush();
     expect(byId("room-invite")).toBeNull();
     expect(byId("room-lock")).toBeNull();
@@ -328,31 +328,22 @@ describe("成員與房主的動作", () => {
     await click("room-unlock");
     expect(calls).toEqual([["setLocked", false]]);
   });
-  it("第一次開房看須知；看過就不再問，取消不算看過", async () => {
+  // 房間須知整塊拿掉（owner 12-26）：沒有東西要選就不問
+  it("開房：沒有開擴充就直接開；有開才列出來問一次", async () => {
     const { host } = fakeHost(null);
     const panels = await mount(RoomPanels, { host });
-    let asked: Promise<boolean> = panels.value.confirmStart();
-    await flush();
-    expect(text()).toContain("那個人有辦法看到隱藏的內容");
-    expect(text()).not.toMatch(/結束 \d+ 小時後刪除/);
-    expect(text()).not.toContain("擴充");
-    await click(button("取消"));
-    expect(await asked).toBe(false);
-    asked = panels.value.confirmStart(24, packs);
-    await flush();
-    expect(text()).toContain("結束 24 小時後刪除");
-    expect(text()).toContain("這間房會用你開啟的 2 個擴充");
-    await click("room-start");
-    expect(await asked).toBe(true);
     expect(await panels.value.confirmStart()).toBe(true);
     expect(byId("room-panel")).toBeNull();
-    // 有開擴充：每次開房都列出來，但不再重念整份須知
-    asked = panels.value.confirmStart(24, packs);
+    let asked: Promise<boolean> = panels.value.confirmStart(packs);
     await flush();
+    expect(text()).toContain("房間會使用你開啟的 2 個擴充");
     expect([...byId("room-extensions")!.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["雪山莊", "新身分包"]);
-    expect(text()).not.toContain("那個人有辦法看到隱藏的內容");
     await click(button("取消"));
     expect(await asked).toBe(false);
+    asked = panels.value.confirmStart(packs);
+    await flush();
+    await click("room-start");
+    expect(await asked).toBe(true);
   });
   it("被處分的人開房：說到什麼時候，不說誰檢舉；沒在房間裡也看得到", async () => {
     const { host } = fakeHost(room("yu"));
@@ -360,8 +351,8 @@ describe("成員與房主的動作", () => {
     const panels = await mount(RoomPanels, { host });
     panels.value.showRestricted(new Date(2026, 11, 25, 21, 30).getTime());
     await flush();
-    expect(text()).toContain("你暫時不能進聯機房間");
-    expect(text()).toMatch(/2026.*12.*25.*9:30 後就能再進來/);
+    expect(text()).toContain("暫時無法使用多人房間");
+    expect(text()).toMatch(/2026.*12.*25.*9:30 後就能使用/);
     expect(text()).not.toContain("檢舉");
     await click("restricted-ok");
     expect(byId("room-panel")).toBeNull();
@@ -386,7 +377,7 @@ describe("檢舉", () => {
     await pick("abuse");
     await click("report-send");
     expect(requests.find((r) => r.method === "POST")!.body).toMatchObject({ targetMemberId: "mi", anchorSeq: 12, reason: "abuse", note: "" });
-    expect(text()).toContain("收到了");
+    expect(text()).toContain("檢舉已送出");
     await click("report-block");
     expect(text()).toContain("封鎖米糰？");
   });
@@ -401,7 +392,7 @@ describe("檢舉", () => {
     await pick("abuse");
     await click("report-send");
     expect(text()).toContain("這次沒有送出");
-    expect(text()).not.toContain("收到了");
+    expect(text()).not.toContain("檢舉已送出");
   });
   it("「其他」要寫說明才能送", async () => {
     await openReport();
@@ -432,7 +423,7 @@ describe("檢舉", () => {
     expect(document.querySelector("[data-testid=room-panel] .btn--primary")).toBeNull();
     await click("report-replace");
     expect(requests.at(-1)!.body.replaceReportId).toBe("r1");
-    expect(text()).toContain("收到了");
+    expect(text()).toContain("檢舉已送出");
   });
   it("滿三次但沒有最早那份的資料：只說先前的都在", async () => {
     replies[POST] = { status: 409, body: { error: "room_report_snippet_limit" } };
@@ -440,7 +431,7 @@ describe("檢舉", () => {
     await pick("spam");
     await click("report-send");
     expect(byId("report-replace")).toBeNull();
-    expect(text()).toContain("先前送出的檢舉都在");
+    expect(text()).toContain("管理員會一起處理先前送出的檢舉");
   });
   it("房間結束時檢舉畫面留著，其餘面板關掉", async () => {
     const host = await openReport();
@@ -475,10 +466,10 @@ describe("封鎖", () => {
     replies["POST /me/blocks"] = () => ({ status: 201, body: { blocked: true, roomSynced: synced } });
     await openBlock();
     expect(requests.at(-1)!.body).toMatchObject({ roomCode: "K7WM2QHX4T", targetMemberId: "mi", nickname: "米糰", cardName: "狼人殺" });
-    expect(text()).toContain("這一局還看得到米糰說的話");
+    expect(text()).toContain("這一局仍會顯示米糰的訊息");
     synced = true;
     await click(button("再試一次"));
-    expect(text()).not.toContain("這一局還看得到");
+    expect(text()).not.toContain("這一局仍會顯示");
     expect(text()).toContain("已封鎖米糰");
   });
   it("名單滿了給得出路", async () => {
@@ -528,11 +519,11 @@ describe("我的投訴", () => {
 describe("邀請頁", () => {
   const invited: RoomInvite = { kind: "open", cardName: "狼人殺", coverUrl: null, hostName: "小羽", members: [{ name: "小羽", avatarUrl: "" }], memberCount: 3, seatsLeft: 3, canSpectate: true, self: { name: "阿凱", avatarUrl: "" } };
   const page = (invite: RoomInvite, enter = vi.fn(async () => {})) => { const load = vi.fn(async () => invite); return mount(RoomInvitePage, { code: "K7WM2QHX4T", source: { load, enter } }).then(() => ({ load, enter })); };
-  it("加入前看得到須知與自己的名字", async () => {
-    const { enter } = await page({ ...invited, retentionHours: 24 });
+  it("加入前看得到自己會用的名字，不念房間怎麼運作", async () => {
+    const { enter } = await page(invited);
     expect(text()).toContain("小羽邀你玩《狼人殺》");
-    expect(text()).toContain("你會以「阿凱」的名字進入");
-    expect(text()).toContain("結束 24 小時後刪除");
+    expect(text()).toContain("你會以「阿凱」的名字加入");
+    expect(text()).not.toMatch(/裝置|刪除|小時/);
     await click("room-join");
     expect(enter).toHaveBeenCalledWith("K7WM2QHX4T", { spectator: false });
   });
@@ -541,13 +532,13 @@ describe("邀請頁", () => {
     expect(text()).not.toContain("擴充");
     app!.unmount(); document.body.innerHTML = "";
     await page({ ...invited, extensions: packs });
-    expect(text()).toContain("這間房使用房主的 2 個擴充");
+    expect(text()).toContain("房間會使用房主的 2 個擴充");
     expect(text()).toContain("新身分包");
     expect(byId("room-join")).not.toBeNull();
   });
   it("有一個擴充不能用：進房前說是哪一個，加入與觀戰都收起", async () => {
     await page({ ...invited, extensions: [packs[0], { ...packs[1], usable: false }] });
-    expect(byId("room-ext-blocked")!.textContent).toBe("你不能使用「新身分包」，所以不能加入這間房。可以請小羽關掉後重新開一間。");
+    expect(byId("room-ext-blocked")!.textContent).toBe("你無法使用「新身分包」，所以不能加入。可以請小羽關閉後重新開房間。");
     expect(byId("room-join")).toBeNull(); expect(byId("room-watch")).toBeNull();
   });
   it("看頁面時被處分：按加入後換成說明，看得到結束時間，不能再按加入", async () => {
@@ -555,8 +546,8 @@ describe("邀請頁", () => {
     await mount(RoomInvitePage, { code: "K7WM2QHX4T", source: { load, enter: async () => { throw Object.assign(new Error(), { code: "NOT_ALLOWED" }); } } });
     load.mockResolvedValue({ kind: "restricted", until: new Date(2026, 11, 25, 21, 30).getTime() });
     await click("room-join");
-    expect(text()).toContain("你暫時不能進聯機房間");
-    expect(text()).toMatch(/9:30 後就能再進來/);
+    expect(text()).toContain("暫時無法使用多人房間");
+    expect(text()).toMatch(/9:30 後就能使用/);
     expect(byId("room-join")).toBeNull();
   });
   it("進不去、重讀後又說進得去：要說這次沒有加入", async () => {
@@ -574,7 +565,7 @@ describe("邀請頁", () => {
     await click("room-join");
     expect(load).toHaveBeenCalledTimes(2);
   });
-  it.each([[{ kind: "adult" }, "這是成人內容"], [{ kind: "region" }, "暫不提供"], [{ kind: "card_closed" }, "你目前不能玩這張卡"], [{ kind: "unavailable" }, "這個房間進不去了"]] as [RoomInvite, string][])("%o 不寫卡名與邀請的人", async (invite, title) => {
+  it.each([[{ kind: "adult" }, "這是成人內容"], [{ kind: "region" }, "暫不提供"], [{ kind: "card_closed" }, "無法加入這個房間"], [{ kind: "unavailable" }, "無法加入這個房間"]] as [RoomInvite, string][])("%o 不寫卡名與邀請的人", async (invite, title) => {
     await page(invite);
     expect(text()).toContain(title);
     expect(text()).not.toMatch(/狼人殺|小羽/);

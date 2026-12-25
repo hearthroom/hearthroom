@@ -2,7 +2,7 @@
 /**
  * 房間邀請頁（/r/:code）：朋友點連結後看到的第一頁。
  *
- * 進房前一定看得到房間須知（RoomNotes）與會用什麼名字進去。小手機放不下時縮的是封面，須知不縮。
+ * 進房前一定看得到會用什麼名字進去。小手機放不下時縮的是封面，文字與按鈕不縮。
  * 進不去的原因只在資格上說清楚（成人內容、地區、這張卡沒有開放），房間那一側一律同一句，不說是哪一種。
  * 看不到內容的三種畫面都不寫卡名、封面與房裡有誰。
  */
@@ -12,7 +12,6 @@ import { RouterLink } from "vue-router";
 import AdultGate from "@/components/AdultGate.vue";
 import RegionUnavailable from "@/components/RegionUnavailable.vue";
 import RoomExtensions from "@/components/room/RoomExtensions.vue";
-import RoomNotes from "@/components/room/RoomNotes.vue";
 import { hueFrom } from "@/lib/format";
 import { useRoomsMessages } from "@/lib/games-messages";
 import { pageTitle } from "@/lib/i18n";
@@ -34,7 +33,7 @@ const loading = ref(false);
 const entering = ref(false);
 const enterFailed = ref(false);
 let generation = 0;
-// 桌寵會壓到須知；進房前一定要看得到的字不能被擋
+// 桌寵會壓到加入的按鈕
 onMounted(() => { pageAway.value++; });
 onBeforeUnmount(() => { pageAway.value--; });
 
@@ -106,7 +105,6 @@ async function enter(spectator: boolean) {
         <p v-if="!blocked.length && (open.seatsLeft > 0 || open.canSpectate)" class="room-invite__self">{{ $t("rooms.page.as", { name: open.self.name }) }}</p>
         <RoomExtensions :items="extensions" />
         <p v-if="blocked.length" class="notice" role="status" data-testid="room-ext-blocked">{{ $t("rooms.extensions.blocked", { names: blockedNames, host: open.hostName }, blocked.length) }}</p>
-        <RoomNotes v-else class="room-invite__notes" :retention-hours="open.retentionHours" />
         <p v-if="enterFailed" class="notice notice--error" role="alert">{{ $t("rooms.page.joinFailed") }}</p>
         <div v-if="blocked.length" class="room-invite__actions"><RouterLink class="btn btn--primary btn--lg" :to="lp('/')">{{ $t("notFound.back") }}</RouterLink></div>
         <div v-else class="room-invite__actions">
