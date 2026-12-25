@@ -91,6 +91,9 @@
       "model.get",
       "on",
       "role.get",
+      "room.ai.run",
+      "room.ai.running",
+      "room.ai.status",
       "room.connection",
       "room.create",
       "room.data.get",
@@ -216,7 +219,8 @@
       "room.data.write",
       "room.lead.claim",
       "room.lead.release",
-      "room.lead.pass"
+      "room.lead.pass",
+      "room.ai.run"
     ],
     "notProvided": [
       "sdk.off",
@@ -797,7 +801,9 @@
           "data",
           "at",
           "by?",
-          "muted?"
+          "muted?",
+          "ai?",
+          "redo?"
         ],
         "room:data": [
           "key",
@@ -813,6 +819,11 @@
         "room:end": [
           "reason",
           "next?"
+        ],
+        "room:ai": [
+          "status",
+          "running",
+          "ended?"
         ]
       },
       "endReasons": [
@@ -856,7 +867,11 @@
         ],
         "LIMIT_REACHED": [
           "maxKeys",
-          "maxBytes"
+          "maxBytes",
+          "reason?"
+        ],
+        "AI_UNAVAILABLE": [
+          "status"
         ]
       },
       "errors": [
@@ -874,9 +889,44 @@
         "VERSION_MISMATCH",
         "NOT_IN_ROOM",
         "NOT_ALLOWED",
-        "CONTENT_BLOCKED"
+        "CONTENT_BLOCKED",
+        "AI_UNAVAILABLE",
+        "PAUSED",
+        "BUSY"
       ],
-      "accountIds": "never exposed; member ids are valid only inside this room"
+      "accountIds": "never exposed; member ids are valid only inside this room",
+      "ai": {
+        "capability": "capabilities().roomAi",
+        "withoutHost": "NOT_SUPPORTED",
+        "caller": "the lead only",
+        "statuses": [
+          "ready",
+          "needs_payer",
+          "payer_short",
+          "card_unavailable",
+          "off"
+        ],
+        "stepMaxLength": 128,
+        "retryMaxLength": 64,
+        "returns": [
+          "status",
+          "text",
+          "toolCall?",
+          "reason?",
+          "reasonCode?",
+          "reused",
+          "sameInput"
+        ],
+        "sameStep": "the same context, instance, source, step and retry returns the same reply and is charged once per room, also after a reload or a new lead; sameInput is false when vars differ. Put the round in step when one room plays several rounds",
+        "retry": "a new reply for a step that already has one: the seq of a redo message, or any text when the lead taps",
+        "redo": "room.send({ redo: { context, instance, source, step } }) asks the lead to redo that step; only inside a tap, otherwise UNAUTHORIZED; sent to the lead unless to says otherwise",
+        "freeRetriesPerStep": "retries not confirmed as a tap by the paying player are limited; past the limit LIMIT_REACHED with data.reason retries",
+        "message": "a finished reply is also a kept room message with from null and ai { context, instance, source, step, retry, status, toolCall? }; cards cannot make one",
+        "visibility": "replies, running and ended reach only the lead and the members in to; everyone else sees only status",
+        "paused": "PAUSED means nobody is playing; the lead gets room:ai when someone is back, then call again with the same step",
+        "failed": "status failed resolves, is not charged and leaves no message; call again with the same step",
+        "panel": "room.open('payment') opens the platform payment panel; only inside a tap"
+      }
     },
     "stage": {
       "modes": [
@@ -1003,7 +1053,8 @@
     "VERSION_MISMATCH",
     "NOT_IN_ROOM",
     "NOT_ALLOWED",
-    "CONTENT_BLOCKED"
+    "CONTENT_BLOCKED",
+    "AI_UNAVAILABLE"
   ],
   "events": {
     "names": [
@@ -1028,7 +1079,8 @@
       "room:message",
       "room:data",
       "room:lead",
-      "room:end"
+      "room:end",
+      "room:ai"
     ],
     "replayedToLateSubscribers": [
       "message:mount",
@@ -1941,5 +1993,5 @@
       ]
     }
   },
-  "stageCommit": "f2ae2235a76ff161621d4d9c9e5adc080dad8ae7"
+  "stageCommit": "e83bec3c01f1cd20644747986694ef5081cdebba"
 }

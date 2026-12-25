@@ -10,7 +10,8 @@ import { RoomEngine, roomAccountOf, roomEvidence, type RoomEvidenceResult, type 
 import type { RoomTextRulesSnapshot } from "../../stage/src/common/room-text";
 import { ROOM_CLOSE, ROOM_PROTOCOL, type ResumeFrame } from "../../stage/src/common/room-socket";
 import type { RoomAiOrder } from "../../stage/src/common/room-ai-rules";
-import { callAnswer, callBody, fundingOf, isNotOpened, isStale, noticeOf, signBody, SIGNATURE, wireRoster, type BillingReply, type WireRoster } from "./billing";
+import { callAnswer, callBody, fundingOf, isNotOpened, isStale, noticeOf, wireRoster, type BillingReply, type WireRoster } from "./billing";
+import { signBody, SIGNATURE } from "../../shared/harbor-signature";
 import { createRoomTelemetryReporter, type RoomMarkEvent, type RoomTelemetryReporter, type SiteTelemetryBinding } from "./room-telemetry";
 import { signTicket } from "./ticket";
 
@@ -291,13 +292,14 @@ export class Room extends DurableObject<Env> {
   // ── 房間共同 AI：跟計費伺服器往來 ──
 
   private get billed() { return !!(this.env.BILLING_URL && this.env.BILLING_SECRET); }
-  /** 主站開局要附的名單；這間房不在、或這裡沒接計費伺服器是 null。 */
-  async aiRoster(): Promise<WireRoster | null> {
+  /** 主站開局要附的：名單，與房主的帳號編號。這間房不在、不知道房主是誰、或這裡沒接計費伺服器是 null。 */
+  async aiRoster(): Promise<{ host: number; roster: WireRoster } | null> {
     await this.wake();
-    if (!this.engine || !this.billed) return null;
+    const host = this.accounts.get(this.engine?.host ?? "");
+    if (!this.engine || !this.billed || host === undefined) return null;
     const { roster, out } = this.engine.aiRoster(Date.now());
     await this.apply(out);
-    return wireRoster(this.ctx.id.toString(), roster, this.accounts);
+    return { host, roster: wireRoster(this.ctx.id.toString(), roster, this.accounts) };
   }
   /** 主站開局成功後，把計費伺服器的回應原樣交過來。 */
   async aiOpened(reply: Record<string, unknown>): Promise<boolean> { return this.funded(reply); }

@@ -1,5 +1,6 @@
 /** 房間服務的公開入口只有兩個：帶一次性入場券的 WebSocket，與計費伺服器簽過章的 POST /billing。其他一律 404。 */
-import { checkBody, record, SIGNATURE } from "./billing";
+import { checkBody, SIGNATURE } from "../../shared/harbor-signature";
+import { record } from "./billing";
 import { ticketOf, type Env } from "./room";
 import { checkTicket } from "./ticket";
 export { Room } from "./room";

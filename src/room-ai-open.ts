@@ -1,0 +1,44 @@
+/**
+ * 房間共同 AI 的開局：建好房間後告訴計費伺服器這間房用哪張卡的哪一版、房主是誰。
+ * 格式見 docs studio/tasks/2026-12-25-mp-billing/room-service-api.md「開局」。沒開成不影響房間，那間先當作沒有共同 AI。
+ */
+import { SIGNATURE, signBody } from "../shared/harbor-signature";
+import { bumpOp } from "./ops-metrics";
+import type { RoomStub } from "./room-entry";
+import { readActiveRoomCardVersion, roomDeclaresHostPay } from "./room-version";
+import type { Env } from "./types";
+
+const OPEN_MS = 5_000;
+
+/**
+ * declared：剛存好卡片時已經知道這張卡有沒有宣告；補開的不知道，從快照讀。
+ * 回 true 才是開成了。同一間重複開沒關係，計費伺服器認得出是同一間。
+ */
+export async function openRoomAi(env: Env, roomId: string, room: Pick<RoomStub, "aiRoster" | "aiOpened">, language: string, declared?: boolean): Promise<boolean> {
+  const { ROOM_BILLING_URL: base, ROOM_BILLING_SECRET: secret } = env;
+  if (!base || !secret || declared === false) return false;
+  let outcome: "success" | "denied" | "error" = "error";
+  try {
+    const row = await readActiveRoomCardVersion(env.DB, roomId);
+    if (!row) return false;
+    if (!(declared ?? await roomDeclaresHostPay(env, row))) { outcome = "denied"; return false; }
+    // 目前只開過審、有上架紀錄的版本（契約 6.3）。不公開與作者自己測試的卡等 6.4 版定欄位，改這裡
+    const listed = await env.DB.prepare("SELECT work_id FROM hosting_versions WHERE card_id = ? AND provider = ? AND hosted_revision_id = ? ORDER BY created_at DESC LIMIT 1")
+      .bind(row.card_id, row.provider, row.pinned_role_id).first<{ work_id: string }>();
+    if (!listed) { outcome = "denied"; return false; }
+    // 名單最後才拿：拿的時候版次就往前走了
+    const asked = await room.aiRoster();
+    if (!asked) { outcome = "denied"; return false; }
+    const raw = JSON.stringify({ action: "open", ...asked.roster, workId: listed.work_id, versionId: row.pinned_role_id, language, host: asked.host, extensions: JSON.parse(row.extensions_json) });
+    const response = await fetch(`${base.replace(/\/$/, "")}/open`, { method: "POST", headers: { "Content-Type": "application/json", [SIGNATURE]: await signBody(secret, raw, Date.now()) }, body: raw, signal: AbortSignal.timeout(OPEN_MS) });
+    if (!response.ok) { if (response.status < 500) outcome = "denied"; await response.body?.cancel(); return false; }
+    const opened = await room.aiOpened(await response.json());
+    if (opened) outcome = "success";
+    return opened;
+  } catch (e) {
+    console.error("room_ai_open_failed", { kind: e instanceof Error ? e.name : "unknown" });
+    return false;
+  } finally {
+    await bumpOp(env.DB, "room_entry", "ai_open", outcome).catch(() => undefined);
+  }
+}

@@ -11,6 +11,7 @@ import { requireMember, viewerAllowsNsfw, viewerCountryRegion, type Member } fro
 import { readBlockedSnapshot } from "./member-blocks";
 import { bumpOp } from "./ops-metrics";
 import { readActiveRoomMute } from "./room-moderation";
+import { DEFAULT_PROVIDER } from "./providers";
 import { recordMemberRoomParticipation } from "./room-reports";
 import { loadRoomTextRulesSnapshotSafe, type RoomTextRulesSnapshot } from "./room-text-rules";
 import { roomFace } from "./room-avatar";
@@ -19,7 +20,7 @@ import { HttpError, type Env } from "./types";
 type Ctx = Context<{ Bindings: Env }>;
 
 /** 房間服務給主站叫的（rooms/src/room.ts）。accountKey 是站內成員編號，只在伺服器之間用，不送到頁面。 */
-export interface RoomPerson { accountKey: string; name: string; avatarUrl: string; mutes: string[]; /** 封鎖名單的版次：先後顛倒時，舊的不會蓋掉新的。 */ mutesRev: number }
+export interface RoomPerson { accountKey: string; name: string; avatarUrl: string; mutes: string[]; /** 封鎖名單的版次：先後顛倒時，舊的不會蓋掉新的。 */ mutesRev: number; /** 付費用的帳號編號；房間服務只在伺服器之間用，不送到頁面。 */ accountNumId?: number }
 type Failure = { ok: false; code: string; data?: Record<string, unknown> };
 export interface RoomStub {
   enter(code: string, version: string, person: RoomPerson, request: { text: RoomTextRulesSnapshot | null } & ({ create: unknown } | { join: { spectator: boolean; resume?: number } })): Promise<{ ok: true; ticket: string; page: number } | Failure>;
@@ -38,6 +39,10 @@ export interface RoomStub {
   expel(accountKey: string): Promise<boolean>;
   textRules(rules: RoomTextRulesSnapshot): Promise<boolean>;
   membership(accountKey: string): Promise<{ roomId: string; memberId: string; version: string; from: string | null } | null>;
+  /** 房間共同 AI 開局要附的名單與房主；沒接計費伺服器是 null。 */
+  aiRoster(): Promise<{ host: number; roster: Record<string, unknown> } | null>;
+  /** 開局成功後，計費伺服器的回應原樣交過去。 */
+  aiOpened(reply: Record<string, unknown>): Promise<boolean>;
 }
 export interface RoomNamespace { idFromName(code: string): { toString(): string }; idFromString(id: string): { toString(): string }; get(id: { toString(): string }): RoomStub }
 
@@ -52,10 +57,12 @@ export type RoomCardCheck =
   | { ok: false; reason: "extensions"; card: RoomCard; extensions: RoomExtensionView[] };
 /** 房間鎖住的那一版卡片。capture 不行就丟 HttpError。 */
 export interface RoomCards {
-  capture(c: Ctx, input: { roomId: string; card: { ref: string } | { sameAs: string }; viewer: RoomViewer; page: RoomPageVersion }): Promise<{ version: string; card: RoomCard }>;
+  capture(c: Ctx, input: { roomId: string; card: { ref: string } | { sameAs: string }; viewer: RoomViewer; page: RoomPageVersion }): Promise<{ version: string; card: RoomCard; /** 宣告了房間共同 AI。 */ hostPay?: boolean }>;
   /** joining：第一次進來。已經在房裡的人（重新整理）只擋被撤回的卡，不擋作者後來改的公開設定。 */
   check(c: Ctx, roomId: string, viewer: RoomViewer, joining: boolean): Promise<RoomCardCheck>;
   release(c: Ctx, roomId: string): Promise<void>;
+  /** 跟計費伺服器開局；declared 沒給就從鎖住的那一版讀。 */
+  openAi(c: Ctx, roomId: string, room: RoomStub, declared?: boolean): Promise<boolean>;
 }
 export interface RoomEntryDeps { rooms(env: Env): RoomNamespace | null; cards: RoomCards; newCode(): string }
 
@@ -71,7 +78,7 @@ const refuse = (code: string, extra?: Record<string, unknown>) => new HttpError(
 const failed = (f: Failure) => refuse(f.code, f.data);
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-type Operation = "open" | "invite" | "enter" | "next";
+type Operation = "open" | "invite" | "enter" | "next" | "ai";
 
 export function createRoomEntryRoutes(deps: RoomEntryDeps) {
   const routes = new Hono<{ Bindings: Env }>();
@@ -119,7 +126,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
   };
   const personOf = async (c: Ctx, member: Member, roomId: string): Promise<RoomPerson> => {
     const [face, { mutes, revision }] = await Promise.all([roomFace(c.env, member.id, roomId), readBlockedSnapshot(c.env.DB, member.id)]);
-    return { accountKey: member.id, ...face, mutes, mutesRev: revision };
+    return { accountKey: member.id, ...face, mutes, mutesRev: revision, ...(member.provider === DEFAULT_PROVIDER ? { accountNumId: member.externalId } : {}) };
   };
   const body = async (c: Ctx) => { const b: unknown = await c.req.json().catch(() => null); if (!record(b)) throw refuse("INVALID_ARGS"); return b; };
   const pageOf = (raw: unknown): RoomPageVersion => {
@@ -139,19 +146,27 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
   const pass = (c: Ctx, code: string, made: { ticket: string; page: number }, version: string, card: RoomCard) =>
     c.json({ code, card: card.id, ticket: made.ticket, page: made.page, version, url: `${c.env.ROOMS_ORIGIN!.replace("{site}", siteRootOf(new URL(c.req.url).hostname) ?? PRIMARY_HOST)}/r/${code}` });
 
+  const later = (c: Ctx, work: Promise<unknown>) => { const quiet = work.catch(() => undefined); try { c.executionCtx.waitUntil(quiet); } catch { /* 測試裡沒有 */ } };
+
   /** 先把卡片存好再開房：開不成就把存的放掉，不會有開了卻載不到卡的房間。 */
   const opening = async <T,>(c: Ctx, at: RoomNamespace, which: { ref: string } | { sameAs: string }, viewer: RoomViewer, page: RoomPageVersion, open: (code: string, roomId: string, version: string, card: RoomCard) => Promise<{ kept: boolean; value: T }>): Promise<T> => {
     const code = deps.newCode();
     const roomId = at.idFromName(code).toString();
-    const { version, card } = await deps.cards.capture(c, { roomId, card: which, viewer, page });
+    const { version, card, hostPay } = await deps.cards.capture(c, { roomId, card: which, viewer, page });
     let kept = false;
-    try { const made = await open(code, roomId, version, card); kept = made.kept; return made.value; }
+    try {
+      const made = await open(code, roomId, version, card); kept = made.kept;
+      // 不讓開房等它：開成了房間會自己通知大家
+      if (kept && hostPay) later(c, deps.cards.openAi(c, roomId, at.get(at.idFromName(code)), true));
+      return made.value;
+    }
     finally { if (!kept) await deps.cards.release(c, roomId).catch(() => undefined); }
   };
 
   routes.use("/v1/rooms", small);
   routes.use("/v1/rooms/:code/enter", small);
   routes.use("/v1/rooms/:code/next", small);
+  routes.use("/v1/rooms/:code/ai", small);
 
   routes.post("/v1/rooms", entrance("open", async (c, member, at) => {
     const b = await body(c);
@@ -233,6 +248,13 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
       // 等存卡片的時候別人先開好了：跟著去那一間，剛存的放掉
       return { kept: made.code === fresh, value: c.json({ code: made.code }) };
     });
+  }));
+
+  // 計費伺服器說還沒收到這間房時，付款面板叫這支補開一次。只有房裡的人能叫
+  routes.post("/v1/rooms/:code/ai", entrance("ai", async (c, member, at) => {
+    const id = at.idFromName(codeOf(c)), room = at.get(id);
+    if (!(await room.membership(member.id))) throw refuse("ROOM_UNAVAILABLE");
+    return c.json({ opened: await deps.cards.openAi(c, id.toString(), room) });
   }));
 
   return routes;

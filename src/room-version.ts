@@ -170,6 +170,8 @@ export interface CapturedRoomCardVersion {
   reused: boolean;
   pinnedExtensions: PinnedRoomExtension[];
   extensions: RoomExtensionSummary[];
+  /** 這一版卡片宣告了房間共同 AI 可以由房裡的一個人支付。 */
+  hostPay: boolean;
 }
 
 export interface CaptureRoomCardInput {
@@ -1099,6 +1101,7 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
     byteSize: bytes.byteLength,
     expiresAt,
     reused,
+    hostPay: declaresHostPay(bundle.roleDetail),
     pinnedExtensions: bundle.extensions,
     extensions: bundle.extensions.map((ext) => ({ id: ext.workshopId, name: ext.name })),
   };
@@ -1433,6 +1436,13 @@ export async function listActiveRoomIdsByCard(
     .all<{ room_id: string }>();
   return rows.results.map((r) => r.room_id);
 }
+
+const declaresHostPay = (roleDetail: Record<string, unknown>): boolean => {
+  const modes = (roleDetail.roomFunding as { modes?: unknown } | null | undefined)?.modes;
+  return Array.isArray(modes) && modes.includes("host");
+};
+/** 看房間鎖住的那一版，不看卡片現在的。 */
+export const roomDeclaresHostPay = async (env: Env, room: Pick<RoomCardVersionRow, "snapshot_hash">): Promise<boolean> => declaresHostPay((await readRoomSnapshot(env, room.snapshot_hash)).roleDetail);
 
 async function readRoomSnapshot(env: Env, snapshotHash: string): Promise<RoomCardSnapshotPayload> {
   if (!env.ROOM_SNAPSHOTS) throw new HttpError(503, "room_snapshot_unavailable");

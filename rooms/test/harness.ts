@@ -107,7 +107,7 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
   if (billing) stops.push(() => billing.stop());
   const roomIdOf = (code: string) => rooms.idFromName(code).toString();
   /** 主站做的：建好房間馬上開局。 */
-  const openAi = async (code: string) => { if (!billing) return; const stub = stubOf(code); const roster = await stub.aiRoster(); if (roster) await stub.aiOpened(billing.open(roster)); };
+  const openAi = async (code: string) => { if (!billing) return; const stub = stubOf(code); const asked = await stub.aiRoster(); if (asked) await stub.aiOpened(billing.open(asked.roster)); };
   let people = 0;
 
   const person = (name: string, account: string, opts: LocalPersonOptions, num: number): Person => {

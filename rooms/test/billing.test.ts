@@ -1,7 +1,7 @@
 /** 房間服務與計費伺服器之間：簽章、補送、對不上時怎麼辦、房間結束後怎麼收尾。 */
 import { env, evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
-import { checkBody, signBody } from "../src/billing";
+import { checkBody, signBody } from "../../shared/harbor-signature";
 import type { Env } from "../src/room";
 import { notify, type Sent } from "./billing-fake";
 import { harness, stubOf, wait } from "./harness";
@@ -180,7 +180,12 @@ it("房間共同 AI 之前就開著的房間：醒來照常，也能補開 AI", 
   await a.sdk.room.send({ text: "hi", keep: true });
   await rooms.settle();
   expect((await a.sdk.room.messages()).items.map((m) => m.text)).toEqual(["hi"]);
-  expect(await stubOf(code).aiRoster()).toMatchObject({ roomId: idOf(code), members: [] });
+  // 帳號編號要等房主下一次進房才知道
+  expect(await stubOf(code).aiRoster()).toBe(null);
+  a.reload();
+  await a.window().sdk.room.join({ code });
+  await rooms.settle();
+  expect(await stubOf(code).aiRoster()).toMatchObject({ host: 10_001, roster: { roomId: idOf(code), members: [{ accountNumId: 10_001 }] } });
 });
 
 it("沒接計費伺服器：沒有名單可開局，也什麼都不送", async () => {

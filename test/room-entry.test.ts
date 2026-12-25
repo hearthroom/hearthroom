@@ -13,7 +13,7 @@ const card = { id: 7, name: "測試卡", coverUrl: null };
 const fine: RoomCardCheck = { ok: true, card, version: "v1", extensions: [] };
 
 /** 假的房間服務與卡片：記下被叫了什麼，回什麼由測試決定。 */
-function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?: () => Promise<never> } = {}) {
+function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?: () => Promise<never>; hostPay?: boolean } = {}) {
   const calls: Array<[string, ...unknown[]]> = [];
   const note = <A extends unknown[], R>(name: string, fn: (...a: A) => R) => (...a: A) => { calls.push([name, ...a]); return fn(...a); };
   const room: RoomStub = {
@@ -22,7 +22,7 @@ function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?
     enter: async () => ({ ok: true, ticket: "t.t.t", page: 1 }),
     next: async (_p, _o, opening) => ({ ok: true, code: opening?.code ?? null }),
     evidence: async () => ({ ok: false, code: "ROOM_NOT_FOUND" }), accountOf: async () => null, setMutes: async () => {},
-    withdraw: async () => true, expel: async () => true, textRules: async () => true,
+    withdraw: async () => true, expel: async () => true, textRules: async () => true, aiRoster: async () => null, aiOpened: async () => true,
     ...over.room,
   };
   const stub = { enter: note("enter", room.enter), next: note("next", room.next), preview: note("preview", room.preview), membership: note("membership", room.membership) } as RoomStub;
@@ -30,9 +30,10 @@ function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?
     rooms: () => ({ idFromName: (code) => ({ toString: () => `id-of-${code}` }), idFromString: (id) => ({ toString: () => id }), get: () => stub }),
     newCode: () => NEXT,
     cards: {
-      capture: note("capture", async () => (over.capture ? over.capture() : { version: "v2", card })),
+      capture: note("capture", async () => (over.capture ? over.capture() : { version: "v2", card, hostPay: over.hostPay })),
       check: note("check", async () => over.check ?? fine),
       release: note("release", async () => {}),
+      openAi: note("openAi", async () => true),
     },
   };
   const app = new Hono<{ Bindings: Env }>();
@@ -58,7 +59,7 @@ describe("房間的主站入口", () => {
     await roomsGate("off");
     let asked = 0;
     const rooms = { idFromName: () => { asked += 1; return ""; }, get: () => { asked += 1; } };
-    for (const [path, method] of [["", "POST"], [`/${CODE}/invite`, "GET"], [`/${CODE}/enter`, "POST"], [`/${CODE}/next`, "POST"]]) {
+    for (const [path, method] of [["", "POST"], [`/${CODE}/invite`, "GET"], [`/${CODE}/enter`, "POST"], [`/${CODE}/next`, "POST"], [`/${CODE}/ai`, "POST"]]) {
       expect(ROOM_API.test(`/v1/rooms${path}`)).toBe(true);
       const res = await worker.fetch(new Request(`https://c.test/v1/rooms${path}`, { method, headers: { ...bearer("alice"), "Content-Type": "application/json" }, ...(method === "POST" ? { body: "{}" } : {}) }), { ...env, ROOMS: rooms, ROOMS_ORIGIN: "wss://rooms.test" } as never, { waitUntil() {}, passThroughOnException() {} } as never);
       expect(res.status).toBe(404);
@@ -84,8 +85,27 @@ describe("房間的主站入口", () => {
     expect(names().slice(0, 2)).toEqual(["capture", "enter"]);
     expect(names()).not.toContain("release");
     expect(calls[0][2]).toMatchObject({ roomId: `id-of-${NEXT}`, card: { ref: "7" }, page: { roleId: "r1" } });
-    expect(calls[1].slice(1)).toEqual([NEXT, "v2", { accountKey: alice, name: expect.any(String), avatarUrl: "", mutes: [], mutesRev: expect.any(Number) }, { create: { capacity: 4 }, text: expect.objectContaining({ version: expect.any(Number) }) }]);
+    expect(calls[1].slice(1)).toEqual([NEXT, "v2", { accountKey: alice, name: expect.any(String), avatarUrl: "", mutes: [], mutesRev: expect.any(Number), accountNumId: 51001 }, { create: { capacity: 4 }, text: expect.objectContaining({ version: expect.any(Number) }) }]);
     expect(await env.DB.prepare("SELECT room_code, card_id, card_name, room_member_id FROM member_recent_rooms WHERE member_id = ?").bind(alice).all().then((r) => r.results)).toEqual([{ room_code: NEXT, card_id: 7, card_name: "測試卡", room_member_id: "m_1" }]);
+  });
+
+  it("房間共同 AI：有宣告的卡開好房間、再來一局後才開局；沒宣告、沒開成、跟著去別人開好的都不叫", async () => {
+    const asked = async (over: Parameters<typeof setup>[0], path: string, body: unknown) => { const s = setup(over); await s.call(path, "alice", body); return s.calls.filter(([n]) => n === "openAi").map(([, , roomId, , declared]) => [roomId, declared]); };
+    const make = { card: "7", options: {} };
+    expect(await asked({ hostPay: true }, "", make)).toEqual([[`id-of-${NEXT}`, true]]);
+    expect(await asked({ hostPay: true }, `/${CODE}/next`, {})).toEqual([[`id-of-${NEXT}`, true]]);
+    expect(await asked({ hostPay: false }, "", make)).toEqual([]);
+    expect(await asked({ hostPay: true, room: { enter: async () => ({ ok: false, code: "INVALID_ARGS" }) } }, "", make)).toEqual([]);
+    expect(await asked({ hostPay: true, room: { next: async (_p, _o, opening) => ({ ok: true, code: opening ? CODE : null }) } }, `/${CODE}/next`, {})).toEqual([]);
+  });
+
+  it("補開局：只有房裡的人能叫，用房間鎖住的那一版判斷", async () => {
+    const outside = setup();
+    expect(await outside.call(`/${CODE}/ai`, "alice", {})).toMatchObject({ status: 404, body: { error: "ROOM_UNAVAILABLE" } });
+    expect(outside.names()).not.toContain("openAi");
+    const member = setup({ room: inside });
+    expect(await member.call(`/${CODE}/ai`, "alice", {})).toMatchObject({ status: 200, body: { opened: true } });
+    expect(member.calls.at(-1)!.slice(2)).toEqual([`id-of-${CODE}`, expect.anything()]);
   });
 
   it("開不成就把存好的卡片放掉；卡片存不成就不開房", async () => {

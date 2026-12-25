@@ -7,7 +7,8 @@ import { vi } from "vitest";
 import { LocalRoomBilling, type LocalRoomAi, type LocalRoomAiLimits, type LocalRoomAiRecord } from "../../stage/src/common/room-ai-local";
 import type { RoomAiStatus } from "../../stage/src/common/room-ai";
 import type { RoomAiAnswer, RoomAiOrder } from "../../stage/src/common/room-ai-rules";
-import { checkBody, signBody, type WireRoster } from "../src/billing";
+import { checkBody, signBody } from "../../shared/harbor-signature";
+import type { WireRoster } from "../src/billing";
 import type { Env } from "../src/room";
 import { outside } from "./worker";
 
