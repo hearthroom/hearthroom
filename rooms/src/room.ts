@@ -6,7 +6,7 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import { ROOM_FRAME_MAX, roomError, type ClientFrame, type RoomCreateOptions } from "../../stage/src/common/room";
-import { RoomEngine, type RoomOutput, type RoomPerson, type RoomPreview, type RoomSnapshot, type RoomWrite } from "../../stage/src/common/room-engine";
+import { RoomEngine, type RoomEntry, type RoomOutput, type RoomPerson, type RoomPreview, type RoomSnapshot, type RoomTrace, type RoomWrite } from "../../stage/src/common/room-engine";
 import { ROOM_CLOSE, ROOM_PROTOCOL } from "../../stage/src/common/room-socket";
 import { signTicket } from "./ticket";
 
@@ -69,8 +69,19 @@ export class Room extends DurableObject<Env> {
     this.stale = true;
   }
 
-  /** 還開著嗎：上一間要把人帶過來之前先問。 */
-  async alive(): Promise<boolean> { return !!this.engine; }
+  /** 上一間要把人帶過來之前先問：還在嗎、他進得來嗎。 */
+  async entry(accountKey: string, spectator: boolean): Promise<RoomEntry> { return this.engine?.entry(accountKey, spectator) ?? "gone"; }
+  /** 這一間已經結束，但開好的下一間還在、他又是原本的成員，就告訴他入口。別間還是這一間結束的，對其他人都一樣。 */
+  private async unavailable(accountKey: string) {
+    const trace = this.trace();
+    const found = trace && Date.now() < trace.until && trace.members.includes(accountKey) && (await this.stub(trace.next).entry(accountKey, false)) !== "gone";
+    return roomError("ROOM_UNAVAILABLE", undefined, found ? { next: trace.next } : undefined);
+  }
+  private trace(): RoomTrace | null {
+    if (!this.exec("SELECT 1 FROM sqlite_master WHERE name = 'trace'").length) return null;
+    const row = this.exec<{ json: string }>("SELECT json FROM trace")[0];
+    return row ? JSON.parse(row.json) as RoomTrace : null;
+  }
 
   /** 每個入口先叫：醒來後的第一件事是對帳。 */
   private async wake(): Promise<void> {
@@ -96,12 +107,12 @@ export class Room extends DurableObject<Env> {
       let page = 1;
       let out: RoomOutput;
       if ("create" in request) {
-        if (this.engine) return { ok: false, code: "CONFLICT" };
+        if (this.engine || this.trace()) return { ok: false, code: "CONFLICT" };
         this.tables();
         const made = RoomEngine.create(code, version, who, request.create, id, newRoomCode, now, request.barred);
         this.engine = made.engine; memberId = made.memberId; out = made.out;
       } else {
-        if (!this.engine) throw roomError("ROOM_UNAVAILABLE");
+        if (!this.engine) throw await this.unavailable(who.accountKey);
         const admitted = this.engine.admit(who, request.join.spectator, version, now, request.join.resume);
         memberId = admitted.memberId; page = admitted.page; out = admitted.out;
       }
@@ -149,9 +160,9 @@ export class Room extends DurableObject<Env> {
     // 看不懂或太大的不解析，但照樣交給引擎算配額，太多就收線
     let frame: ClientFrame | undefined;
     if (typeof message === "string" && size <= ROOM_FRAME_MAX) try { frame = JSON.parse(message); } catch { /* 看不懂 */ }
-    const next = frame && this.engine.nextToCheck(at.conn, frame, now);
-    // 期間擋住其他事件，跟開下一間一樣；問不到就當作還在，讓進房那一步去判斷
-    if (next && !(await this.ctx.blockConcurrencyWhile(() => this.stub(next).alive().catch(() => true)))) this.engine.forgetNext();
+    const asked = frame && this.engine.nextToCheck(at.conn, frame, now);
+    // 期間擋住其他事件，跟開下一間一樣；問不到就當作進得去，讓進房那一步去判斷
+    if (asked) this.engine.nextChecked(asked, await this.ctx.blockConcurrencyWhile(() => this.stub(asked.code).entry(asked.accountKey, asked.spectator).catch(() => "open" as const)));
     let out: RoomOutput;
     try { out = this.engine.receive(at.conn, frame, now, size); } catch (e) { return this.restart(e); }
     // 沒有引起任何變化或回覆的不算有人在動，才不會讓一直送垃圾的連線把房間撐著不睡
@@ -169,9 +180,9 @@ export class Room extends DurableObject<Env> {
   }
 
   async alarm(): Promise<void> {
-    if (!this.engine) return;
-    await this.wake();
     const now = Date.now();
+    if (!this.engine) { if ((this.trace()?.until ?? 0) <= now) await this.ctx.storage.deleteAll(); return; }
+    await this.wake();
     // 行動網路斷掉時常常收不到關閉通知：太久沒有 ping 的連線自己收掉
     for (const [ws, at] of this.sockets()) {
       const heard = this.heardAt(ws, at);
@@ -194,10 +205,19 @@ export class Room extends DurableObject<Env> {
     if (!made?.ok) this.ctx.abort("next room could not be opened");
   }
 
+  /** 上一間的房主移出了這個人。這一間已經沒了就不用做。 */
+  async bar(accountKey: string, by: string): Promise<void> {
+    await this.wake();
+    if (this.engine) await this.apply(this.engine.bar(accountKey, by, Date.now()));
+  }
+
   /** 先落盤、再送出、最後收線。寫入是同一個交易，做到一半不會留下半套。 */
   private async apply(out: RoomOutput, also?: () => void): Promise<void> {
     if (out.spawn) await this.spawn(out.spawn);
-    const destroyed = out.writes.some((w) => w.t === "destroy");
+    const { bar } = out;
+    // 跟開下一間一樣：下一間沒移出成就整件事不算，按的人看到網路錯誤可以再按，不會以為移出了
+    if (bar && !(await this.ctx.blockConcurrencyWhile(() => this.stub(bar.code).bar(bar.accountKey, bar.by).then(() => true, () => false)))) this.ctx.abort("next room could not be reached");
+    const destroyed = out.writes.find((w) => w.t === "destroy");
     if (!destroyed && (out.writes.length || also)) try { this.ctx.storage.transactionSync(() => { for (const w of out.writes) this.write(w); also?.(); }); } catch (e) { this.restart(e); }
     const byConn = new Map(this.sockets().map(([ws, a]) => [a.conn, ws]));
     for (const { conn, frame } of out.sends) try { byConn.get(conn)?.send(JSON.stringify(frame)); } catch { /* 已經斷了，等關閉通知 */ }
@@ -211,6 +231,11 @@ export class Room extends DurableObject<Env> {
       this.engine = null;
       // 一次全刪，鬧鐘也一起；刪的時候執行環境不會放別的事件進來
       await this.ctx.storage.deleteAll();
+      if (destroyed.trace) {
+        this.exec("CREATE TABLE trace (json TEXT NOT NULL)");
+        this.exec("INSERT INTO trace (json) VALUES (?)", JSON.stringify(destroyed.trace));
+        await this.ctx.storage.setAlarm(destroyed.trace.until);
+      }
       return;
     }
     if (out.alarmAt === null) return;
