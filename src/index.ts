@@ -57,6 +57,7 @@ import { edgeRequest } from './client-ip';
 import { bumpOp, bumpApiProxy, failureRoute, refreshRewardBacklog } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { apiProxyRequestPath, proxyApi } from './api-proxy';
+import { roomVersionRoutes, sweepExpiredRoomCardVersions } from './room-version';
 import { accountAuthRoutes, accountAuthMaintenance, canReadSiteSession, siteSessionCookie, siteSessionIdentity, syncNickname } from './account-auth';
 import { PROVIDER_ENVELOPE_PATH, providerEnvelopeRoutes } from './credential-envelope-cutover';
 import { CREDENTIAL_MOVE_CRON, runCredentialMove } from './credential-move';
@@ -450,6 +451,7 @@ app.route('/',reviewStatsRoutes);
 app.route('/',workSharingCommandRoutes);
 app.route('/',workSubmissionRoutes);
 app.route("/", analyticsRoutes);
+app.route("/", roomVersionRoutes);
 
 app.route("/", transferGateRoutes);
 
@@ -4466,6 +4468,8 @@ export default {
       run(purgeRetainedSnapshots(cronEnv.DB, event.scheduledTime)
         .then((n) => (n ? bumpOp(cronEnv.DB, 'review_retention', 'purge', 'deleted', n) : undefined))
         .catch(async () => { console.warn('Review snapshot retention purge unavailable'); await bumpOp(cronEnv.DB, 'review_retention', 'purge', 'error'); }));
+      // 聯機房間鎖定卡片版本的過期快照保底清理
+      run(sweepExpiredRoomCardVersions(cronEnv, event.scheduledTime).catch(() => { console.warn('Room card version snapshot sweep unavailable'); }));
       // 審卡 V2：更新差異的摘要補漏（送審後當下沒算成的、0146 之前就在排隊的單）。每 5 分鐘 3 張：
       // 掛在每小時那一支時一小時只補 3 張，上線後舊的待審更新單要補好幾個小時（2026-11-23 讀回發現）
       run(diffMaintenance(cronEnv, event.scheduledTime).catch(() => { console.warn('Review diff maintenance unavailable'); }));

@@ -128,6 +128,7 @@ const METRICS = {
     label:'operation', operations:['read','submit','cancel'], outcomes:['complete','pending','conflict','error','seal_timeout'],
   },
   review_play: {name:'hearthroom_review_play_checks_total',help:'Fresh issuer review playback authorization checks.',label:'operation',operations:['admission'],outcomes:['allow','denied','unavailable']},
+  room_card_version: {name:'hearthroom_room_card_version_total',help:'Room card version capture, deduplicated snapshot reuse, member proxy reads, and snapshot cleanup outcomes.',label:'operation',operations:['capture','read','release','sweep'],outcomes:['created','reused','too_large','allowed','denied','unavailable','deleted','retained','error']},
   enforcement_notice: {name:'hearthroom_enforcement_notices_total',help:'Upstream account notices (account action, appeal result) dropped into member notifications; dry_run is the language lookup.',label:'operation',operations:['notice','result','dry_run'],outcomes:['delivered','duplicate','no_member','dry_run','denied','invalid','error']},
   card_update: {
     name:'hearthroom_card_update_notifications_total',
