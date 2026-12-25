@@ -231,7 +231,17 @@ describe("運營設定", () => {
     expect((await put("mod", { ...settings, commentRemovalThreshold: 0 })).status).toBe(400);
     expect((await put("mod")).status).toBe(200);
     const read = await json(await SELF.fetch("https://c.test/v1/moderation/settings", { headers: bearer("mod2") }));
-    expect(read).toEqual({ settings: { commentNewAccountDays: null, commentReportFoldThreshold: null, ...settings }, canEdit: false });
+    expect(read).toEqual({
+      settings: {
+        commentNewAccountDays: null,
+        commentReportFoldThreshold: null,
+        memberBlockLimit: null,
+        roomReportDailyLimit: null,
+        roomReportEvidenceMaxDays: null,
+        ...settings,
+      },
+      canEdit: false,
+    });
   });
 });
 

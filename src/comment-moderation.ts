@@ -2,6 +2,7 @@ import { auditStmt, auditStmtIfChanged, type AuditEntry } from "./audit";
 import type { CommunitySettings } from "./community-settings";
 import { memberNsfw } from "./members";
 import { bumpOp } from "./ops-metrics";
+import { bumpRoomTextRulesVersionIfAuditStmt } from "./room-text-rules";
 import { HttpError, pickLocale, type Localized } from "./types";
 import { reportComment as reportRewardComment, reportCommentRemoved } from "./reward-events";
 
@@ -273,12 +274,18 @@ export async function addKeyword(db: D1Database, i: { pattern: unknown; category
     return;
   }
   const id = crypto.randomUUID();
-  const results = await conflictOnDuplicate(() => db.batch([
+  const auditId = crypto.randomUUID();
+  const stmts: D1PreparedStatement[] = [
     db.prepare("INSERT OR IGNORE INTO comment_keywords (id, pattern, category, match_key, created_by, created_at) VALUES (?, ?, ?, ?, ?, ?)").bind(id, pattern, category, matchKey, i.actorId, i.now),
-    auditStmtIfChanged(db, { subjectKind: "comment_keyword", subjectId: id, actorMemberId: i.actorId, actorKind: "human", action: "add", after: { pattern, category }, operationId: i.operationId, now: i.now }),
-    db.prepare("SELECT category FROM comment_keywords WHERE match_key = ? OR pattern = ?").bind(matchKey, pattern),
-  ]));
-  if ((results[2].results[0] as { category: KeywordCategory } | undefined)?.category !== category) {
+    auditStmtIfChanged(db, { id: auditId, subjectKind: "comment_keyword", subjectId: id, actorMemberId: i.actorId, actorKind: "human", action: "add", after: { pattern, category }, operationId: i.operationId, now: i.now }),
+  ];
+  if (category === "advertising") {
+    stmts.push(bumpRoomTextRulesVersionIfAuditStmt(db, i.actorId, i.now, auditId));
+  }
+  const selectIdx = stmts.length;
+  stmts.push(db.prepare("SELECT category FROM comment_keywords WHERE match_key = ? OR pattern = ?").bind(matchKey, pattern));
+  const results = await conflictOnDuplicate(() => db.batch(stmts));
+  if ((results[selectIdx].results[0] as { category: KeywordCategory } | undefined)?.category !== category) {
     throw new HttpError(409, "comment_keyword_category_conflict");
   }
   await bumpOp(db, "comment_moderation", "keyword", "success");
@@ -287,10 +294,15 @@ export async function addKeyword(db: D1Database, i: { pattern: unknown; category
 export async function removeKeyword(db: D1Database, i: { id: string; actorId: string; operationId: string; now: number }): Promise<void> {
   const row = await db.prepare("SELECT pattern, category FROM comment_keywords WHERE id = ?").bind(i.id).first<{ pattern: string; category: KeywordCategory }>();
   if (!row) throw new HttpError(404, "keyword not found");
-  await conflictOnDuplicate(() => db.batch([
+  const auditId = crypto.randomUUID();
+  const stmts: D1PreparedStatement[] = [
     db.prepare("DELETE FROM comment_keywords WHERE id = ?").bind(i.id),
-    auditStmtIfChanged(db, { subjectKind: "comment_keyword", subjectId: i.id, actorMemberId: i.actorId, actorKind: "human", action: "remove", before: row, operationId: i.operationId, now: i.now }),
-  ]));
+    auditStmtIfChanged(db, { id: auditId, subjectKind: "comment_keyword", subjectId: i.id, actorMemberId: i.actorId, actorKind: "human", action: "remove", before: row, operationId: i.operationId, now: i.now }),
+  ];
+  if (row.category === "advertising") {
+    stmts.push(bumpRoomTextRulesVersionIfAuditStmt(db, i.actorId, i.now, auditId));
+  }
+  await conflictOnDuplicate(() => db.batch(stmts));
   await bumpOp(db, "comment_moderation", "keyword", "success");
 }
 

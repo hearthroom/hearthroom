@@ -30,6 +30,32 @@ const METRICS = {
     help: "Staff report queue and assignment requests.",
     label: "operation", operations: ["queue", "claim", "takeover"], outcomes: ["success", "denied", "error"],
   },
+  member_blocks: {
+    name: "hearthroom_member_blocks_total",
+    help: "Player-to-player block list reads, updates, and live room mute syncs by outcome.",
+    label: "operation", operations: ["list", "block", "unblock", "room_sync"], outcomes: ["success", "denied", "limit_reached", "error"],
+  },
+  room_reports: {
+    name: "hearthroom_room_reports_total",
+    help: "Multiplayer room report submissions, follow-up appends, dedup, overdue alerts, and retention purges.",
+    label: "operation",
+    operations: ["submit", "append", "replace", "dedup", "purge", "expiring_open", "overdue_open", "unreviewable_open"],
+    outcomes: ["success", "denied", "rate_limited", "alerted", "error"],
+  },
+  room_moderation: {
+    name: "hearthroom_room_moderation_total",
+    help: "Human staff room-report moderation reads, claims, closures, and room-mute updates.",
+    label: "operation",
+    operations: ["queue", "view", "claim", "close", "mute", "unmute"],
+    outcomes: ["success", "denied", "conflict", "error"],
+  },
+  room_text_rules: {
+    name: "hearthroom_room_text_rules_total",
+    help: "Multiplayer room pre-delivery text rule snapshots, settings updates, and block categories.",
+    label: "operation",
+    operations: ["snapshot", "settings", "words", "link", "repeat", "invisible", "rate_limited"],
+    outcomes: ["success", "unchanged", "blocked", "degraded", "error"],
+  },
   moderation_proposal: {
     name:"hearthroom_moderation_proposals_total",help:"Moderation proposals, decisions and issuer reconciliation.",
     label:"operation",operations:["propose","approve","reject","withdraw","make_private","delete","restore"],

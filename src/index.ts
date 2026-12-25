@@ -5,6 +5,10 @@ import { moderationProposalRoutes, proposalById, proposalForCard, reconcileModer
 import { reviewerNames } from "./reviewer-name";
 import { moderationV2Enabled, moderationVisibilityEnabled } from "./moderation-v2";
 import { cardReportRoutes } from "./card-report-routes";
+import { memberBlockRoutes } from "./member-block-routes";
+import { roomReportRoutes } from "./room-report-routes";
+import { roomModerationRoutes } from "./room-moderation-routes";
+import { purgeExpiredRoomReportData } from "./room-reports";
 import { markCardReportsOverdue } from "./card-reports";
 import { CHAT_BODY_MISSING, chatBodyObservation } from "../shared/chat-body-observation";
 import { nextRankOutageExpiry, rankOutageExposureKey, type RankOutageExposure } from './rank-outage-exposure';
@@ -176,7 +180,7 @@ import { serveGameRelay } from "./game-relay";
 import { componentPreview, gameRoutes, usedGameComponents } from "./game-routes";
 import { README_MEDIA_PATH } from "./game-readme-media";
 import { gameSourceRoutes } from "./game-source-routes";
-import { EVENT_API, FEATURES, GAME_API, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
+import { EVENT_API, FEATURES, GAME_API, ROOM_API, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
 import { gameSubmissionNotice, pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
 import { checkedSave, parseSaveCondition, parseSaveRev, putSave, removeSave, sandboxSources, saveSnapshot, SAVE_MAX_VALUE_BYTES } from "./saves";
@@ -397,7 +401,7 @@ app.use('/go/*', async (c, next) => isPromoPurchasePath(c.req.path)
 // 要先註冊在所有路由之前：Hono 依註冊順序串接，排在路由後面的中介層不會被執行。
 app.use("/v1/*", async (c, next) => {
   const path = c.req.path;
-  const gated = GAME_API.test(path) ? "games" : EVENT_API.test(path) ? "events" : null;
+  const gated = GAME_API.test(path) ? "games" : EVENT_API.test(path) ? "events" : ROOM_API.test(path) ? "rooms" : null;
   if (gated && !(await featureOn(c, gated))) {
     // 讀取跟撤下的介面一樣（下面 app.get("*") 的那份）；其他方法跟沒有這條路一樣
     return c.req.method === "GET" || c.req.method === "HEAD" ? c.json({ error: "not_found" }, 404, { "Cache-Control": "private, no-store" }) : c.notFound();
@@ -436,6 +440,9 @@ app.route("/", gameSourceRoutes);
 app.route("/", reviewerCardDeleteRoutes);
 app.route("/", commentModerationRoutes);
 app.route("/", cardReportRoutes);
+app.route("/", memberBlockRoutes);
+app.route("/", roomReportRoutes);
+app.route("/", roomModerationRoutes);
 app.route("/", reviewAiRoutes);
 app.use('/v1/*',async(c,next)=>{
   if(c.req.header('X-Provider'))parseProvider(c.req.header('X-Provider'));
@@ -4466,6 +4473,8 @@ export default {
       run(purgeRetainedSnapshots(cronEnv.DB, event.scheduledTime)
         .then((n) => (n ? bumpOp(cronEnv.DB, 'review_retention', 'purge', 'deleted', n) : undefined))
         .catch(async () => { console.warn('Review snapshot retention purge unavailable'); await bumpOp(cronEnv.DB, 'review_retention', 'purge', 'error'); }));
+      run(purgeExpiredRoomReportData(cronEnv.DB, event.scheduledTime)
+        .catch(async () => { console.warn('Room report retention purge unavailable'); await bumpOp(cronEnv.DB, 'room_reports', 'purge', 'error'); }));
       // 審卡 V2：更新差異的摘要補漏（送審後當下沒算成的、0146 之前就在排隊的單）。每 5 分鐘 3 張：
       // 掛在每小時那一支時一小時只補 3 張，上線後舊的待審更新單要補好幾個小時（2026-11-23 讀回發現）
       run(diffMaintenance(cronEnv, event.scheduledTime).catch(() => { console.warn('Review diff maintenance unavailable'); }));

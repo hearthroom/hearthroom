@@ -35,7 +35,7 @@ export async function resetDb(): Promise<void> {
   // D1 batch executes in order. Preserve dependency/trigger cleanup order while
   // resetting the database in one RPC instead of a round trip for every table.
   const statements:D1PreparedStatement[]=[env.DB.prepare('DELETE FROM announcements')];
-  statements.push(...["moderation_operations", "moderation_proposals", "reviewer_card_deletions", "card_report_alerts", "card_reports", "card_report_groups", "card_moderation_receipts"].map(table => env.DB.prepare(`DELETE FROM ${table}`)));
+  statements.push(...["game_action_limits", "member_recent_rooms", "member_block_revisions", "room_report_evidence", "room_reports", "room_report_group_participants", "room_report_groups", "room_mute_history", "room_mutes", "member_blocks", "moderation_operations", "moderation_proposals", "reviewer_card_deletions", "card_report_alerts", "card_reports", "card_report_groups", "card_moderation_receipts"].map(table => env.DB.prepare(`DELETE FROM ${table}`)));
   statements.push(env.DB.prepare("UPDATE card_report_sla SET hours=CASE reason WHEN 'minor' THEN 12 ELSE 72 END"));
   statements.push(env.DB.prepare('DELETE FROM public_aggregate_proof'));
   statements.push(env.DB.prepare("UPDATE card_heat_sync_cursor SET last_id=0,high_water=0,started_at=0,scanned=0,failed_batches=0,lease='',lease_until=0 WHERE singleton=1"));
@@ -77,6 +77,7 @@ for (const table of ["card_update_cooldown_exempt", "card_update_events", "card_
   statements.push(env.DB.prepare("UPDATE feature_gates SET mode='group',group_id='game-preview' WHERE feature='games'"));
   // 卡片賽事：開關回到上線值，只留聖誕屆次（migrations/0228）
   statements.push(env.DB.prepare("UPDATE feature_gates SET mode='group',group_id='events-preview' WHERE feature='events'"));
+  statements.push(env.DB.prepare("UPDATE feature_gates SET mode='off',group_id=NULL WHERE feature='rooms'"));
   statements.push(env.DB.prepare("DELETE FROM card_event_entries"), env.DB.prepare("DELETE FROM card_event_groups WHERE event_id<>'xmas-2026'"));
   statements.push(env.DB.prepare("DELETE FROM card_events WHERE id<>'xmas-2026'"));
   await env.DB.batch(statements);
@@ -166,6 +167,17 @@ export async function eventsGate(mode: "on" | "off" | "group", ...members: numbe
     env.DB.prepare("UPDATE feature_gates SET mode=?, group_id=? WHERE feature='events'").bind(mode, mode === "group" ? "events-preview" : null),
     env.DB.prepare("DELETE FROM test_group_members WHERE group_id='events-preview'"),
     ...ids.map(id => env.DB.prepare("INSERT INTO test_group_members(group_id, member_id, added_at) VALUES ('events-preview', ?, 0)").bind(id)),
+  ]);
+  resetFeatureGateCache();
+}
+
+/** 聯機房間玩家介面（封鎖、檢舉、近期房間）的開關；預設 off。 */
+export async function roomsGate(mode: "on" | "off" | "group", ...members: number[]): Promise<void> {
+  const ids = await Promise.all(members.map(makeMember));
+  await env.DB.batch([
+    env.DB.prepare("UPDATE feature_gates SET mode=?, group_id=? WHERE feature='rooms'").bind(mode, mode === "group" ? "rooms-preview" : null),
+    env.DB.prepare("DELETE FROM test_group_members WHERE group_id='rooms-preview'"),
+    ...ids.map(id => env.DB.prepare("INSERT INTO test_group_members(group_id, member_id, added_at) VALUES ('rooms-preview', ?, 0)").bind(id)),
   ]);
   resetFeatureGateCache();
 }
