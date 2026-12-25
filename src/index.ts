@@ -181,7 +181,7 @@ import { serveGameRelay } from "./game-relay";
 import { componentPreview, gameRoutes, usedGameComponents } from "./game-routes";
 import { README_MEDIA_PATH } from "./game-readme-media";
 import { gameSourceRoutes } from "./game-source-routes";
-import { EVENT_API, FEATURES, GAME_API, ROOM_API, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
+import { EVENT_API, FEATURES, GAME_API, ROOM_API, ROOM_INVITE_PATH, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
 import { gameSubmissionNotice, pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
 import { checkedSave, parseSaveCondition, parseSaveRev, putSave, removeSave, sandboxSources, saveSnapshot, SAVE_MAX_VALUE_BYTES } from "./saves";
@@ -368,7 +368,7 @@ app.use("*", async (c, next) => {
 app.use("*", async (c, next) => {
   await next();
   const url = new URL(c.req.url);
-  if ((isPlayHost(url.host) || SITE_PLAY_PATH.test(url.pathname)) &&
+  if ((isPlayHost(url.host) || SITE_PLAY_PATH.test(url.pathname) || ROOM_INVITE_PATH.test(url.pathname)) &&
       c.res.headers.get("Content-Type")?.toLowerCase().includes("text/html") &&
       !c.res.headers.get("X-Robots-Tag")?.includes("noindex")) {
     c.header("X-Robots-Tag", "noindex, nofollow");

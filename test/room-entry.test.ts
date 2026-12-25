@@ -2,18 +2,18 @@ import { env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Hono } from "hono";
 import worker from "../src/index";
-import { ROOM_API } from "../src/feature-gates";
+import { ROOM_API, ROOM_INVITE_PATH } from "../src/feature-gates";
 import { roomAvatar, roomFace } from "../src/room-avatar";
 import { createRoomEntryRoutes, newRoomCode, type RoomCardCheck, type RoomEntryDeps, type RoomStub } from "../src/room-entry";
 import { HttpError, type Env } from "../src/types";
 import { bearer, identities, makeMember, resetDb, restoreUpstream, roomsGate } from "./helpers";
 
 const CODE = "ABCDEFGHJK", NEXT = "KJHGFEDCBA";
-const card = { id: 7, name: "測試卡", coverUrl: null };
+const card = { id: 7, roleId: "role-7", name: "測試卡", coverUrl: null };
 const fine: RoomCardCheck = { ok: true, card, version: "v1", extensions: [] };
 
 /** 假的房間服務與卡片：記下被叫了什麼，回什麼由測試決定。 */
-function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?: () => Promise<{ version: string }> } = {}) {
+function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?: () => Promise<never> } = {}) {
   const calls: Array<[string, ...unknown[]]> = [];
   const note = <A extends unknown[], R>(name: string, fn: (...a: A) => R) => (...a: A) => { calls.push([name, ...a]); return fn(...a); };
   const room: RoomStub = {
@@ -28,7 +28,7 @@ function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?
     rooms: () => ({ idFromName: (code) => ({ toString: () => `id-of-${code}` }), get: () => stub }),
     newCode: () => NEXT,
     cards: {
-      capture: note("capture", async () => (over.capture ? over.capture() : { version: "v2" })),
+      capture: note("capture", async () => (over.capture ? over.capture() : { version: "v2", card })),
       check: note("check", async () => over.check ?? fine),
       release: note("release", async () => {}),
     },
@@ -78,7 +78,7 @@ describe("房間的主站入口", () => {
   it("開房：先存卡片再開，回連線要用的東西；不含房間編號與帳號", async () => {
     const { call, calls, names } = setup({ room: inside });
     const out = await call("", "alice", { card: "7", options: { capacity: 4 }, page: { roleId: "r1", junk: 1 } });
-    expect([out.status, out.body]).toEqual([200, { code: NEXT, ticket: "t.t.t", page: 1, version: "v2", url: `wss://rooms.test/r/${NEXT}` }]);
+    expect([out.status, out.body]).toEqual([200, { code: NEXT, roleId: "role-7", ticket: "t.t.t", page: 1, version: "v2", url: `wss://rooms.test/r/${NEXT}` }]);
     expect(names().slice(0, 2)).toEqual(["capture", "enter"]);
     expect(names()).not.toContain("release");
     expect(calls[0][2]).toMatchObject({ roomId: `id-of-${NEXT}`, card: { ref: "7" }, page: { roleId: "r1" } });
@@ -118,7 +118,7 @@ describe("房間的主站入口", () => {
 
   it("進房：用房間鎖住的版本；第一次進來才登記；房間說不行就照樣回", async () => {
     const first = setup();
-    expect((await first.call(`/${CODE.toLowerCase()}/enter`, "alice", { spectator: true })).body).toEqual({ code: CODE, ticket: "t.t.t", page: 1, version: "v1", url: `wss://rooms.test/r/${CODE}` });
+    expect((await first.call(`/${CODE.toLowerCase()}/enter`, "alice", { spectator: true })).body).toEqual({ code: CODE, roleId: "role-7", ticket: "t.t.t", page: 1, version: "v1", url: `wss://rooms.test/r/${CODE}` });
     expect(first.calls.find(([n]) => n === "enter")!.slice(1, 5)).toEqual([CODE, "v1", expect.objectContaining({ accountKey: alice }), { join: { spectator: true, resume: undefined } }]);
     expect(first.calls.find(([n]) => n === "check")!.at(-1)).toBe(true);
     const back = setup({ room: inside });
@@ -200,4 +200,9 @@ it("頭像的網址真的打得開，亂填的是 404", async () => {
   const { avatarUrl } = await roomFace(at, alice, "room-1");
   expect((await worker.fetch(new Request(`https://c.test${avatarUrl}`), at as never, ctx)).status).toBe(200);
   expect((await worker.fetch(new Request("https://c.test/v1/room-avatars/nope"), at as never, ctx)).status).toBe(404);
+});
+
+it("邀請頁不讓搜尋引擎收", () => {
+  for (const path of ["/r/ABCDEFGHJK", "/en/r/ABCDEFGHJK", "/zh-Hant/r/x/"]) expect(ROOM_INVITE_PATH.test(path)).toBe(true);
+  for (const path of ["/r", "/resources", "/cards/r/x", "/r/a/b"]) expect(ROOM_INVITE_PATH.test(path)).toBe(false);
 });

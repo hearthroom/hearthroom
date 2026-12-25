@@ -20,6 +20,8 @@ function route(url: URL): { path: string; type: string } | null {
     [/^\/authors\/[^/]+$/, "/authors/_", "author"],
     [/^\/play\/[^/]+$/, "/play/_", "play"],
     [/^\/campaign\/[^/]+$/, "/campaign/_", "campaign"],
+    // 網址就是房間的邀請碼
+    [/^\/r\/[^/]+$/, "/r/_", "room"],
     [/^\/blog(?:\/[^/]+){0,2}$/, "/blog", "blog"],
     // 組件頁與源頁的網址帶著別人的 GitHub 倉庫名，報表只留一個頁型
     [/^\/components\/.+$/, "/components/_", "components"],

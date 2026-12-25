@@ -75,6 +75,8 @@ const pages: RouteRecordRaw[] = [
   { path: "games/components/:rest(.*)*", redirect: (to) => ({ path: withLocale(["/components", ...[to.params.rest ?? []].flat().filter(Boolean)].join("/"), localeOf(to)), query: to.query, hash: to.hash }) },
   // 卡片賽事（預覽）：跟遊戲專區同一道門。入口、頁名都不給非成員，他們打這個網址跟亂打的一樣
   { path: "events", component: FeatureGate, meta: { feature: "events", page: () => import("./pages/EventsPage.vue"), keepScrollOnQuery: true } },
+  // 聯機房間的邀請頁：朋友點連結進來的第一頁。沒登入先登入再回來；進房就是去遊玩頁，所以要有舞台才有這一頁
+  ...(stageSite ? [{ path: "r/:code", component: FeatureGate, meta: { auth: true, feature: "rooms", page: () => import("./pages/RoomInviteEntry.vue"), petAway: true } }] : []),
   ...(stageSite ? [{ path: "cards/:roleId/edit", component: EditorEntry, meta: { auth: true, feature: "editor", workspace: true, petAway: true } }] : []),
   // 卡片工坊：一個擴充的詳情（可分享，跟卡片頁一樣不必登入就看得到）
   { path: "workshops/:id", component: () => import("./pages/ExtensionPage.vue"), meta: { petQuietOnPhone: true } },
