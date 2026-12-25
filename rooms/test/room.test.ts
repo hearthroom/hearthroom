@@ -1,5 +1,5 @@
 /** 房間服務跑跟本機假房間同一套一致性測試，再加上只有正式服務才有的行為。 */
-import { evictDurableObject, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
+import { env, evictDurableObject, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { roomCreateArgs } from "../../stage/src/common/room";
 import type { RoomTicket } from "../../stage/src/common/room-socket";
@@ -7,7 +7,7 @@ import { RoomEngine } from "../../stage/src/common/room-engine";
 import { alarmOf, drained, harness, stubOf, wait } from "./harness";
 import { MARK } from "./worker";
 import entrance from "../src/index";
-import type { Env } from "../src/room";
+import { newRoomCode, type Env } from "../src/room";
 import { signTicket } from "../src/ticket";
 
 it("沒開過的邀請碼：進不去，也不會留下任何資料", async () => {
@@ -58,6 +58,7 @@ it("同一張憑證連太多次：在門口就擋，不叫醒房間，記一筆�
   expect([await dial(other), woken]).toEqual([404, 11]);
 });
 
+const idOf = (code: string) => (env as unknown as Env).ROOMS.idFromName(code).toString();
 /** 等到成立，最多 10 秒。不用 vi.waitFor：它每等一次就把測試的時鐘往前推，配額會跟著補回來。 */
 const until = async (ok: () => boolean) => { for (let i = 0; i < 2_000 && !ok(); i += 1) await wait(5); };
 
@@ -242,10 +243,10 @@ it("下一間用主站給的卡片版本與名字，不沿用這一間的；頁�
   const rooms = harness();
   const a = rooms.person("A");
   const { code } = await a.sdk.room.create({ capacity: 2 }); await rooms.settle();
-  const made = await stubOf(code).next("7", { accountKey: "account-1-A", name: "A\u0007 renamed", avatarUrl: "" }, null);
+  const made = await stubOf(code).next({ accountKey: "account-1-A", name: "A\u0007 renamed", avatarUrl: "" }, null, { code: newRoomCode(), version: "7" });
   expect(made.ok).toBe(true);
   expect(await stubOf((made as { code: string }).code).preview("someone")).toMatchObject({ version: "7", host: { name: "A renamed" }, capacity: 2 });
-  expect(await stubOf(code).next("7", { accountKey: "stranger", name: "S", avatarUrl: "" }, null)).toEqual({ ok: false, code: "ROOM_UNAVAILABLE" });
+  expect(await stubOf(code).next({ accountKey: "stranger", name: "S", avatarUrl: "" }, null, { code: newRoomCode(), version: "7" })).toEqual({ ok: false, code: "ROOM_UNAVAILABLE" });
 });
 
 it("開房參數由房間服務自己驗：不對就不開，也不留下資料", async () => {
@@ -266,7 +267,8 @@ it("主站問他在不在房裡：只有現在在房裡的人有答案；房間�
   await b.sdk.room.join({ code }); await rooms.settle();
   const [ka, kb] = ["account-1-A", "account-2-B"];
   const mine = await stubOf(code).membership(ka);
-  expect(mine).toEqual({ roomId: expect.stringMatching(/^r_[0-9a-f]{16}$/), version: "1", from: null });
+  // 主站拿邀請碼就算得出編號，也能憑編號叫到這間房；反過來推不出邀請碼
+  expect(mine).toEqual({ roomId: idOf(code), version: "1", from: null });
   expect(await stubOf(code).membership(kb)).toEqual(mine);
   expect([await stubOf(code).membership("stranger"), await stubOf("HHHHHHHHHH").membership(ka)]).toEqual([null, null]);
   const pass = await (await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify({ account: "c", name: "C", code }) })).json<RoomTicket>();
@@ -280,10 +282,29 @@ it("主站問他在不在房裡：只有現在在房裡的人有答案；房間�
   ws.close();
   await b.sdk.room.leave(); await rooms.settle();
   expect([await stubOf(code).membership(kb), await stubOf(code).membership(ka)]).toEqual([null, mine]);
-  const next = await stubOf(code).next("2", { accountKey: ka, name: "A", avatarUrl: "" }, null);
+  const next = await stubOf(code).next({ accountKey: ka, name: "A", avatarUrl: "" }, null, { code: newRoomCode(), version: "2" });
   const after = await stubOf((next as { code: string }).code).membership(ka);
-  expect(after).toEqual({ roomId: expect.stringMatching(/^r_[0-9a-f]{16}$/), version: "2", from: mine!.roomId });
-  expect(after!.roomId).not.toBe(mine!.roomId);
+  expect(after).toEqual({ roomId: idOf((next as { code: string }).code), version: "2", from: mine!.roomId });
+});
+
+it("去下一間分兩步：先問，要新開的才由主站帶新的邀請碼與版本來開；已經開過的直接給，不用再存一次卡片", async () => {
+  const rooms = harness();
+  const a = rooms.person("A"), b = rooms.person("B");
+  await a.sdk.room.create({ capacity: 3 });
+  const code = a.sdk.room.info()!.code;
+  await b.sdk.room.join({ code }); await rooms.settle();
+  const [host, guest] = [{ accountKey: "account-1-A", name: "A", avatarUrl: "" }, { accountKey: "account-2-B", name: "B", avatarUrl: "" }];
+  const fresh = newRoomCode();
+  expect(await stubOf(code).next(host, null, null)).toEqual({ ok: true, code: null });
+  expect(await stubOf(code).next(guest, null, null)).toEqual({ ok: false, code: "NOT_ALLOWED" });
+  expect(await stubOf(code).next(host, { capacity: 0 }, null)).toMatchObject({ ok: false, code: "INVALID_ARGS" });
+  expect(await stubOf(code).membership("account-1-A")).toMatchObject({ version: "1" });
+  expect(await stubOf(fresh).membership("account-1-A")).toBe(null);
+  expect(await stubOf(code).next(guest, null, { code: fresh, version: "2" })).toEqual({ ok: false, code: "NOT_ALLOWED" });
+  expect(await stubOf(code).next(host, null, { code: fresh, version: "2" })).toEqual({ ok: true, code: fresh });
+  expect(await stubOf(fresh).membership("account-1-A")).toEqual({ roomId: idOf(fresh), version: "2", from: idOf(code) });
+  expect(await stubOf(code).next(guest, null, null)).toEqual({ ok: true, code: fresh });
+  expect(await stubOf(code).next(host, null, { code: newRoomCode(), version: "3" })).toEqual({ ok: true, code: fresh });
 });
 
 it("計數只有事件名與結果，沒有房間、成員、帳號與憑證", async () => {
@@ -293,7 +314,7 @@ it("計數只有事件名與結果，沒有房間、成員、帳號與憑證", a
   const who = { accountKey: "account-secret", name: "Secret", avatarUrl: "" };
   await stubOf(code).enter(code, "1", who, { create: roomCreateArgs({ capacity: 2 }) });
   await stubOf(code).enter(code, "2", who, { join: { spectator: false } });
-  await stubOf(code).next("1", who, null);
+  await stubOf(code).next(who, null, { code: newRoomCode(), version: "1" });
   expect(points).toEqual([["enter", "created"], ["enter", "VERSION_MISMATCH"], ["next", "NETWORK"]].map((blobs) => ({ indexes: [blobs[0]], blobs, doubles: [1] })));
 });
 

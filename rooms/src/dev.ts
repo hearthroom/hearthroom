@@ -36,7 +36,7 @@ export default {
     if (url.pathname !== "/dev/enter" && url.pathname !== "/dev/next") return rooms.fetch(request as never, env);
     const body = await request.json<{ account: string; name: string; version?: string; create?: unknown; code?: string; spectator?: boolean; resume?: number; mutes?: string[]; options?: unknown }>();
     if (url.pathname === "/dev/next") {
-      const made = await env.ROOMS.get(env.ROOMS.idFromName(body.code ?? "")).next(body.version ?? "1", { accountKey: body.account, name: body.name, avatarUrl: "", mutes: body.mutes }, body.options ?? null);
+      const made = await env.ROOMS.get(env.ROOMS.idFromName(body.code ?? "")).next({ accountKey: body.account, name: body.name, avatarUrl: "", mutes: body.mutes }, body.options ?? null, { code: newRoomCode(), version: body.version ?? "1" });
       return Response.json(made, { status: made.ok ? 200 : 409 });
     }
     const code = body.create ? newRoomCode() : body.code ?? "";

@@ -23,7 +23,8 @@ export interface Env {
 }
 export type EnterRequest = { /** 卡片給的原樣，這裡自己驗。 */ create: unknown; /** 先前幾間移出過的帳號鍵；從上一間開過來的才有。 */ barred?: string[]; /** 從哪一間開過來的（房間編號）。 */ from?: string } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } };
 export type EnterResult = { ok: true; ticket: string; page: number } | { ok: false; code: string; data?: Record<string, unknown> };
-export type NextResult = { ok: true; code: string } | { ok: false; code: string; data?: Record<string, unknown> };
+/** code 是 null：可以開，但要主站帶新的邀請碼與版本再叫一次。 */
+export type NextResult = { ok: true; code: string | null } | { ok: false; code: string; data?: Record<string, unknown> };
 /** renewed：頁面說過收到新的續連憑證了。since：在那之前就先要的整間內容，從哪一則接著補；沒要過就沒有。 */
 type Attachment = { conn: string; member: string; ready: boolean; at: number; renewed: boolean; since?: number };
 
@@ -165,13 +166,14 @@ export class Room extends DurableObject<Env> {
   }
 
   /**
-   * 去下一間：回它的邀請碼，還沒有就開一間。主站重新驗過這個人的資格才叫；version 是現在發布的卡片版本，options 是 null 就沿用這一間的設定。
+   * 去下一間：回它的邀請碼，還沒有就開一間。主站重新驗過這個人的資格才叫；options 是 null 就沿用這一間的設定。
+   * 分兩步：opening 先給 null 問能不能開，要新開的主站才去存卡片，再帶新的邀請碼與版本來。已經開過的第一步就給。
    * 頁面自己送的不算數，所以開房一定經過主站。
    */
-  async next(version: string, person: RoomPerson, options: unknown): Promise<NextResult> {
+  async next(person: RoomPerson, options: unknown, opening: { code: string; version: string } | null): Promise<NextResult> {
     await this.wake();
     let result: NextResult;
-    try { result = { ok: true, code: await this.onward(version, tidy(person), options) }; }
+    try { result = { ok: true, code: await this.onward(tidy(person), options, opening) }; }
     catch (e) {
       const { code, data } = e instanceof Unsaved ? { code: "NETWORK", data: undefined } : e as { code?: string; data?: Record<string, unknown> };
       // 沒做成：記憶體可能改到一半，從存下來的重建；重建不了才重啟整間
@@ -182,21 +184,27 @@ export class Room extends DurableObject<Env> {
     this.mark("next", result.ok ? "ok" : result.code);
     return result;
   }
-  private async onward(version: string, person: RoomPerson, options: unknown): Promise<string> {
+  private async onward(person: RoomPerson, options: unknown, opening: { code: string; version: string } | null): Promise<string | null> {
     if (!this.engine) throw await this.unavailable(person.accountKey);
     const asked = this.engine.nextToCheck(person.accountKey, Date.now());
     // 期間擋住其他事件，跟開下一間一樣；問不到就當作進得去，讓進房那一步去判斷
     if (asked) this.engine.nextChecked(asked, await this.ctx.blockConcurrencyWhile(() => this.stub(asked.code).entry(asked.accountKey, asked.spectator).catch(() => "open" as const)));
     const now = Date.now();
-    const made = this.engine.next(person, version, options ?? undefined, now, this.open);
+    const made = this.engine.next(person, opening, options ?? undefined, now, this.open);
     this.activeAt = now;
     await this.commit(made.out);
     if ("error" in made) throw roomError(made.error);
     return made.code;
   }
 
-  /** 主站在驗資格、給房間快照之前問：他現在在不在這間房裡。 */
-  async membership(accountKey: string): Promise<RoomMembership | null> { return this.engine?.membership(accountKey) ?? null; }
+  /**
+   * 主站在驗資格、給房間快照之前問：他現在在不在這間房裡。
+   * roomId 是這個物件自己的編號：主站拿邀請碼就算得出來，也能憑它叫到這間房；推不出邀請碼，也不能拿來連線。
+   */
+  async membership(accountKey: string): Promise<RoomMembership & { roomId: string } | null> {
+    const found = this.engine?.membership(accountKey);
+    return found ? { roomId: this.ctx.id.toString(), ...found } : null;
+  }
 
   /** 進房前的平台頁面用。進不去的一律 null。 */
   async preview(accountKey: string): Promise<RoomPreview | null> { return this.engine?.preview(accountKey) ?? null; }
@@ -345,8 +353,8 @@ export class Room extends DurableObject<Env> {
    * 開下一間：先開好才記下來。期間擋住這一間的其他事件，送出的順序才不會亂。
    * 開不成就整件事不算，按的人看到網路錯誤可以再按；多開的空房間會自己過期。
    */
-  private async spawn({ code, version, person, options, barred, from }: NonNullable<RoomOutput["spawn"]>): Promise<void> {
-    const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, person, { create: options, barred, from }).catch(() => null));
+  private async spawn({ code, version, person, options, barred }: NonNullable<RoomOutput["spawn"]>): Promise<void> {
+    const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, person, { create: options, barred, from: this.ctx.id.toString() }).catch(() => null));
     if (!made?.ok) throw new Unsaved(null, true);
   }
 
