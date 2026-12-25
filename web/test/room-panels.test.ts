@@ -208,11 +208,13 @@ describe("成員與房主的動作", () => {
     await flush();
     expect(text()).toContain("那個人有辦法看到隱藏的內容");
     expect(text()).not.toMatch(/結束 \d+ 小時後刪除/);
+    expect(text()).not.toContain("擴充");
     await click(button("取消"));
     expect(await asked).toBe(false);
-    asked = panels.value.confirmStart(24);
+    asked = panels.value.confirmStart(24, true);
     await flush();
     expect(text()).toContain("結束 24 小時後刪除");
+    expect(text()).toContain("房間裡暫時不使用擴充內容。");
     await click("room-start");
     expect(await asked).toBe(true);
     expect(await panels.value.confirmStart()).toBe(true);
@@ -399,6 +401,13 @@ describe("邀請頁", () => {
     expect(text()).toContain("結束 24 小時後刪除");
     await click("room-join");
     expect(enter).toHaveBeenCalledWith("K7WM2QHX4T", { spectator: false });
+  });
+  it("這張卡有會改畫面的擴充時才說房間裡不使用", async () => {
+    await page(invited);
+    expect(text()).not.toContain("擴充");
+    app!.unmount(); document.body.innerHTML = "";
+    await page({ ...invited, extensionsOff: true });
+    expect(text()).toContain("房間裡暫時不使用擴充內容。");
   });
   it("看頁面時被處分：按加入後換成說明，看得到結束時間，不能再按加入", async () => {
     const load = vi.fn<() => Promise<RoomInvite>>(async () => invited);

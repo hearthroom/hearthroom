@@ -99,7 +99,7 @@ async function enter(spectator: boolean) {
         <h1 class="room-invite__title">{{ heading }}</h1>
         <p>{{ open.seatsLeft > 0 ? $t("rooms.page.people", { n: open.memberCount, seats: open.seatsLeft }) : $t(open.canSpectate ? "rooms.page.fullWatch" : "rooms.page.full") }}</p>
         <p v-if="open.seatsLeft > 0 || open.canSpectate" class="room-invite__self">{{ $t("rooms.page.as", { name: open.self.name }) }}</p>
-        <RoomNotes class="room-invite__notes" :retention-hours="open.retentionHours" />
+        <RoomNotes class="room-invite__notes" :retention-hours="open.retentionHours" :extensions-off="open.extensionsOff" />
         <p v-if="enterFailed" class="notice notice--error" role="alert">{{ $t("rooms.page.joinFailed") }}</p>
         <div class="room-invite__actions">
           <button v-if="open.canSpectate" type="button" class="btn btn--lg" :class="{ 'btn--primary': open.seatsLeft <= 0 }" :disabled="entering" data-testid="room-watch" @click="enter(true)">{{ $t("rooms.page.watch") }}</button>

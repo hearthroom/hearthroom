@@ -4,7 +4,7 @@
  *
  * 由站台畫在卡片之上，卡片關不掉、也不能代按。宿主交進 RoomPanelHost，並用露出的兩個方法開面板：
  *   open(panel, memberId?, anchor?)  卡片要求打開面板時叫；開不了回 false
- *   confirmStart(retentionHours?)    開房之前叫；第一次看須知，之後直接回 true
+ *   confirmStart(retentionHours?, extensionsOff?)  開房之前叫；第一次看須知，之後直接回 true
  * 停住的那一條看 info.leadPaused 自己出現，停住的人回來就自己收掉。
  *
  * 檢舉與封鎖不靠房間連線，所以房間結束時這兩張留著，其餘的關掉。
@@ -32,7 +32,7 @@ const ready = useRoomsMessages();
 type Person = Pick<RoomPanelMember, "id" | "name" | "avatarUrl">;
 interface RoomRef { code: string; cardName: string }
 type View =
-  | { name: "start"; retentionHours?: number | null }
+  | { name: "start"; retentionHours?: number | null; extensionsOff?: boolean }
   | { name: "restricted"; until: number }
   | { name: "invite" | "members" | "takeover" | "end" }
   | { name: "member" | "remove"; who: Person }
@@ -81,10 +81,10 @@ const roomRef = (): RoomRef | null => state.value ? { code: state.value.code, ca
 const SEEN = "rooms.notes.seen";
 let startDone: ((ok: boolean) => void) | null = null;
 function seenNotes(): boolean { try { return localStorage.getItem(SEEN) === "1"; } catch { return false; } }
-function confirmStart(retentionHours?: number | null): Promise<boolean> {
+function confirmStart(retentionHours?: number | null, extensionsOff = false): Promise<boolean> {
   if (seenNotes()) return Promise.resolve(true);
   startDone?.(false);
-  void show([{ name: "start", retentionHours }]);
+  void show([{ name: "start", retentionHours, extensionsOff }]);
   return new Promise((resolve) => { startDone = resolve; });
 }
 function finishStart(ok: boolean) {
@@ -233,7 +233,7 @@ const title = computed(() => {
       <div ref="body" class="room-panel" :data-view="view.name">
         <template v-if="view.name === 'start'">
           <p class="muted">{{ $t("rooms.start.body") }}</p>
-          <RoomNotes :retention-hours="view.retentionHours" />
+          <RoomNotes :retention-hours="view.retentionHours" :extensions-off="view.extensionsOff" />
           <div class="modal__actions">
             <button type="button" class="btn" @click="finishStart(false)">{{ $t("dialog.cancel") }}</button>
             <button type="button" class="btn btn--primary" data-autofocus data-testid="room-start" @click="finishStart(true)">{{ $t("rooms.start.open") }}</button>

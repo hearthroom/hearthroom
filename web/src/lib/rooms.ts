@@ -240,6 +240,8 @@ export type RoomInvite =
       seatsLeft: number;
       canSpectate: boolean;
       retentionHours?: number | null;
+      /** 這張卡有會改畫面的擴充，在房間裡停用；沒有就不提。 */
+      extensionsOff?: boolean;
       self: { name: string; avatarUrl: string };
     }
   | { kind: "unavailable"; card?: { id: string | number; name: string } | null }

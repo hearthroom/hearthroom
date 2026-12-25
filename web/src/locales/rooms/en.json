@@ -4,6 +4,7 @@
   "rooms.notes.end": "The room closes after everyone has been offline for {minutes} minutes, or {hours} hours after it was opened.",
   "rooms.notes.keep": "Chat, including messages that disappear on their own, is deleted {hours} hours after the room closes. Reported parts are kept until the report is resolved.",
   "rooms.notes.keepPlain": "Chat, including messages that disappear on their own, is deleted some time after the room closes. Reported parts are kept until the report is resolved.",
+  "rooms.notes.extensionsOff": "Extensions aren’t used in rooms for now.",
   "rooms.start.title": "Play with friends",
   "rooms.start.body": "Once the room is open, send friends the link and they can join.",
   "rooms.start.open": "Open a room",

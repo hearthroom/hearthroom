@@ -4,6 +4,7 @@
   "rooms.notes.end": "모두 {minutes}분 동안 오프라인이거나 방을 연 지 {hours}시간이 지나면 방이 종료돼요.",
   "rooms.notes.keep": "채팅 내용(자동으로 사라지는 메시지 포함)은 방이 종료되고 {hours}시간 뒤에 삭제돼요. 신고된 부분은 처리가 끝날 때까지 보관돼요.",
   "rooms.notes.keepPlain": "채팅 내용(자동으로 사라지는 메시지 포함)은 방이 종료되고 얼마 뒤에 삭제돼요. 신고된 부분은 처리가 끝날 때까지 보관돼요.",
+  "rooms.notes.extensionsOff": "지금은 방에서 확장팩을 사용하지 않아요.",
   "rooms.start.title": "친구와 함께 하기",
   "rooms.start.body": "방을 연 뒤 친구에게 링크를 보내면 바로 참여할 수 있어요.",
   "rooms.start.open": "방 열기",
