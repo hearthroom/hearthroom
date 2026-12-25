@@ -33,7 +33,7 @@ async function run(told) {
   const sock = new WebSocket(other.url, ["room.v1", other.ticket]);
   const leads = []; let since = 0;
   sock.onmessage = (e) => { if (e.data === "pong") return; const f = JSON.parse(e.data); if (f.t === "lead") leads.push(Math.round((Date.now() - since) / 100) / 10); };
-  await new Promise((r) => { sock.onopen = r; }); sock.send(JSON.stringify({ t: "hello", since: 0 }));
+  await new Promise((r) => { sock.onopen = r; }); sock.send(JSON.stringify({ t: "hello", since: 0 })); sock.send(JSON.stringify({ t: "page", hidden: false }));
   const ping = setInterval(() => sock.send("ping"), 5000);
   await wait(1000);
   since = Date.now();
