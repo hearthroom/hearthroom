@@ -27,6 +27,7 @@ type MockR2Entry = { body: Uint8Array; httpMetadata?: Record<string, string> };
 
 function createMockR2() {
   const store = new Map<string, MockR2Entry>();
+  const gets: string[] = [];
   const puts: string[] = [];
   const deletes: string[] = [];
   const bucket = {
@@ -35,6 +36,7 @@ function createMockR2() {
       return e ? { key, size: e.body.byteLength } : null;
     },
     async get(key: string) {
+      gets.push(key);
       const e = store.get(key);
       if (!e) return null;
       return {
@@ -69,7 +71,7 @@ function createMockR2() {
       }
     },
   } as unknown as R2Bucket;
-  return { bucket, store, puts, deletes };
+  return { bucket, store, gets, puts, deletes };
 }
 
 interface MockWorkshopSpec {
@@ -1258,33 +1260,56 @@ describe("multiplayer room card version & host extension snapshot", () => {
     const r2Key = mockR2.puts[0];
     expect(r2Key.startsWith("room-snapshots/")).toBe(true);
 
-    // 3) No public or avatar/media/evidence route can read room-snapshots (anonymous or signed-in non-member)
-    for (const path of [
-      `/${r2Key}`,
-      `/v1/${r2Key}`,
-      `/avatars/${r2Key}`,
-      `/v1/avatars/${r2Key}`,
-      `/v1/media/${r2Key}`,
-      `/v1/blog/media/${r2Key}`,
-      `/media/${r2Key}`,
-      `/v1/campaign/evidence/${encodeURIComponent(r2Key)}`,
-      `/arkolink-api/open/v1/${r2Key}`,
-      `/v1/rooms/room-snapshots/card`,
-    ]) {
+    // 3) No public or avatar/media/evidence route can read room-snapshots (anonymous or signed-in non-member).
+    // When web/dist is built, unmatched *.json paths fall through to ASSETS with not_found_handling = "single-page-application"
+    // and return the exact same HTML shell as any nonexistent *.json path (never the R2 snapshot).
+    const spaControlRes = await callWorker("/no-such/page.json", { env: e });
+    const spaControlBody = await spaControlRes.text();
+    const hasSpaShell = spaControlRes.status === 200;
+    if (hasSpaShell) {
+      expect((spaControlRes.headers.get("content-type") ?? "").toLowerCase()).toContain("text/html");
+      expect(spaControlBody).not.toContain("v1-script");
+      expect(spaControlBody).not.toContain("Wolf v1");
+      expect(spaControlBody).not.toContain("Welcome to v1");
+      expect(spaControlBody).not.toContain(r2Key);
+    }
+
+    function assertBlockedOrSpaShell(label: string, res: Response, body: string, allowSpaShell: boolean) {
+      if (allowSpaShell && hasSpaShell && res.status === 200) {
+        expect((res.headers.get("content-type") ?? "").toLowerCase(), label).toContain("text/html");
+        expect(body, label).toBe(spaControlBody);
+        expect(body, label).not.toContain(r2Key);
+      } else {
+        expect([400, 401, 403, 404], label).toContain(res.status);
+      }
+      expect(body, label).not.toContain("v1-script");
+      expect(body, label).not.toContain("Wolf v1");
+      expect(body, label).not.toContain("Welcome to v1");
+    }
+
+    const getsBefore = mockR2.gets.length;
+    const probeRoutes: { path: string; allowSpaShell: boolean }[] = [
+      { path: `/${r2Key}`, allowSpaShell: true },
+      { path: `/v1/${r2Key}`, allowSpaShell: true },
+      { path: `/avatars/${r2Key}`, allowSpaShell: true },
+      { path: `/v1/avatars/${r2Key}`, allowSpaShell: false },
+      { path: `/v1/media/${r2Key}`, allowSpaShell: true },
+      { path: `/v1/blog/media/${r2Key}`, allowSpaShell: true },
+      { path: `/media/${r2Key}`, allowSpaShell: true },
+      { path: `/v1/campaign/evidence/${encodeURIComponent(r2Key)}`, allowSpaShell: false },
+      { path: `/arkolink-api/open/v1/${r2Key}`, allowSpaShell: false },
+      { path: `/v1/rooms/room-snapshots/card`, allowSpaShell: false },
+    ];
+    for (const { path, allowSpaShell } of probeRoutes) {
       const anonRes = await callWorker(path, { env: e });
       const anonBody = await anonRes.text();
-      expect([400, 401, 403, 404], `anon ${path}`).toContain(anonRes.status);
-      expect(anonBody, `anon ${path}`).not.toContain("v1-script");
-      expect(anonBody, `anon ${path}`).not.toContain("Wolf v1");
-      expect(anonBody, `anon ${path}`).not.toContain("Welcome to v1");
+      assertBlockedOrSpaShell(`anon ${path}`, anonRes, anonBody, allowSpaShell);
 
       const userRes = await callWorker(path, { token: "stranger", env: e });
       const userBody = await userRes.text();
-      expect([400, 401, 403, 404], `stranger ${path}`).toContain(userRes.status);
-      expect(userBody, `stranger ${path}`).not.toContain("v1-script");
-      expect(userBody, `stranger ${path}`).not.toContain("Wolf v1");
-      expect(userBody, `stranger ${path}`).not.toContain("Welcome to v1");
+      assertBlockedOrSpaShell(`stranger ${path}`, userRes, userBody, allowSpaShell);
     }
+    expect(mockR2.gets.length).toBe(getsBefore);
     expect(captured.snapshotHash).toMatch(/^[a-f0-9]{64}$/);
 
     // 4) Missing ROOM_SNAPSHOTS binding: room capture fails cleanly with 503 without writing D1, while normal site features work
