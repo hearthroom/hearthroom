@@ -5,8 +5,8 @@
  * 醒來時從資料表與連線附帶的小資料重建。唯一不落盤的是限流配額，休眠過就等於重新算，影響很小。
  */
 import { DurableObject } from "cloudflare:workers";
-import { ROOM_FRAME_MAX, roomError, type ClientFrame, type RoomCreateOptions, type ServerFrame } from "../../stage/src/common/room";
-import { RoomEngine, type RoomEntry, type RoomOutput, type RoomPerson, type RoomPreview, type RoomSnapshot, type RoomTrace, type RoomWrite } from "../../stage/src/common/room-engine";
+import { ROOM_FRAME_MAX, roomCreateArgs, roomError, type ClientFrame, type ServerFrame } from "../../stage/src/common/room";
+import { RoomEngine, type RoomEntry, type RoomOutput, type RoomPerson, type RoomPreview, type RoomMembership, type RoomSnapshot, type RoomTrace, type RoomWrite } from "../../stage/src/common/room-engine";
 import { ROOM_CLOSE, ROOM_PROTOCOL, type ResumeFrame } from "../../stage/src/common/room-socket";
 import { signTicket } from "./ticket";
 
@@ -21,7 +21,7 @@ export interface Env {
   /** 同一張憑證一分鐘最多連幾次；沒綁就不擋。已經作廢的憑證簽名還是對的，沒有這道就能一直叫醒房間。 */
   ROOM_DIALS?: RateLimit;
 }
-export type EnterRequest = { create: Required<RoomCreateOptions>; /** 先前幾間移出過的帳號鍵；從上一間開過來的才有。 */ barred?: string[] } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } };
+export type EnterRequest = { /** 卡片給的原樣，這裡自己驗。 */ create: unknown; /** 先前幾間移出過的帳號鍵；從上一間開過來的才有。 */ barred?: string[]; /** 從哪一間開過來的（房間編號）。 */ from?: string } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } };
 export type EnterResult = { ok: true; ticket: string; page: number } | { ok: false; code: string; data?: Record<string, unknown> };
 export type NextResult = { ok: true; code: string } | { ok: false; code: string; data?: Record<string, unknown> };
 /** renewed：頁面說過收到新的續連憑證了。since：在那之前就先要的整間內容，從哪一則接著補；沒要過就沒有。 */
@@ -139,8 +139,9 @@ export class Room extends DurableObject<Env> {
       let out: RoomOutput;
       if ("create" in request) {
         if (this.engine || this.trace()) return { ok: false, code: "CONFLICT" };
+        const options = roomCreateArgs(request.create);
         this.tables();
-        const made = RoomEngine.create(code, version, who, request.create, id, newRoomCode, now, request.barred);
+        const made = RoomEngine.create(code, version, who, options, id, newRoomCode, now, request.barred, request.from);
         this.engine = made.engine; memberId = made.memberId; out = made.out;
       } else {
         if (!this.engine) throw await this.unavailable(who.accountKey);
@@ -193,6 +194,9 @@ export class Room extends DurableObject<Env> {
     if ("error" in made) throw roomError(made.error);
     return made.code;
   }
+
+  /** 主站在驗資格、給房間快照之前問：他現在在不在這間房裡。 */
+  async membership(accountKey: string): Promise<RoomMembership | null> { return this.engine?.membership(accountKey) ?? null; }
 
   /** 進房前的平台頁面用。進不去的一律 null。 */
   async preview(accountKey: string): Promise<RoomPreview | null> { return this.engine?.preview(accountKey) ?? null; }
@@ -341,8 +345,8 @@ export class Room extends DurableObject<Env> {
    * 開下一間：先開好才記下來。期間擋住這一間的其他事件，送出的順序才不會亂。
    * 開不成就整件事不算，按的人看到網路錯誤可以再按；多開的空房間會自己過期。
    */
-  private async spawn({ code, version, person, options, barred }: NonNullable<RoomOutput["spawn"]>): Promise<void> {
-    const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, person, { create: options, barred }).catch(() => null));
+  private async spawn({ code, version, person, options, barred, from }: NonNullable<RoomOutput["spawn"]>): Promise<void> {
+    const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, person, { create: options, barred, from }).catch(() => null));
     if (!made?.ok) throw new Unsaved(null, true);
   }
 

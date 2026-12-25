@@ -251,6 +251,44 @@ it("下一間用主站給的卡片版本與名字，不沿用這一間的；頁�
   expect(await stubOf(code).next("7", { accountKey: "stranger", name: "S", avatarUrl: "" }, null)).toEqual({ ok: false, code: "ROOM_UNAVAILABLE" });
 });
 
+it("開房參數由房間服務自己驗：不對就不開，也不留下資料", async () => {
+  const code = "GGGGGGGGGG";
+  const who = { accountKey: "a", name: "A", avatarUrl: "" };
+  for (const create of [undefined, null, {}, { capacity: 0 }, { capacity: 4, lead: "x" }, { capacity: "4" }]) {
+    expect(await stubOf(code).enter(code, "1", who, { create } as never)).toMatchObject({ ok: false, code: "INVALID_ARGS" });
+  }
+  expect(await runInDurableObject(stubOf(code), (_o, state) => state.storage.sql.exec("SELECT name FROM sqlite_master WHERE name NOT LIKE '\\_cf%' ESCAPE '\\'").toArray())).toEqual([]);
+  expect((await stubOf(code).enter(code, "1", who, { create: { capacity: 2 } })).ok).toBe(true);
+});
+
+it("主站問他在不在房裡：只有現在在房裡的人有答案；房間編號不是邀請碼，也不會送到頁面", async () => {
+  const rooms = harness();
+  const a = rooms.person("A"), b = rooms.person("B");
+  await a.sdk.room.create({ capacity: 3 });
+  const code = a.sdk.room.info()!.code;
+  await b.sdk.room.join({ code }); await rooms.settle();
+  const [ka, kb] = ["account-1-A", "account-2-B"];
+  const mine = await stubOf(code).membership(ka);
+  expect(mine).toEqual({ roomId: expect.stringMatching(/^r_[0-9a-f]{16}$/), version: "1", from: null });
+  expect(await stubOf(code).membership(kb)).toEqual(mine);
+  expect([await stubOf(code).membership("stranger"), await stubOf("HHHHHHHHHH").membership(ka)]).toEqual([null, null]);
+  const pass = await (await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify({ account: "c", name: "C", code }) })).json<RoomTicket>();
+  const ws = (await SELF.fetch(pass.url.replace(/^ws/, "http"), { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": `room.v1, ${pass.ticket}` } })).webSocket!;
+  const got: string[] = [];
+  ws.accept(); ws.addEventListener("message", (e) => { got.push(String(e.data)); });
+  for (const frame of [{ t: "page", hidden: false }, { t: "hello", since: 0 }]) ws.send(JSON.stringify(frame));
+  await until(() => got.some((f) => f.includes('"t":"sync"')));
+  expect(got.some((f) => f.includes('"t":"sync"'))).toBe(true);
+  expect(JSON.stringify([pass, got])).not.toContain(mine!.roomId);
+  ws.close();
+  await b.sdk.room.leave(); await rooms.settle();
+  expect([await stubOf(code).membership(kb), await stubOf(code).membership(ka)]).toEqual([null, mine]);
+  const next = await stubOf(code).next("2", { accountKey: ka, name: "A", avatarUrl: "" }, null);
+  const after = await stubOf((next as { code: string }).code).membership(ka);
+  expect(after).toEqual({ roomId: expect.stringMatching(/^r_[0-9a-f]{16}$/), version: "2", from: mine!.roomId });
+  expect(after!.roomId).not.toBe(mine!.roomId);
+});
+
 it("計數只有事件名與結果，沒有房間、成員、帳號與憑證", async () => {
   const code = "EEEEEEEEEE";
   const points: unknown[] = [];

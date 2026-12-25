@@ -2,7 +2,6 @@
  * 只給本機與量測用的入口（wrangler.dev.toml）：代替主站驗身分的那一步，正式部署不包含這支。
  * 身分直接相信請求裡寫的，所以絕對不能部署。
  */
-import { roomCreateArgs } from "../../stage/src/common/room";
 import rooms from "./index";
 import { newRoomCode, Room as BaseRoom, type EnterRequest, type Env } from "./room";
 
@@ -41,7 +40,7 @@ export default {
       return Response.json(made, { status: made.ok ? 200 : 409 });
     }
     const code = body.create ? newRoomCode() : body.code ?? "";
-    const enter: EnterRequest = body.create ? { create: roomCreateArgs(body.create) } : { join: { spectator: !!body.spectator, resume: body.resume } };
+    const enter: EnterRequest = body.create ? { create: body.create } : { join: { spectator: !!body.spectator, resume: body.resume } };
     const result = await env.ROOMS.get(env.ROOMS.idFromName(code)).enter(code, body.version ?? "1", { accountKey: body.account, name: body.name, avatarUrl: "", mutes: body.mutes }, enter);
     return Response.json(result.ok ? { code, ticket: result.ticket, page: result.page, url: `${url.origin.replace(/^http/, "ws")}/r/${code}` } : result, { status: result.ok ? 200 : 409 });
   },
