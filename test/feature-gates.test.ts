@@ -9,7 +9,7 @@ import { upsertCard } from "../src/cards";
 import { GAME_API, carriesGameFields, featureOn, scrubGameFields } from "../src/feature-gates";
 import worker from "../src/index";
 import { upstream } from "../src/upstream";
-import { appAdmins, bearer, eventsGate, gamesGate, makeMember, makeReviewer, resetDb, restoreUpstream, role, roomsGate, whoAmI } from "./helpers";
+import { appAdmins, bearer, eventsGate, gamesGate, makeMember, makeReviewer, resetDb, restoreUpstream, role, roomAiGate, roomsGate, whoAmI } from "./helpers";
 import type { Env } from "../src/types";
 
 const MEMBER = 5101;
@@ -101,13 +101,21 @@ describe("/v1/me/features", () => {
     expect(member.cache).toBe("private, no-store");
   });
 
-  it("offers shared room AI only where rooms are open and the billing server is connected", async () => {
+  it("offers shared room AI only where rooms and its own switch are open and the billing server is connected", async () => {
     const billed = { ROOM_BILLING_URL: "https://billing.test", ROOM_BILLING_SECRET: "k" };
+    await roomAiGate("on");
     expect((await call("/v1/me/features", MEMBER, "GET", billed)).json).toEqual({ games: true });
     await roomsGate("on");
     expect((await call("/v1/me/features", MEMBER)).json).toEqual({ games: true, rooms: true });
-    expect((await call("/v1/me/features", MEMBER, "GET", { ROOM_BILLING_URL: "https://billing.test" })).json).toEqual({ games: true, rooms: true });
+    expect((await call("/v1/me/features", MEMBER, "GET", { ...billed, ROOM_BILLING_SECRET: undefined })).json).toEqual({ games: true, rooms: true });
     expect((await call("/v1/me/features", MEMBER, "GET", billed)).json).toEqual({ games: true, rooms: true, roomAi: true });
+    await roomAiGate("group", MEMBER);
+    expect((await call("/v1/me/features", MEMBER, "GET", billed)).json).toMatchObject({ roomAi: true });
+    for (const close of [() => roomAiGate("group", REVIEWER), () => roomAiGate("off")]) {
+      await close();
+      // 開關的名字也不給沒有的人
+      expect((await call("/v1/me/features", MEMBER, "GET", billed)).json).toEqual({ games: true, rooms: true });
+    }
   });
 });
 

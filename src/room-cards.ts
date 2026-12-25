@@ -1,6 +1,7 @@
 /** 房間入口要的卡片資料，從版本快照（room-version.ts）接過來；也把「誰在這間房」接給快照的讀取。 */
 import type { Context } from "hono";
 import type { CardRow } from "./cards";
+import { featureOn } from "./feature-gates";
 import type { ProviderId } from "./providers";
 import { openRoomAi } from "./room-ai-open";
 import type { RoomCard, RoomCards, RoomNamespace } from "./room-entry";
@@ -49,7 +50,7 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
       if (found.error === "extension_unusable" && found.card) return { ok: false, reason: "extensions", card: shown(c, found.card), extensions: found.extensions ?? [] };
       return { ok: false, reason: found.error === "adult_content" ? "adult" : found.error === "region_unavailable" ? "region" : found.error === "card_private_unavailable" ? "closed" : "gone" };
     },
-    openAi: (c, roomId, room, declared) => openRoomAi(c.env, roomId, room, lang(c), declared),
+    openAi: async (c, roomId, room, declared) => await featureOn(c, "room_ai") && openRoomAi(c.env, roomId, room, lang(c), declared),
     async release(c, roomId) { await releaseRoomCardVersion(c.env, roomId); },
   };
 }

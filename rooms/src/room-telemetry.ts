@@ -25,6 +25,8 @@ export interface RoomTelemetrySignal {
 
 export interface SiteTelemetryBinding {
   recordRoomSignals?: (events: RoomTelemetrySignal[]) => Promise<unknown> | unknown;
+  /** 主站的 room_ai 開關對這幾位（站內成員編號）是不是都開著。 */
+  roomAiOpen?: (people: string[]) => Promise<unknown> | unknown;
 }
 
 export interface RoomTelemetryOptions {

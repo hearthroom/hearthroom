@@ -5,6 +5,7 @@ import { checkBody, signBody } from "../../shared/harbor-signature";
 import type { Env } from "../src/room";
 import { notify, type Sent } from "./billing-fake";
 import { harness, stubOf, wait } from "./harness";
+import { outside } from "./worker";
 
 const idOf = (code: string) => (env as unknown as Env).ROOMS.idFromName(code).toString();
 const tables = (code: string) => runInDurableObject(stubOf(code), (_o, state) => state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '\\_cf%' ESCAPE '\\' ORDER BY name").toArray().map((r) => r.name));
@@ -94,6 +95,26 @@ describe("送給計費伺服器的", () => {
     const [first, second] = billing.sent.filter((s) => s.path === "call").map((s) => s.body.revision);
     expect(second).toBeGreaterThan(first);
     await rooms.settle();
+  });
+
+  it.each(["call", "stop"] as const)("問的途中換了主控：舊主控者的 %s 不會帶著新的任期再送", async (kind) => {
+    let write!: () => void;
+    const { rooms, people: [a, b], billing } = await table(["A", "B"], () => new Promise((resolve) => { write = () => resolve({ text: "ok" }); }));
+    const stop = new AbortController();
+    const first = kind === "stop" ? a.sdk.room.ai.run("dm", {}, { step: "1", signal: stop.signal }).catch((e: { code: string }) => e.code) : null;
+    await rooms.settle();
+    let refuse!: () => void;
+    const held = new Promise<void>((resolve) => { refuse = resolve; });
+    billing.rig.reply = ({ path }) => (path === kind && billing.sent.filter((s) => s.path === kind).length === 1 ? held.then(() => Response.json({ error: "room_report_stale" }, { status: 409 })) : null);
+    const run = kind === "stop" ? (stop.abort(), first) : a.sdk.room.ai.run("dm", {}, { step: "1" }).catch((e: { code: string }) => e.code);
+    for (let i = 0; i < 400 && !billing.sent.some((s) => s.path === kind); i += 1) await wait(5);
+    await a.sdk.room.lead.pass(b.sdk.room.info()!.self);
+    refuse();
+    expect(await run).toBe("NOT_ALLOWED");
+    await rooms.settle();
+    expect(b.sdk.room.lead.get().self).toBe(true);
+    expect(billing.sent.filter((s) => s.path === kind)).toHaveLength(1);
+    if (kind === "stop") { expect(b.sdk.room.ai.running()).toHaveLength(1); write(); await rooms.settle(); } else expect(billing.calls).toEqual([]);
   });
 
   it("連不到、或回 503：NETWORK，不算數；同一步再叫就好", async () => {
@@ -242,4 +263,103 @@ it("再來一局：房主的帳號編號跟著過去，新的房間也開得了�
   expect(await a.sdk.room.ai.run("dm", {}, { step: "1" })).toMatchObject({ status: "complete", reused: false });
   await rooms.settle();
   expect(billing.problems).toEqual([]);
+});
+
+describe("站方的開關", () => {
+  const closed = async (run: Promise<unknown>) => { const e = await run.catch((x: unknown) => x) as { code: string; data: unknown }; return [e.code, e.data]; };
+  const off = ["AI_UNAVAILABLE", { status: "off" }];
+  const paths = (sent: Sent[]) => sent.filter((s) => s.path !== "members").map((s) => s.path);
+
+  it("進行中關掉：正在寫的照寫完，新的叫不出去；全房看到 off，真人照玩；打開後不用重進，同一步再叫", async () => {
+    let write!: () => void;
+    const { rooms, people: [a, b], billing } = await table(["A", "B"], ({ step }) => (step === "1" ? new Promise((resolve) => { write = () => resolve({ text: "one" }); }) : { text: `said ${step}` }));
+    const asked: string[][] = [];
+    let open = true;
+    outside.gate = async (people) => { asked.push(people); return open; };
+    const first = a.sdk.room.ai.run("dm", {}, { step: "1", to: "everyone" });
+    await rooms.settle();
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toHaveLength(2);
+    open = false;
+    expect(await closed(a.sdk.room.ai.run("dm", {}, { step: "2" }))).toEqual(off);
+    await rooms.settle();
+    expect([a, b].map((p) => p.sdk.room.ai.status())).toEqual(["off", "off"]);
+    // 已經知道關著：不再送，也不靠頁面自己停
+    expect(await closed(a.sdk.room.ai.run("dm", {}, { step: "2" }))).toEqual(off);
+    expect(paths(billing.sent)).toEqual(["call"]);
+    await b.sdk.room.send({ text: "still playing" });
+    write();
+    await rooms.settle();
+    expect(await first).toMatchObject({ status: "complete", text: "one" });
+    expect((await b.sdk.room.messages()).items.map((m) => m.text)).toEqual(["still playing", "one"]);
+    open = true;
+    await rooms.advance(21_000);
+    await rooms.settle();
+    expect([a, b].map((p) => p.sdk.room.ai.status())).toEqual(["ready", "ready"]);
+    expect(await a.sdk.room.ai.run("dm", {}, { step: "2" })).toMatchObject({ status: "complete", text: "said 2" });
+  });
+
+  it("沒有人叫 AI 也會停：關掉後 25 秒內全房是 off；沒開 AI 的房間不問", async () => {
+    const { rooms, people: [a, b] } = await table();
+    await rooms.advance(120_000);
+    await rooms.settle();
+    outside.gate = async () => false;
+    await rooms.advance(21_000);
+    await rooms.settle();
+    expect([a, b].map((p) => p.sdk.room.ai.status())).toEqual(["off", "off"]);
+    let asked = 0;
+    outside.gate = async () => { asked += 1; return true; };
+    const plain = harness();
+    const c = plain.person("C");
+    await c.sdk.room.create({ capacity: 2 });
+    await plain.settle();
+    await plain.advance(61_000);
+    await plain.settle();
+    expect(asked).toBe(0);
+  });
+
+  it("問不到、答得不對、太久沒回、主站還沒有這個方法：都當作關", async () => {
+    const { rooms, people: [a], billing } = await table(["A"]);
+    for (const gate of [() => Promise.reject(new Error("down")), async () => "yes", () => new Promise(() => {}), null] as Array<typeof outside.gate>) {
+      outside.gate = gate;
+      expect(await closed(a.sdk.room.ai.run("dm", {}, { step: "1" }))).toEqual(off);
+      outside.gate = async () => true;
+      await rooms.advance(21_000);
+      await rooms.settle();
+      expect(a.sdk.room.ai.status()).toBe("ready");
+    }
+    expect(paths(billing.sent)).toEqual([]);
+  });
+
+  it("關著的時候重新整理、房間睡醒，看到的還是 off；支付狀態變了也是", async () => {
+    const { rooms, people: [a], code } = await table(["A"]);
+    outside.gate = async () => false;
+    await closed(a.sdk.room.ai.run("dm", {}, { step: "1" }));
+    await rooms.settle();
+    await evictDurableObject(stubOf(code)).catch(() => {});
+    rooms.ai.setStatus(code, "needs_payer");
+    await rooms.settle();
+    expect(a.sdk.room.ai.status()).toBe("off");
+    const again = a.reload();
+    await again.sdk.room.join({ code });
+    await rooms.settle();
+    expect(again.sdk.room.ai.status()).toBe("off");
+    outside.gate = async () => true;
+    await rooms.advance(21_000);
+    await rooms.settle();
+    expect(again.sdk.room.ai.status()).toBe("needs_payer");
+  });
+
+  it("等開關的時候換了主控：舊主控者的呼叫不送", async () => {
+    const { rooms, people: [a, b], billing } = await table();
+    let answer!: (open: boolean) => void;
+    outside.gate = () => new Promise((resolve) => { answer = resolve; });
+    const run = a.sdk.room.ai.run("dm", {}, { step: "1" }).catch((e: { code: string }) => e.code);
+    for (let i = 0; i < 400 && !answer; i += 1) await wait(5);
+    await a.sdk.room.lead.pass(b.sdk.room.info()!.self);
+    answer(true);
+    expect(await run).toBe("NOT_ALLOWED");
+    await rooms.settle();
+    expect(paths(billing.sent)).toEqual([]);
+  });
 });

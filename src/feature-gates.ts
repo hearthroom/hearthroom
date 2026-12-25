@@ -13,7 +13,7 @@ import { providerOf, requestIdentity } from "./members";
 import { siteSessionCookie } from "./session-read";
 import type { Env } from "./types";
 
-export const FEATURES = ["games", "events", "rooms"] as const;
+export const FEATURES = ["games", "events", "rooms", "room_ai"] as const;
 export type Feature = (typeof FEATURES)[number];
 export type GateMode = { mode: "off" | "group" | "on"; group: string | null };
 
@@ -26,15 +26,25 @@ const OFF: GateMode = { mode: "off", group: null };
 /** 測試用：清掉 isolate 內的開關快取。 */
 export function resetFeatureGateCache(): void { modeCache.clear(); }
 
-export async function gateMode(db: D1Database, feature: Feature, now = Date.now()): Promise<GateMode> {
+export async function gateMode(db: D1Database, feature: Feature, now = Date.now(), ttl = MODE_TTL_MS): Promise<GateMode> {
   const hit = modeCache.get(feature);
-  if (hit && now - hit.at < MODE_TTL_MS) return hit.value;
+  if (hit && now - hit.at < ttl) return hit.value;
   const row = await db.prepare("SELECT mode, group_id FROM feature_gates WHERE feature=?").bind(feature)
     .first<{ mode: GateMode["mode"]; group_id: string | null }>();
   const value: GateMode = row && (row.mode === "on" || row.mode === "off" || (row.mode === "group" && row.group_id))
     ? { mode: row.mode, group: row.mode === "group" ? row.group_id : null } : OFF;
   modeCache.set(feature, { value, at: now });
   return value;
+}
+
+/** 這幾位（站內成員編號）是不是每一位都能用；ttl 是最多用多舊的開關。查不到就丟錯，由問的人當作關。 */
+export async function everyoneHas(db: D1Database, feature: Feature, members: string[], ttl: number): Promise<boolean> {
+  const gate = await gateMode(db, feature, Date.now(), ttl);
+  if (gate.mode !== "group" || !gate.group) return gate.mode === "on";
+  const wanted = [...new Set(members)];
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM test_group_members WHERE group_id=? AND member_id IN (SELECT value FROM json_each(?))")
+    .bind(gate.group, JSON.stringify(wanted)).first<{ n: number }>();
+  return wanted.length > 0 && row?.n === wanted.length;
 }
 
 /** 這個請求的帳號編號：bearer 或本站 session；認不出來回 null。 */

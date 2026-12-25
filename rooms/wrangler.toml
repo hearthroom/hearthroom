@@ -28,6 +28,8 @@ new_sqlite_classes = ["Room"]
 # 平常要開關用主站的功能開關：它關著時主站不發入場券，這裡開著也沒有人開得了房。這個是出事時主站以外的第二道。
 [vars]
 ROOMS_OPEN = "on"
+# 房間共同 AI 的計費伺服器。密鑰 BILLING_SECRET（送出）與 BILLING_INBOUND_SECRETS（收進）用 wrangler secret 放；沒放就等於沒接。
+BILLING_URL = "https://api.arkolink.com/open/v1/hosting/rooms"
 
 # 只記事件名與結果：進房、續連、再來一局、房間出錯。
 [[analytics_engine_datasets]]

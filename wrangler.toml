@@ -155,6 +155,8 @@ script_name = "hearthroom-rooms"
 [vars]
 # 頁面連房間的位址；{site} 換成玩家正在用的站台網域（rooms/wrangler.toml 的六條路由）。
 ROOMS_ORIGIN = "wss://rooms.{site}"
+# 房間共同 AI 的計費伺服器。密鑰 ROOM_BILLING_SECRET 用 wrangler secret 放；沒放就等於沒接，房間照常、只是沒有共同 AI。
+ROOM_BILLING_URL = "https://api.arkolink.com/open/v1/hosting/rooms"
 GAME_RELAY_COUNTRIES = "CN"
 GAME_OFFICIAL_SOURCE = "github:hearthroom/components"
 GAME_COMMUNITY_SOURCE = "github:hearthroom/components-community"

@@ -428,10 +428,10 @@ app.use("/v1/*", async (c, next) => {
 
 /** 這個人能用的功能：只列開著的，關著的不出現——功能名稱本身也不給非成員。 */
 app.get("/v1/me/features", async (c) => {
-  const on: Partial<Record<Feature | "roomAi", true>> = {};
-  for (const feature of FEATURES) if (await featureOn(c, feature)) on[feature] = true;
-  // 沒接計費伺服器時頁面要知道，卡片才會走沒有 AI 的做法
-  if (on.rooms && roomAiReady(c.env)) on.roomAi = true;
+  const on: Partial<Record<Exclude<Feature, "room_ai"> | "roomAi", true>> = {};
+  for (const feature of FEATURES) if (feature !== "room_ai" && await featureOn(c, feature)) on[feature] = true;
+  // 房間共同 AI 要房間開著、接了計費伺服器、自己的開關也開著；少一個，卡片就走沒有 AI 的做法
+  if (on.rooms && roomAiReady(c.env) && await featureOn(c, "room_ai")) on.roomAi = true;
   return c.json(on, 200, { "Cache-Control": "private, no-store" });
 });
 

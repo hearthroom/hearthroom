@@ -4,7 +4,7 @@
  */
 import { env, SELF } from "cloudflare:test";
 import { vi } from "vitest";
-import { LocalRoomBilling, type LocalRoomAi, type LocalRoomAiLimits, type LocalRoomAiRecord } from "../../stage/src/common/room-ai-local";
+import { LocalRoomBilling, type LocalRoomAi, type LocalRoomAiLimits, type LocalRoomAiRecord, type LocalRoomAiRefuse } from "../../stage/src/common/room-ai-local";
 import type { RoomAiStatus } from "../../stage/src/common/room-ai";
 import type { RoomAiAnswer, RoomAiOrder } from "../../stage/src/common/room-ai-rules";
 import { checkBody, signBody } from "../../shared/harbor-signature";
@@ -38,6 +38,7 @@ export function fakeBilling(write: LocalRoomAi, touched: () => void = () => {}, 
   vi.stubGlobal("AbortController", PlainAbort);
   const limits: LocalRoomAiLimits = { unwatchedSeconds: 600, replies: 200 };
   const calls: LocalRoomAiRecord[] = [];
+  const refusals: LocalRoomAiRefuse[] = [];
   const rooms = new Map<string, { billing: LocalRoomBilling; roster: WireRoster }>();
   const sent: Sent[] = [];
   const problems: string[] = [];
@@ -79,17 +80,17 @@ export function fakeBilling(write: LocalRoomAi, touched: () => void = () => {}, 
       hold(callId) { void tell({ action: "hold", roomId, callId, bytes: 262_144 }); return true; },
       result({ callId, ref, retryId: retry, to: back, status, content, toolResult }) { void tell({ action: "result", roomId, callId, ai: { id: ref.context, instance: ref.instance, source: ref.source }, step: ref.step, retryId: retry, to: back, status, reasonCode: "", content, toolResult }); },
     });
-    if (!answer.ok) return refused("room_call_refused", 409, { reason: answer.reason, ...state(room) });
+    if (!answer.ok) return refused("room_call_refused", 409, { reason: answer.reason, ...(answer.retryAfterMs === undefined ? {} : { retryAt: Date.now() + answer.retryAfterMs }), ...state(room) });
     const { callId, reused, sameInput, status } = answer;
     return Response.json({ callId, reused, ...(reused ? { sameInput } : {}), status, ...state(room) }, { status: reused ? 200 : 202 });
   })());
 
   return {
-    limits, calls, sent, problems, rig, busy: () => inFlight > 0,
+    limits, calls, refusals, sent, problems, rig, busy: () => inFlight > 0,
     /** 主站開局。 */
     open(roster: WireRoster): Wire {
       if (!goodRoster(roster as never)) problems.push("open");
-      const room = { billing: new LocalRoomBilling(write, limits, () => Date.now(), () => `${n += 1}`, (r) => { const num = room.roster.members.find((m) => m.memberId === r.by)?.accountNumId; calls.push({ ...r, by: num === undefined ? null : nameOf(num) }); }), roster };
+      const room = { billing: new LocalRoomBilling(write, limits, () => Date.now(), () => `${n += 1}`, (r) => { const num = room.roster.members.find((m) => m.memberId === r.by)?.accountNumId; calls.push({ ...r, by: num === undefined ? null : nameOf(num) }); }, refusals), roster };
       rooms.set(roster.roomId, room);
       return state(room);
     },

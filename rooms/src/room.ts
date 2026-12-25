@@ -25,7 +25,7 @@ export interface Env {
   ROOM_EVENTS?: AnalyticsEngineDataset;
   /** 同一張憑證一分鐘最多連幾次；沒綁就不擋。已經作廢的憑證簽名還是對的，沒有這道就能一直叫醒房間。 */
   ROOM_DIALS?: RateLimit;
-  /** 主站收告警用的計數；沒綁就不送。 */
+  /** 主站的內部入口：收告警用的計數，也從這裡問房間共同 AI 的開關。沒綁就不送計數，開關當作關。 */
   SITE_TELEMETRY?: SiteTelemetryBinding;
   /** 計費伺服器的 …/open/v1/hosting/rooms；與下一個都設了才會送。沒設就沒有房間共同 AI。 */
   BILLING_URL?: string;
@@ -55,6 +55,10 @@ const TICKET_MS = 30_000;
 const SILENT_MS = { visible: 12_000, hidden: 90_000 };
 /** 多久查一次死掉的連線。沒人動作時查得少：每查一次都會把休眠中的房間叫醒。 */
 const SWEEP_MS = { active: 10_000, idle: 30_000 };
+/** 開了共同 AI 的房間最慢多久問一次站方的開關：主站那邊最多記 5 秒，加起來要在 30 秒內。 */
+const GATE_SWEEP_MS = 20_000;
+/** 主站多久沒回就當作關。 */
+const GATE_MS = 3_000;
 
 const id = () => crypto.randomUUID().replaceAll("-", "").slice(0, 16);
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -375,11 +379,11 @@ export class Room extends DurableObject<Env> {
       return { status: response.status, body: answer && typeof answer === "object" ? answer as Record<string, unknown> : {} };
     } catch { return { status: 0, body: {} }; }
   }
-  /** 附名單的請求：名單太舊就換新的版次再送一次。房間結束了是 null。 */
+  /** 附名單的請求：名單太舊就換新的版次再送一次。房間結束了、或已經換了主控者是 null：舊主控者的不能用新的任期送出去。 */
   private async withRoster(path: "call" | "stop", order: Exclude<RoomAiOrder, { act: "members" }>, body: (roster: WireRoster) => object): Promise<BillingReply | null> {
     let { roster } = order;
     for (let again = false; ; again = true) {
-      if (!this.engine) return null;
+      if (this.engine?.leaderTerm !== order.roster.leaderTerm) return null;
       const reply = await this.ask(path, body(wireRoster(this.ctx.id.toString(), roster, this.accounts)));
       if (again || !isStale(reply)) return reply;
       this.mark("roster", "stale");
@@ -390,9 +394,24 @@ export class Room extends DurableObject<Env> {
       ({ roster } = fresh);
     }
   }
+  protected askGate(people: string[]): Promise<unknown> { const site = this.env.SITE_TELEMETRY; return site?.roomAiOpen ? Promise.resolve(site.roomAiOpen(people)) : Promise.reject(new Error("no site")); }
+  /** 站方有沒有開著房間共同 AI。這裡不記答案，每次都問；問不到就當作關。關著時頁面看到的狀態是 off，打開後自己回來。 */
+  private async gate(calling: boolean): Promise<boolean> {
+    let answer: unknown = null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try { answer = await Promise.race([this.askGate(this.engine?.people ?? []), new Promise((done) => { timer = setTimeout(done, GATE_MS, null); })]); } catch { /* 問不到 */ } finally { clearTimeout(timer); }
+    const open = answer === true;
+    await this.wake();
+    if (!this.engine) return false;
+    const { changed, out } = this.engine.aiGate(open, Date.now());
+    await this.apply(out);
+    if (changed || (calling && !open)) this.mark("ai", open ? "gate_open" : answer === false ? "gate_closed" : "gate_unreachable");
+    return open;
+  }
   private async callAi(order: Extract<RoomAiOrder, { act: "call" }>): Promise<void> {
+    if (!(await this.gate(true))) { if (this.engine) await this.apply(this.engine.aiAnswered(order, { ok: false, reason: "off" }, Date.now())); return; }
     const reply = await this.withRoster("call", order, (roster) => callBody(order, roster, this.accounts));
-    if (!reply) return;
+    if (!reply) { if (this.engine) await this.apply(this.engine.aiAnswered(order, { ok: false, reason: "unreachable" }, Date.now())); return; }
     await this.wake();
     if (!this.engine) return;
     const now = Date.now();
@@ -575,6 +594,7 @@ export class Room extends DurableObject<Env> {
       if (now - heard > SILENT_MS[this.engine.isHidden(at.member) ? "hidden" : "visible"]) { ws.close(1001); await this.apply(this.engine.detach(at.conn, now, heard)); }
     }
     await this.apply(this.engine.tick(now));
+    if (this.engine?.hasAi && this.engine.connections().length) this.background(this.gate(false).then(() => {}));
     const roster = this.pendingRoster();
     if (roster && roster.due <= now) this.background(this.report());
   }
@@ -652,7 +672,7 @@ export class Room extends DurableObject<Env> {
     if (roster) this.background(this.report());
     if (out.alarmAt === null) return;
     const now = Date.now();
-    const next = Math.min(out.alarmAt, this.engine?.connections().length ? now + (now - this.activeAt < SWEEP_MS.idle ? SWEEP_MS.active : SWEEP_MS.idle) : Infinity, roster ? now + ROSTER_RETRY_MS[0] : Infinity);
+    const next = Math.min(out.alarmAt, this.engine?.connections().length ? now + (now - this.activeAt < SWEEP_MS.idle ? SWEEP_MS.active : this.engine.hasAi ? GATE_SWEEP_MS : SWEEP_MS.idle) : Infinity, roster ? now + ROSTER_RETRY_MS[0] : Infinity);
     const current = await this.alarmTime();
     // 只往前調：設鬧鐘算一次寫入，每則訊息都設會白花錢；早醒一次只是多看一眼
     if (current === null || current > next || current < now) await this.setAlarm(next);

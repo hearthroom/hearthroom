@@ -9,7 +9,7 @@ import type { RoomEngine } from "../../stage/src/common/room-engine";
 import type { RoomHarness, TestPerson } from "../../stage/src/common/__tests__/room-conformance";
 import type { Env, PayFrame } from "../src/room";
 import { fakeBilling } from "./billing-fake";
-import { FAR, MARK } from "./worker";
+import { FAR, MARK, outside } from "./worker";
 
 const rooms = (env as unknown as Env).ROOMS;
 export const stubOf = (code: string) => rooms.get(rooms.idFromName(code));
@@ -207,6 +207,7 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
       setStatus: (code, status) => billing!.setStatus(roomIdOf(code), status),
       setPayer(code, who) { waiting += 1; void stubOf(code).membership(keys.get(who.name)!).then((m) => { billing!.setPayer(roomIdOf(code), m!.memberId); }).finally(() => { waiting -= 1; touched(); }); },
       limits: (more: Partial<LocalRoomAiLimits>) => { Object.assign(billing!.limits, more); },
+      refuse(code, times = 1) { for (let i = 0; i < times; i += 1) billing!.refusals.push(code); },
       calls: billing?.calls ?? [],
     },
     settle,
@@ -223,11 +224,12 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
   };
 }
 
-beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: Date.now() }); });
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: Date.now() }); outside.gate = async () => true; });
 afterEach(async () => { 
   for (const stop of stops.splice(0)) stop();
   await wait(20);
   for (const code of used) await runInDurableObject(stubOf(code), (_o, state) => state.storage.deleteAlarm());
   used.clear();
+  outside.gate = null;
   vi.useRealTimers();
 });
