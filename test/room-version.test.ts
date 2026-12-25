@@ -2,7 +2,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getCard, upsertCard } from "../src/cards";
 import { opsMetrics } from "../src/ops-metrics";
-import { reviewActiveRooms } from "../src/room-sweep";
+import { reviewActiveRooms, ROOM_REVIEW_SQL } from "../src/room-sweep";
 import {
   captureRoomCardVersion,
   checkRoomJoinCardEligibility,
@@ -1021,9 +1021,25 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect(await checkRoomJoinCardEligibility(e, "rid_policy_01", { allowAdult: true }, now + 2_000, "member_read")).toMatchObject({ ok: true });
     expect(await checkRoomJoinCardEligibility(e, "rid_policy_01", { allowAdult: true }, now + 2_000)).toMatchObject({ ok: false, status: 410 });
     expect(new Set(told)).toEqual(new Set(["rid_policy_01"]));
+    // 倒數期間，分級與地區照樣看
+    await env.DB.prepare("UPDATE cards SET rating = 'R' WHERE id = ?").bind(card.id).run();
+    expect(await checkRoomJoinCardEligibility(e, "rid_policy_01", { allowAdult: true, countryRegion: "CN" }, now + 2_000, "member_read")).toMatchObject({ ok: false, status: 403, error: "region_unavailable" });
+    expect(await checkRoomJoinCardEligibility(e, "rid_policy_01", { allowAdult: false }, now + 2_000, "member_read")).toMatchObject({ ok: false, status: 403, error: "adult_content" });
+    await env.DB.prepare("UPDATE members SET country_region = 'CN' WHERE id = ?").bind(aliceId).run();
+    expect((await serve("alice")).status).toBe(403);
+    await env.DB.prepare("UPDATE members SET country_region = 'TW' WHERE id = ?").bind(aliceId).run();
     open = false;
     expect((await serve("alice")).status).toBe(410);
   }, T);
+
+  it("定時巡查的查詢都走索引、不排序", async () => {
+    const args: Record<string, unknown[]> = { cards: [1, 2], rooms: [1, 2, "p", "r", "v", 9], people: [1], codes: ["m", 1], text: [1] };
+    for (const [name, sql] of Object.entries(ROOM_REVIEW_SQL)) {
+      const plan = (await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...args[name]).all<{ detail: string }>()).results.map((x) => x.detail).join(" | ");
+      expect(plan, name).toMatch(name === "cards" || name === "rooms" ? /USING COVERING INDEX/ : /USING (COVERING )?INDEX/);
+      expect(plan, name).not.toMatch(/TEMP B-TREE/);
+    }
+  });
 
   it("定時巡查：只叫卡片不能再玩的房間；改私人、查不到時不動；已經結束的登記結束", async () => {
     const { card, sourceRoleId, workId, state } = await seedManagedCard();

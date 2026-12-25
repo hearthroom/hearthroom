@@ -21,7 +21,17 @@ export const ROOM_REVIEW_MS = 5 * 60_000;
 const SETTLE_MS = 60_000;
 
 /** 照時間輪流取一段：不用記上次看到哪裡，漏跑一趟也不會卡住。 */
-const turn = (now: number, total: number, size: number) => (total <= size ? 0 : (Math.floor(now / ROOM_REVIEW_MS) % Math.ceil(total / size)) * size);
+const turn = <T,>(now: number, all: T[], size: number): T[] => { const at = (Math.floor(now / ROOM_REVIEW_MS) % Math.max(1, Math.ceil(all.length / size))) * size; return all.slice(at, at + size); };
+
+const ACTIVE = "ended_at IS NULL AND expires_at > ?1 AND created_at < ?2";
+/** 都要走索引、不排序：查詢計畫有測試守著。讀的列數大約是一天內開過的房間數與進過房的人次。 */
+export const ROOM_REVIEW_SQL = {
+  cards: `SELECT MIN(room_id) AS room_id FROM room_card_versions INDEXED BY idx_room_card_versions_card_active WHERE ${ACTIVE} GROUP BY provider, source_role_id, version_token LIMIT 5000`,
+  rooms: `SELECT room_id FROM room_card_versions WHERE provider = ?3 AND source_role_id = ?4 AND version_token = ?5 AND ${ACTIVE} LIMIT ?6`,
+  people: "SELECT member_id FROM member_recent_rooms WHERE report_until > ?1 AND ended_at IS NULL ORDER BY report_until LIMIT 5000",
+  codes: "SELECT room_code FROM member_recent_rooms WHERE member_id = ? AND joined_at > ? ORDER BY joined_at DESC LIMIT 20",
+  text: "SELECT room_id FROM room_card_versions WHERE ended_at IS NULL AND expires_at > ? LIMIT 500",
+};
 
 export async function reviewActiveRooms(env: Env, now: number): Promise<void> {
   const at = roomsOf(env);
@@ -35,17 +45,15 @@ export async function reviewActiveRooms(env: Env, now: number): Promise<void> {
 
 /** 卡片下架、停權、刪除、那一版被撤回，或鎖定的擴充因安全被關：請房間倒數結束。改成私人不算。 */
 async function withdrawRooms(env: Env, at: RoomNamespace, now: number): Promise<number> {
-  const active = "ended_at IS NULL AND expires_at > ?1 AND created_at < ?2";
-  const { total } = (await env.DB.prepare(`SELECT COUNT(DISTINCT provider || source_role_id || version_token) AS total FROM room_card_versions WHERE ${active}`)
-    .bind(now, now - SETTLE_MS).first<{ total: number }>())!;
-  if (!total) return 0;
-  const cards = await env.DB.prepare(`SELECT * FROM room_card_versions WHERE ${active} GROUP BY provider, source_role_id, version_token ORDER BY provider, source_role_id, version_token LIMIT ?3 OFFSET ?4`)
-    .bind(now, now - SETTLE_MS, CARDS_PER_RUN, turn(now, total, CARDS_PER_RUN)).all<RoomCardVersionRow>();
+  const playing = await env.DB.prepare(ROOM_REVIEW_SQL.cards).bind(now, now - SETTLE_MS).all<{ room_id: string }>();
+  const samples = turn(now, playing.results, CARDS_PER_RUN).map((x) => x.room_id);
+  if (!samples.length) return 0;
+  const cards = await env.DB.prepare("SELECT * FROM room_card_versions WHERE room_id IN (SELECT value FROM json_each(?))").bind(JSON.stringify(samples)).all<RoomCardVersionRow>();
   let acted = 0, failed = false;
   for (const card of cards.results) {
     try {
       if (!(await withdrawn(env, card))) continue;
-      const rooms = await env.DB.prepare(`SELECT room_id FROM room_card_versions WHERE ${active} AND provider = ?3 AND source_role_id = ?4 AND version_token = ?5 ORDER BY created_at LIMIT ?6`)
+      const rooms = await env.DB.prepare(ROOM_REVIEW_SQL.rooms)
         .bind(now, now - SETTLE_MS, card.provider, card.source_role_id, card.version_token, ROOMS_PER_RUN).all<{ room_id: string }>();
       for (const { room_id } of rooms.results) {
         // 已經結束的就登記結束，下一趟才輪得到後面的
@@ -69,19 +77,17 @@ async function withdrawn(env: Env, room: RoomCardVersionRow): Promise<boolean> {
 async function expelSuspended(env: Env, at: RoomNamespace, now: number): Promise<number> {
   if (!hostingKey(env, DEFAULT_PROVIDER)) return 0;
   // report_until 是進房時間加上房間最長壽命與保留期；用它的索引取出還可能在房裡的人
-  const recent = `FROM member_recent_rooms r JOIN member_identities i ON i.member_id = r.member_id AND i.provider = ?2
-    WHERE r.report_until > ?1 AND r.ended_at IS NULL`;
-  const since = now + DEFAULT_ROOM_RETENTION_MS;
-  const { total } = (await env.DB.prepare(`SELECT COUNT(DISTINCT i.external_id) AS total ${recent}`).bind(since, DEFAULT_PROVIDER).first<{ total: number }>())!;
-  if (!total) return 0;
-  const people = await env.DB.prepare(`SELECT i.external_id AS id, MIN(r.member_id) AS member ${recent} GROUP BY i.external_id ORDER BY i.external_id LIMIT ?3 OFFSET ?4`)
-    .bind(since, DEFAULT_PROVIDER, STATUS_BATCH_LIMIT, turn(now, total, STATUS_BATCH_LIMIT)).all<{ id: string; member: string }>();
+  const recent = await env.DB.prepare(ROOM_REVIEW_SQL.people).bind(now + DEFAULT_ROOM_RETENTION_MS).all<{ member_id: string }>();
+  const batch = turn(now, [...new Set(recent.results.map((x) => x.member_id))].sort(), STATUS_BATCH_LIMIT);
+  if (!batch.length) return 0;
+  const people = await env.DB.prepare("SELECT external_id AS id, member_id AS member FROM member_identities WHERE provider = ?1 AND member_id IN (SELECT value FROM json_each(?2)) LIMIT ?3")
+    .bind(DEFAULT_PROVIDER, JSON.stringify(batch), STATUS_BATCH_LIMIT).all<{ id: string; member: string }>();
   const byNumber = new Map(people.results.map(({ id, member }) => [Number(id), member] as const).filter(([id]) => Number.isSafeInteger(id) && id > 0));
   if (!byNumber.size) return 0;
   const members = (await accountStatuses(env, [...byNumber.keys()])).filter((x) => !x.active).map((x) => byNumber.get(x.accountNumId)!);
   let acted = 0;
   for (const member of members) {
-    const rooms = await env.DB.prepare("SELECT room_code FROM member_recent_rooms WHERE member_id = ? AND joined_at > ? ORDER BY joined_at DESC LIMIT 20")
+    const rooms = await env.DB.prepare(ROOM_REVIEW_SQL.codes)
       .bind(member, now - ROOM_VERSION_MAX_TTL_MS).all<{ room_code: string }>();
     for (const { room_code } of rooms.results) if (await at.get(at.idFromName(room_code)).expel(member)) acted += 1;
   }
@@ -94,7 +100,7 @@ async function sendTextRules(env: Env, at: RoomNamespace, now: number): Promise<
   if (!changed) return 0;
   const { snapshot } = await loadRoomTextRulesSnapshotSafe(env.DB);
   if (!snapshot) return 0;
-  const rooms = await env.DB.prepare("SELECT room_id FROM room_card_versions WHERE ended_at IS NULL AND expires_at > ? ORDER BY expires_at DESC LIMIT 500").bind(now).all<{ room_id: string }>();
+  const rooms = await env.DB.prepare(ROOM_REVIEW_SQL.text).bind(now).all<{ room_id: string }>();
   let acted = 0;
   for (let i = 0; i < rooms.results.length; i += 20) {
     const sent = await Promise.allSettled(rooms.results.slice(i, i + 20).map(({ room_id }) => at.get(at.idFromString(room_id)).textRules(snapshot)));

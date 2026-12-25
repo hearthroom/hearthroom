@@ -1374,6 +1374,13 @@ export async function evaluateRoomExtensionsPolicy(
 
 /** 卡片或擴充被撤回後，已經在房裡的人還有一小段時間能載入與存檔；沒進過房的人立刻擋。 */
 const closingForMember = async (env: Env, roomId: string, status: number) => status === 410 && await roomMembershipGateway.withdraw!(env, roomId);
+/** 倒數期間仍照每個人的分級與地區擋。卡片可能已經刪了查不到，那就照開房時記下的看。 */
+function closingViewerDenied(room: RoomCardVersionRow, card: CardRow | null, viewer: { allowAdult: boolean; countryRegion?: string | null }): "region_unavailable" | "adult_content" | null {
+  const ratings = parsePinnedExtensions(room.extensions_json).map((ext) => ext.rating);
+  if (viewer.countryRegion === "CN" && (room.is_unlisted || card?.rating === "R" || ratings.includes("R"))) return "region_unavailable";
+  if (!viewer.allowAdult && (room.is_unlisted || (card && isAdult(card)) || ratings.includes("R"))) return "adult_content";
+  return null;
+}
 const pinnedSummaries = (room: RoomCardVersionRow): RoomExtensionSummary[] => parsePinnedExtensions(room.extensions_json).map(({ workshopId, name }) => ({ id: workshopId, name, usable: true }));
 
 /**
@@ -1403,7 +1410,11 @@ export async function checkRoomJoinCardEligibility(
   const decision = await evaluateRoomCardPolicy(env, room, mode);
   const closing = async (status: number) => mode === "member_read" && await closingForMember(env, roomId, status);
   if (!decision.allowed) {
-    if (await closing(decision.status)) return { ok: true, room, card: await getCard(env.DB, String(room.card_id)), extensions: pinnedSummaries(room) };
+    if (await closing(decision.status)) {
+      const card = await getCard(env.DB, String(room.card_id), room.provider as ProviderId);
+      const denied = closingViewerDenied(room, card, viewer);
+      return denied ? { ok: false, status: 403, error: denied } : { ok: true, room, card, extensions: pinnedSummaries(room) };
+    }
     return { ok: false, status: decision.status, error: decision.reason };
   }
   if ((decision.card.rating === "R" || Boolean(room.is_unlisted)) && viewer.countryRegion === "CN") {
@@ -1414,7 +1425,10 @@ export async function checkRoomJoinCardEligibility(
   }
   const extDecision = await evaluateRoomExtensionsPolicy(env, room, viewer, { cardAccess: decision.access });
   if (!extDecision.allowed) {
-    if (await closing(extDecision.status)) return { ok: true, room, card: decision.card, extensions: pinnedSummaries(room) };
+    if (await closing(extDecision.status)) {
+      const denied = closingViewerDenied(room, decision.card, viewer);
+      return denied ? { ok: false, status: 403, error: denied } : { ok: true, room, card: decision.card, extensions: pinnedSummaries(room) };
+    }
     return {
       ok: false,
       status: extDecision.status,
@@ -1632,6 +1646,9 @@ async function authorizeRoomMemberRead(
   }
   const decision = await evaluateRoomCardPolicy(c.env, room, "member_read");
   const closing = async () => {
+    const card = await getCard(c.env.DB, String(room.card_id), room.provider as ProviderId);
+    const denied = closingViewerDenied(room, card, { allowAdult: await viewerAllowsNsfw(c, { card: true }), countryRegion: await viewerCountryRegion(c) });
+    if (denied) { await bumpOp(c.env.DB, "room_card_version", "read", "denied"); throw new HttpError(403, denied); }
     const snapshot = await readRoomSnapshot(c.env, room.snapshot_hash);
     await bumpOp(c.env.DB, "room_card_version", "read", "allowed");
     return { room, snapshot, extensions: pinnedSummaries(room) };

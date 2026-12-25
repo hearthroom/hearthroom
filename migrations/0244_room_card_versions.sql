@@ -37,7 +37,7 @@ CREATE INDEX IF NOT EXISTS idx_room_card_versions_expires_active
   ON room_card_versions (ended_at, expires_at)
   WHERE ended_at IS NULL;
 
--- 依卡片查進行中房間（覆蓋索引，供卡片撤回／停權通知進行中房間使用）
+-- 依卡片查進行中房間，並讓定時巡查一次掃出有哪些卡片正在被玩（覆蓋索引，照索引順序分組，不排序）
 CREATE INDEX IF NOT EXISTS idx_room_card_versions_card_active
-  ON room_card_versions (provider, source_role_id, ended_at, expires_at, room_id)
+  ON room_card_versions (provider, source_role_id, version_token, ended_at, expires_at, created_at, room_id)
   WHERE ended_at IS NULL;
