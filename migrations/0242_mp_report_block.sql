@@ -12,11 +12,11 @@ CREATE TABLE member_blocks (
  room_nickname TEXT NOT NULL DEFAULT '',
  room_avatar TEXT NOT NULL DEFAULT '',
  room_card_name TEXT NOT NULL DEFAULT '',
- PRIMARY KEY(blocker_member_id, blocked_member_id),
+ PRIMARY KEY(blocker_member_id, blocked_member_id, source),
  CHECK(blocker_member_id <> blocked_member_id)
 );
 -- Covering index for both `listBlockedIds` and `listBlocks` pagination without TEMP B-TREE.
-CREATE INDEX member_blocks_recent ON member_blocks(blocker_member_id, created_at DESC, blocked_member_id ASC);
+CREATE INDEX member_blocks_recent ON member_blocks(blocker_member_id, created_at DESC, blocked_member_id ASC, source ASC);
 CREATE INDEX member_blocks_blocked ON member_blocks(blocked_member_id, blocker_member_id);
 CREATE UNIQUE INDEX member_blocks_by_id ON member_blocks(blocker_member_id, block_id) WHERE block_id <> '';
 

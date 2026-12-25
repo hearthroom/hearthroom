@@ -40,9 +40,10 @@ export const ROOM_REPORT_REPLACE_WINDOW_LIMIT = 6;
 export const MAX_FOLLOWUP_SNIPPETS_PER_TARGET = 3;
 /** Default max full-size (64 KB) urgent evidence snapshots stored per reporter per open group (configurable 1..20). */
 export const MAX_URGENT_FULL_SNIPPETS_PER_GROUP = 8;
-/** Total urgent evidence snapshots stored per reporter per open group (9th..30th stored compact <= 4 KB; 31st+ explicitly reported as not stored). */
+/** Total urgent evidence snapshots stored per reporter per open group (9th..30th stored compact <= 8 KB; 31st+ explicitly reported as not stored). */
 export const MAX_URGENT_TOTAL_SNIPPETS_PER_GROUP = 30;
-export const COMPACT_URGENT_EVIDENCE_BYTES = 4_096;
+/** Compact cap ~8 KB so a full 2,000-char CJK anchored message (~6.2 KB) is NEVER truncated while still bounding DB size. */
+export const COMPACT_URGENT_EVIDENCE_BYTES = 8_192;
 export const MAX_EVIDENCE_MESSAGES = 30;
 export const MAX_EVIDENCE_BYTES = 65_536;
 export const MAX_EVIDENCE_TEXT_CHARS = 2_000;
@@ -273,7 +274,7 @@ function buildSanitizedEvidence(
     }
     payload = buildJson(selected, isCompact);
   }
-  if (encoder.encode(payload).byteLength > maxBytes && selected.length === 1) {
+  if (!isCompact && encoder.encode(payload).byteLength > maxBytes && selected.length === 1) {
     const chars = Array.from(selected[0].text);
     let hi = Math.min(chars.length, Math.max(0, Math.floor(maxBytes / 2)));
     let lo = 0;
@@ -672,9 +673,11 @@ export async function submitRoomReport(
     }
 
     const isUrgent = reason === "minor";
-    // Content-only hash over full sanitized messages (ignores anchorSeq/cardVersion so bogus anchor rotation
-    // and compact vs full snapshots always deduplicate cleanly!).
-    const evidenceHash = await sha256Hex(sanitized.contentCanonical, 16);
+    // Hash strictly over what is ACTUALLY stored (`fullHash` for full snapshots, `compactHash` for
+    // compact snapshots). A cropped-out message from an earlier compact snapshot can NEVER be
+    // falsely deduplicated (Round 3 #1)!
+    const fullEvidenceHash = await sha256Hex(sanitized.contentCanonical, 16);
+    let evidenceHash = fullEvidenceHash;
     let messagesJson = sanitized.payload;
     let isCompactUrgent = false;
 
@@ -689,9 +692,10 @@ export async function submitRoomReport(
       count: number;
     }>();
 
-    // Closed-case dedup (Round 2 #1): ONLY deduplicate for the SAME reporter AND ONLY when the prior
-    // closed report's severity is NOT lower than this submission (a prior non-minor dismissal NEVER
-    // swallows an urgent 'minor' report, and NO response ever returns another reporter's report!).
+    // Closed-case dedup (Round 2 #1 + Round 3 #1): ONLY deduplicate for the SAME reporter AND ONLY
+    // when the prior closed report's severity is NOT lower than this submission, comparing strictly
+    // against the actually-stored evidence hash (which is guaranteed to contain `anchorSeq` because
+    // `sanitized.messages` already validated `anchorSeq` and hashes identically!).
     if (!openGroup && replaceReportId === null) {
       const priorClosed = await db.prepare(`
         SELECT id, group_id, reason, created_at
@@ -699,7 +703,7 @@ export async function submitRoomReport(
         WHERE room_code = ? AND target_member_id = ? AND reporter_member_id = ? AND evidence_hash = ? AND closed_at IS NOT NULL
           AND (? = 0 OR reason = 'minor')
         LIMIT 1
-      `).bind(roomCode, evidence.targetAccountKey, input.reporterId, evidenceHash, isUrgent ? 1 : 0).first<{
+      `).bind(roomCode, evidence.targetAccountKey, input.reporterId, fullEvidenceHash, isUrgent ? 1 : 0).first<{
         id: string;
         group_id: string;
         reason: RoomReportReason;
@@ -742,15 +746,33 @@ export async function submitRoomReport(
     let isAppend = myPriorInGroup.length > 0;
     const isNormalFollowup = normalPrior.length > 0;
 
-    // Round 2 #2: 3-tier honest urgent evidence cap per reporter per open group:
-    // - 1..evidenceLimit (default 8): full snapshot (<= 64 KB)
-    // - evidenceLimit+1..30: compact snapshot centered on anchor/target (<= 4 KB, compactCapped: true)
-    // - 31st+: NEVER roll-overwrite prior evidence and NEVER claim status="received"!
-    //   Atomically bump extra_urgent_count + revision + idempotent audit_log, and return
-    //   `status: "not_stored_case_open", stored: false`. If the group closed concurrently
-    //   (`changes === 0`), fall through to open a brand-new group and store the evidence!
+    // Round 2 #2 + Round 3 #1/#2/#4: 3-tier honest urgent evidence cap per reporter per open group:
+    // - 1..evidenceLimit (default 8): full snapshot (<= 64 KB), hash = fullEvidenceHash
+    // - evidenceLimit+1..30: compact snapshot centered on anchor/target (<= 8 KB, full anchored msg intact,
+    //   compactCapped: true), hash = compactEvidenceHash (ONLY what is actually stored!)
+    // - 31st+: NEVER roll-overwrite prior evidence, NEVER claim status="received", NEVER bump group
+    //   `revision` (so spam cannot block reviewer closure!), and cap overflow `audit_log` writes to at most
+    //   1 row per reporter per group per 10 minutes! If the group closed concurrently (`changes === 0`),
+    //   fall through to open a brand-new group and store the full evidence!
     if (isUrgent && openGroup) {
-      const sameUrgent = urgentPrior.find((r) => r.evidence_hash !== null && r.evidence_hash === evidenceHash);
+      const evidenceLimit = await readRoomReportEvidenceLimit(db);
+      const totalUrgentCap = Math.max(evidenceLimit, MAX_URGENT_TOTAL_SNIPPETS_PER_GROUP);
+
+      const willCompact = urgentPrior.length >= evidenceLimit;
+      const compactSanitized = willCompact
+        ? buildSanitizedEvidence(evidence, anchorSeq, COMPACT_URGENT_EVIDENCE_BYTES)
+        : null;
+      const compactEvidenceHash = compactSanitized
+        ? await sha256Hex(compactSanitized.contentCanonical, 16)
+        : null;
+
+      // Deduplicate ONLY when a prior stored snapshot has the exact same stored content hash
+      // (either the full snapshot containing anchorSeq OR the exact same compact snapshot containing anchorSeq)!
+      const sameUrgent = urgentPrior.find(
+        (r) =>
+          r.evidence_hash !== null &&
+          (r.evidence_hash === fullEvidenceHash || (compactEvidenceHash !== null && r.evidence_hash === compactEvidenceHash)),
+      );
       if (sameUrgent) {
         shouldReleaseLock = true;
         await bumpOp(db, "room_reports", "dedup", "success").catch(() => undefined);
@@ -766,33 +788,45 @@ export async function submitRoomReport(
         };
       }
 
-      const evidenceLimit = await readRoomReportEvidenceLimit(db);
-      const totalUrgentCap = Math.max(evidenceLimit, MAX_URGENT_TOTAL_SNIPPETS_PER_GROUP);
       if (urgentPrior.length >= totalUrgentCap) {
+        const auditWindowCutoff = input.now - ROOM_REPORT_SHORT_WINDOW_MS;
+        const overflowAuditId = crypto.randomUUID();
         const overflowWrites: D1PreparedStatement[] = [
+          // Round 3 #2: DO NOT increment `revision` here so overflow spam cannot cause 409 on reviewer close!
           db.prepare(`
             UPDATE room_report_groups
-            SET extra_urgent_count = extra_urgent_count + 1,
-                revision = revision + 1
+            SET extra_urgent_count = extra_urgent_count + 1
             WHERE id = ? AND closed_at IS NULL
           `).bind(openGroup.id),
-          auditStmtIfChanged(db, {
-            subjectKind: "room_report",
-            subjectId: openGroup.id,
-            actorMemberId: input.reporterId,
-            actorKind: "human",
-            action: "urgent_overflow_not_stored",
-            after: {
+          // Cap overflow audit rows to at most 1 per reporter per group per 10 minutes (uses audit_log_subject index).
+          db.prepare(`
+            INSERT INTO audit_log ${auditColumns}
+            SELECT ?1, 'room_report', ?2, ?3, 'human', 'urgent_overflow_not_stored', '', '{}', ?4, ?5, ?6
+            WHERE changes() > 0
+              AND NOT EXISTS (
+                SELECT 1 FROM audit_log a
+                WHERE a.subject_kind = 'room_report'
+                  AND a.subject_id = ?2
+                  AND a.created_at > ?7
+                  AND a.actor_member_id = ?3
+                  AND a.action = 'urgent_overflow_not_stored'
+              )
+          `).bind(
+            overflowAuditId,
+            openGroup.id,
+            input.reporterId,
+            JSON.stringify({
               roomCode,
               targetRoomMemberId,
               reason: "minor",
               anchorSeq,
               noteHash,
               stored: false,
-            },
+            }),
             operationId,
-            now: input.now,
-          }),
+            input.now,
+            auditWindowCutoff,
+          ),
         ];
         let overflowRes: D1Result[] | null = null;
         for (let attempt = 0; attempt < 2; attempt++) {
@@ -837,9 +871,10 @@ export async function submitRoomReport(
         // Group was closed concurrently before UPDATE ran -> fall through to create a new open group
         // and store this urgent submission in full!
         isAppend = false;
-      } else if (urgentPrior.length >= evidenceLimit) {
+      } else if (compactSanitized && compactEvidenceHash) {
         isCompactUrgent = true;
-        messagesJson = buildSanitizedEvidence(evidence, anchorSeq, COMPACT_URGENT_EVIDENCE_BYTES).payload;
+        messagesJson = compactSanitized.payload;
+        evidenceHash = compactEvidenceHash;
       }
     }
 
@@ -1493,13 +1528,13 @@ export async function purgeExpiredRoomReportData(
     db.prepare(`
       SELECT COUNT(*) AS n
       FROM room_report_groups
-      WHERE closed_at IS NULL AND due_at <= ?
+      WHERE closed_at IS NULL AND target_account_class = 'normal' AND due_at <= ?
     `).bind(now).first<{ n: number }>(),
     db.prepare(`
       SELECT COUNT(DISTINCT e.group_id) AS n
       FROM room_report_evidence e
       JOIN room_report_groups g ON g.id = e.group_id
-      WHERE e.purged_at IS NULL AND e.expires_at <= ? AND g.closed_at IS NULL
+      WHERE e.purged_at IS NULL AND e.expires_at <= ? AND g.closed_at IS NULL AND g.target_account_class = 'normal'
     `).bind(now + EXPIRING_OPEN_ALERT_LEAD_MS).first<{ n: number }>(),
     db.prepare(`
       SELECT COUNT(*) AS n

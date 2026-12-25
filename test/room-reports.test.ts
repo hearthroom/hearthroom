@@ -548,7 +548,7 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
         expect(body.compactCapped).toBe(true);
         const evRow = await env.DB.prepare("SELECT messages_json FROM room_report_evidence WHERE report_id = ?")
           .bind(body.id).first<{ messages_json: string }>();
-        expect(new TextEncoder().encode(evRow!.messages_json).byteLength).toBeLessThanOrEqual(4096);
+        expect(new TextEncoder().encode(evRow!.messages_json).byteLength).toBeLessThanOrEqual(8192);
       } else {
         expect(res.status).toBe(200);
         expect(body.id).toBeNull();

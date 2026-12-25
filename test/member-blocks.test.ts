@@ -284,7 +284,7 @@ describe("member blocks API & D1 semantics (Phase 1)", () => {
   it("uses indexed SEARCH (zero full table SCAN) on all hot member_blocks D1 queries", async () => {
     const queries = [
       ["listBlockedIds", "EXPLAIN QUERY PLAN SELECT blocked_member_id FROM member_blocks WHERE blocker_member_id = ? ORDER BY created_at DESC LIMIT ?", ["m1", 500], true],
-      ["listBlocksPage", "EXPLAIN QUERY PLAN SELECT m.handle, b.created_at FROM member_blocks b JOIN members m ON m.id = b.blocked_member_id WHERE b.blocker_member_id = ? ORDER BY b.created_at DESC, b.blocked_member_id ASC LIMIT ? OFFSET ?", ["m1", 51, 0], true],
+      ["listBlocksPage", "EXPLAIN QUERY PLAN SELECT m.handle, b.created_at FROM member_blocks b JOIN members m ON m.id = b.blocked_member_id WHERE b.blocker_member_id = ? ORDER BY b.created_at DESC, b.blocked_member_id ASC, b.source ASC LIMIT ? OFFSET ?", ["m1", 51, 0], true],
       ["bidirectionalCheck", "EXPLAIN QUERY PLAN SELECT 1 FROM member_blocks WHERE blocker_member_id = ?1 AND blocked_member_id = ?2 UNION ALL SELECT 1 FROM member_blocks WHERE blocker_member_id = ?2 AND blocked_member_id = ?1 LIMIT 1", ["m1", "m2"], true],
       ["reverseLookup", "EXPLAIN QUERY PLAN SELECT blocker_member_id FROM member_blocks WHERE blocked_member_id = ? LIMIT 50", ["m1"], true],
     ] as const;

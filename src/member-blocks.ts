@@ -128,11 +128,13 @@ export async function readBlockLimit(db: D1Database): Promise<number> {
  * Passed to the Room DO on `enter` / `preview` / `next` / `setMutes`; NEVER sent to browsers.
  */
 export async function listBlockedIds(db: D1Database, blockerMemberId: string): Promise<string[]> {
+  // Each blocked target can have up to 2 source rows ('profile' + 'room'); read 2x cap via covering index
+  // and deduplicate in JS (zero TEMP B-TREE) so every distinct blocked target is preserved up to 1000.
   const { results } = await db
     .prepare("SELECT blocked_member_id FROM member_blocks WHERE blocker_member_id = ? ORDER BY created_at DESC LIMIT ?")
-    .bind(blockerMemberId, MAX_MEMBER_BLOCK_LIMIT)
+    .bind(blockerMemberId, MAX_MEMBER_BLOCK_LIMIT * 2)
     .all<{ blocked_member_id: string }>();
-  return results.map((r) => r.blocked_member_id);
+  return Array.from(new Set(results.map((r) => r.blocked_member_id))).slice(0, MAX_MEMBER_BLOCK_LIMIT);
 }
 
 /**
@@ -143,11 +145,14 @@ export async function listBlockedIds(db: D1Database, blockerMemberId: string): P
 export async function readBlockedSnapshot(db: D1Database, blockerMemberId: string): Promise<{ mutes: string[]; revision: number }> {
   const [idsRes, revRes] = await db.batch([
     db.prepare("SELECT blocked_member_id FROM member_blocks WHERE blocker_member_id = ? ORDER BY created_at DESC LIMIT ?")
-      .bind(blockerMemberId, MAX_MEMBER_BLOCK_LIMIT),
+      .bind(blockerMemberId, MAX_MEMBER_BLOCK_LIMIT * 2),
     db.prepare("SELECT rev FROM member_block_revisions WHERE member_id = ?")
       .bind(blockerMemberId),
   ]);
-  const mutes = ((idsRes?.results ?? []) as Array<{ blocked_member_id: string }>).map((r) => r.blocked_member_id);
+  const mutes = Array.from(new Set(((idsRes?.results ?? []) as Array<{ blocked_member_id: string }>).map((r) => r.blocked_member_id))).slice(
+    0,
+    MAX_MEMBER_BLOCK_LIMIT,
+  );
   const revRow = ((revRes?.results ?? []) as Array<{ rev: number }>)[0];
   return { mutes, revision: revRow?.rev ?? 0 };
 }
@@ -174,7 +179,7 @@ export async function listBlocks(
       FROM member_blocks b
       JOIN members m ON m.id = b.blocked_member_id
       WHERE b.blocker_member_id = ?
-      ORDER BY b.created_at DESC, b.blocked_member_id ASC
+      ORDER BY b.created_at DESC, b.blocked_member_id ASC, b.source ASC
       LIMIT ? OFFSET ?
     `).bind(blockerMemberId, pageSize + 1, offset).all<{
       block_id: string;
@@ -313,27 +318,18 @@ export async function blockMemberById(
   const callerClass = await accountClassOf(db, input.blockerMemberId);
   const target = await resolveTargetForBlocker(db, callerClass, { id: input.targetMemberId });
 
+  // Profile and room blocks are stored as independent rows `(blocker, blocked, source)` so neither
+  // surface can correlate to the other, each appears in the block list, and each unblocks independently!
   const existing = await db
-    .prepare("SELECT block_id, source FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ?")
-    .bind(input.blockerMemberId, target.id)
-    .first<{ block_id: string; source: "profile" | "room" }>();
+    .prepare("SELECT block_id FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ? AND source = ?")
+    .bind(input.blockerMemberId, target.id, source)
+    .first<{ block_id: string }>();
   if (existing) {
     const roomSynced = await syncRoomMutes(db, input.blockerMemberId, input.roomCode, input.roomBridge);
-    // Cross-surface privacy boundary: NEVER reuse a blockId or leak alreadyBlocked across profile <-> room
-    // paths so neither path can correlate an anonymous room participant to a site handle!
-    if (source === "room") {
-      const sameSurface = existing.source === "room";
-      return {
-        blocked: true,
-        alreadyBlocked: sameSurface,
-        blockId: sameSurface ? existing.block_id : crypto.randomUUID(),
-        ...(roomSynced !== undefined ? { roomSynced } : {}),
-      };
-    }
     return {
       blocked: true,
-      alreadyBlocked: existing.source === "profile",
-      handle: target.handle,
+      alreadyBlocked: true,
+      ...(source === "room" ? { blockId: existing.block_id } : { handle: target.handle }),
       ...(roomSynced !== undefined ? { roomSynced } : {}),
     };
   }
@@ -362,24 +358,15 @@ export async function blockMemberById(
 
   if (!insertRes?.meta.changes) {
     const raced = await db
-      .prepare("SELECT block_id, source FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ?")
-      .bind(input.blockerMemberId, target.id)
-      .first<{ block_id: string; source: "profile" | "room" }>();
+      .prepare("SELECT block_id FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ? AND source = ?")
+      .bind(input.blockerMemberId, target.id, source)
+      .first<{ block_id: string }>();
     if (raced) {
       const roomSynced = await syncRoomMutes(db, input.blockerMemberId, input.roomCode, input.roomBridge);
-      if (source === "room") {
-        const sameSurface = raced.source === "room";
-        return {
-          blocked: true,
-          alreadyBlocked: sameSurface,
-          blockId: sameSurface ? raced.block_id : crypto.randomUUID(),
-          ...(roomSynced !== undefined ? { roomSynced } : {}),
-        };
-      }
       return {
         blocked: true,
-        alreadyBlocked: raced.source === "profile",
-        handle: target.handle,
+        alreadyBlocked: true,
+        ...(source === "room" ? { blockId: raced.block_id } : { handle: target.handle }),
         ...(roomSynced !== undefined ? { roomSynced } : {}),
       };
     }
@@ -478,8 +465,9 @@ export async function unblockMemberByHandle(
     .bind(handle)
     .first<{ id: string }>();
   if (target) {
+    // Deletes ONLY the 'profile' source row; any independent 'room' block remains active until unblocked via its own blockId!
     await db.batch([
-      db.prepare("DELETE FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ?")
+      db.prepare("DELETE FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ? AND source = 'profile'")
         .bind(input.blockerMemberId, target.id),
       db.prepare(`
         INSERT INTO member_block_revisions (member_id, rev)
