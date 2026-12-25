@@ -73,7 +73,7 @@ async function show(next: View[], focus = true) {
   stack.value = next;
   if (!inside || !next.length || !focus) return;
   await nextTick();
-  (body.value?.querySelector<HTMLElement>("[data-autofocus]") ?? body.value?.querySelector<HTMLElement>("input, textarea, button, a"))?.focus();
+  (body.value?.querySelector<HTMLElement>("[data-autofocus], input[type=radio], textarea") ?? body.value)?.focus();
 }
 const push = (next: View) => show([...stack.value, next]);
 const back = () => show(stack.value.slice(0, -1));
@@ -212,6 +212,8 @@ const payBar = computed(() => !state.value || closing.value !== null || paused.v
   : funding.dropped.value && money.value?.available && money.value.ai.status === "needs_payer" && !payHidden.value ? "dropped" as const : null);
 // 請人接著付只說一次：收起過、或已經有人接過，這間房就不再出現；之後從成員面板付
 watch([() => state.value?.funding?.roomId, funding.dropped], ([id, on], [was, before]) => { if (id !== was) payHidden.value = false; else if (before && !on) payHidden.value = true; });
+// 開始、提高、停止和結清都會動到積分：右上角跟著更新
+watch(() => { const m = money.value?.mine; return m ? `${m.segmentId} ${m.status} ${m.limits.shared.totalLimit}` : ""; }, (now) => { if (now) void session.refreshWallet?.(); });
 // 自己付的那一段收尾了，或這時已經有別人在付：開著的付款面板不留著
 watch(payer, (now) => { if ((view.value?.name === "payment" && !now?.isSelf) || (view.value?.name === "pay" && !view.value.segmentId && now && !now.isSelf)) void closeAll(); });
 

@@ -557,7 +557,7 @@ describe("文案", () => {
   });
 });
 
-describe("付款", () => {
+describe("AI 積分", () => {
   const limits = { shared: { totalLimit: 240, perCallLimit: 18 } };
   let funding: Record<string, unknown>;
   const none = { revision: 1, available: true, ai: { status: "needs_payer" }, segment: null, mine: null };
@@ -597,6 +597,16 @@ describe("付款", () => {
     expect(text()).toContain("AI 積分由你支付，最多 240 積分");
   });
 
+  it("英文一局用單數，其他用複數", async () => {
+    await loadRoomsMessages("en"); i18n.global.locale.value = "en" as never;
+    const { panels } = await start(none);
+    replies["POST /room-funding/quote"] = () => ({ body: quote({ options: [240, 360].map((totalLimit, i) => ({ kind: i ? "one_and_half_rounds" : "one_round", totalLimit, rounds: totalLimit / 240, affordable: true, expiring: null })) }) });
+    panels.value.open("payment"); await flush();
+    expect(text()).toContain("(about 1 game)");
+    document.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]!.click(); await flush();
+    expect(text()).toContain("(about 1.5 games)");
+  });
+
   it("費用剛好變了：換上新的數字要他再按一次，不會自動送出", async () => {
     const { panels } = await start(none);
     panels.value.open("payment"); await flush();
@@ -626,8 +636,10 @@ describe("付款", () => {
     panels.value.open("payment"); await flush();
     expect(text()).toContain("結束後顯示");
     replies["POST /room-funding/stop"] = () => ({ body: { ...none, revision: 3, mine: { ...mineNow().mine, status: "settled", spent: 214, result: { charged: 214, returned: 26, expired: 0, refunded: 0 } } } });
+    const wallet = vi.spyOn(useSession(), "refreshWallet").mockResolvedValue(undefined as never);
     await click("payment-stop");
     expect(at("stop")).toHaveLength(1);
+    expect(wallet).toHaveBeenCalledTimes(1);
     expect(byId("payment-stop")).toBeNull();
     expect(text()).toContain("用了 214 積分，退回 26 積分");
     // 剛停的人不用再請他付
