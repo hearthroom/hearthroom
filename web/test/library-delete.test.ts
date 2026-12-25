@@ -27,7 +27,7 @@ describe("刪素材", () => {
     const send = vi.fn(async () => report({ blocked: [use("a", "public", "燈塔")] }));
     expect(await deleteLibraryFiles(files("a"), ask, send, t)).toEqual({ cancelled: true, deleted: 0, failed: 0 });
     expect(send).toHaveBeenCalledTimes(1);
-    expect(dialog.asked).toEqual([expect.objectContaining({ message: "resource.blockedHint", single: true, items: [{ name: "燈塔", note: "resource.use.public" }] })]);
+    expect(dialog.asked).toEqual([expect.objectContaining({ message: "resource.blockedHint", single: true, plain: true, confirmText: "dialog.close", items: [{ name: "燈塔", note: "resource.use.public" }] })]);
   });
 
   it("有的擋、有的要問：先問能刪的，帶回清單的確認碼；刪完再列被擋的", async () => {
@@ -38,6 +38,31 @@ describe("刪素材", () => {
     expect(dialog.asked[0]).toMatchObject({ title: 'resource.deleteSomeTitle{"n":2}', message: "resource.usedHint", lead: 'resource.blockedLater{"n":1}' });
     expect(dialog.asked[0].items?.[0]).toMatchObject({ name: "舊卡" });
     expect(dialog.asked[1]).toMatchObject({ title: 'resource.blockedTitle{"n":1}', single: true });
+  });
+
+  it("公開中的擴充還在用：列出是哪個擴充、裝在哪張卡，附更新的入口；下架只當補充", async () => {
+    const blocked: LibraryFileUse = { imageId: "a", reason: "public", cards: [], extensions: [
+      { workshopId: "w/1", name: "雨夜", reason: "public", roleId: "r", cardName: "列車" }, { workshopId: "w2", name: "", reason: "public" }] };
+    const send = vi.fn(async () => report({ blocked: [blocked] }));
+    await deleteLibraryFiles(files("a"), ask, send, t);
+    expect(dialog.asked[0].items).toEqual([
+      { name: "雨夜", note: 'resource.use.extension{"card":"列車","reason":"resource.use.public"}', link: { to: "/mine/workshops/w%2F1/edit", text: "resource.updateExtension" } },
+      { name: "workshop.mine.row.untitled", note: 'resource.use.extensionElsewhere{"reason":"resource.use.public"}', link: { to: "/mine/workshops/w2/edit", text: "resource.updateExtension" } },
+    ]);
+    expect(dialog.asked[0]).toMatchObject({ message: "resource.blockedHint", hint: "resource.blockedExtensionHint" });
+  });
+
+  it("還有人在用的擴充：確認時講明那些人會看不到；只有草稿就不講", async () => {
+    const ext = (reason: LibraryUseReason): LibraryFileUse => ({ imageId: "a", reason, cards: [], extensions: [{ workshopId: "w", name: "雨夜", reason }] });
+    for (const [reason, note, warning] of [["played", "resource.use.extPlayed", "resource.usedExtensionHint"], ["older", "resource.use.extOlder", "resource.usedExtensionHint"],
+      ["closed", "resource.use.extClosed", undefined], ["draft", "resource.use.draft", undefined]] as const) {
+      dialog.asked = [];
+      const send = vi.fn(async (ids: string[], o: { dryRun?: boolean }) => (o.dryRun ? report({ needsConfirm: [ext(reason)], confirm: "tok" }) : report({ deleted: ids })));
+      await deleteLibraryFiles(files("a"), ask, send, t);
+      expect(dialog.asked[0]).toMatchObject({ message: "resource.usedHint", items: [{ name: "雨夜", note: `resource.use.extensionElsewhere{"reason":"${note}"}` }] });
+      expect(dialog.asked[0].warning).toBe(warning);
+      expect(dialog.asked[0].items?.[0].link).toBeUndefined();
+    }
   });
 
   it("作者按取消：什麼都不刪", async () => {

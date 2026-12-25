@@ -25,8 +25,8 @@ export interface ConfirmOptions {
   valid?:()=>boolean;
   title?: string;
   message: string;
-  /** Destructive selection preview; plain text names and optional cover thumbnails. */
-  items?: { name: string; image?: string; note?: string }[];
+  /** Destructive selection preview; plain text names and optional cover thumbnails. link: a site path, opened in a new tab so nothing unsaved here is lost. */
+  items?: { name: string; image?: string; note?: string; link?: { to: string; text: string } }[];
   moreText?: string;
   busyText?: string;
   subject?: string;
@@ -62,6 +62,8 @@ export interface ConfirmOptions {
   single?: boolean;
   /** 多選一直排按鈕：點任一顆回傳該選項 value；取消或 Esc 回 null。預設焦點不落在 subdued 破壞動作。 */
   choices?: ConfirmChoice[];
+  /** 確認鍵不用主色：這個彈層只是告知，按下去沒有做任何事（配 single 用） */
+  plain?: boolean;
   /**
    * 要使用者照著打一遍才能按確認的字（例如角色名稱）。給「刪掉就回不來」的動作用：
    * 多一道手工，按錯的機率就小得多。比對前後空白忽略，其餘要一字不差。

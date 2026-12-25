@@ -8,8 +8,10 @@ import { parseUpdateIntent, type UpdateIntent } from '../../../shared/card-updat
 import { useI18n } from 'vue-i18n';
 import { ratingState } from "@/lib/rating";
 import { wrapTab } from "@/lib/focus-trap";
+import { useLocalePath } from "@/lib/use-locale";
 
 const {t}=useI18n();
+const {lp}=useLocalePath();
 const box = ref<HTMLElement | null>(null);
 const update=ref<UpdateIntent>({updateKind:'minor',updateNote:''});
 const busy=ref(false),pending=ref(false),submitError=ref(''),submitQuotaDevice=ref(false),now=ref(Date.now());
@@ -129,7 +131,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
         </div>
         <p v-else-if="confirmState.current.title" id="dlg-msg" class="dlg__msg" :tabindex="confirmState.current.scrollMessage?0:undefined">{{ confirmState.current.message }}</p>
         <p v-if="confirmState.current.warning"><strong>{{confirmState.current.warning}}</strong></p>
-        <ul v-if="confirmState.current.items?.length" class="dlg__items" :class="{ 'dlg__items--long': confirmState.current.items.length > 5 }"><li v-for="(item,index) in confirmState.current.items" :key="index"><img v-if="item.image" :src="item.image" alt="" /><span>{{ item.name }}<small v-if="item.note">{{ item.note }}</small></span></li><li v-if="confirmState.current.moreText" class="subtle">{{ confirmState.current.moreText }}</li></ul>
+        <ul v-if="confirmState.current.items?.length" class="dlg__items" :class="{ 'dlg__items--long': confirmState.current.items.length > 5 }"><li v-for="(item,index) in confirmState.current.items" :key="index"><img v-if="item.image" :src="item.image" alt="" /><span>{{ item.name }}<small v-if="item.note">{{ item.note }}</small></span><a v-if="item.link" class="btn btn--sm dlg__item-link" :href="lp(item.link.to)" target="_blank" :aria-label="`${item.link.text} ${item.name}`">{{ item.link.text }}</a></li><li v-if="confirmState.current.moreText" class="subtle">{{ confirmState.current.moreText }}</li></ul>
         <p v-if="confirmState.current.hint" class="subtle">{{confirmState.current.hint}}</p>
         <PublicationUpdateFields v-if="confirmState.current.publication" :model-value="update" @update:model-value="changeUpdate" :next-major-update-at="confirmState.current.publication.nextMajorUpdateAt" :update-cooldown-exempt="confirmState.current.publication.updateCooldownExempt" :now="now" :disabled="submissionLocked" @retry="retryEligibility" />
         <div v-if="submitError" class="notice notice--error dlg__error" role="alert">
@@ -173,7 +175,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
           <button v-if="!confirmState.current.single" class="btn" data-cancel :disabled="busy" @click="settleConfirm(false)">
             {{ confirmState.current.cancelText ?? $t("dialog.cancel") }}
           </button>
-          <button class="btn" :class="subdued ? 'dlg__subdued' : confirmState.current.danger ? 'btn--danger-solid' : 'btn--primary'" data-confirm
+          <button class="btn" :class="subdued ? 'dlg__subdued' : confirmState.current.danger ? 'btn--danger-solid' : confirmState.current.plain ? '' : 'btn--primary'" data-confirm
                   :disabled="!typedOk" @click="confirm">
             <span v-if="busy && confirmState.current.busyText" class="dlg__spinner" aria-hidden="true" />{{ pending && confirmState.current.onPending ? confirmState.current.pendingConfirmText ?? t("cardUpdate.update.checkResult") : busy && confirmState.current.busyText ? confirmState.current.busyText : pending ? confirmState.current.pendingConfirmText ?? t("cardUpdate.update.checkResult") : submitError && confirmState.current.retryText ? confirmState.current.retryText : confirmState.current.confirmText ?? $t("dialog.confirm") }}
           </button>
@@ -212,6 +214,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
 .dlg__items li { display:flex; align-items:center; gap:var(--s-3); min-width:0; }
 .dlg__items img { width:28px; height:36px; object-fit:cover; border-radius:var(--r-sm); flex:none; }
 .dlg__items span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.dlg__item-link { flex:none; margin-inline-start:auto; }
 .dlg__items small { display:block; color:var(--text-2); font-size:13px; line-height:1.5; white-space:normal; overflow-wrap:anywhere; }
 .dlg__spinner { width:14px; height:14px; border:2px solid currentColor; border-right-color:transparent; border-radius:var(--r-pill); animation:dlg-spin var(--dur-slow) linear infinite; }
 @keyframes dlg-spin { to { transform:rotate(360deg); } }
@@ -248,6 +251,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
 @media (max-width: 480px) {
   .dlg-backdrop { place-items: end center; padding: var(--s-3); padding-bottom: calc(var(--s-3) + env(safe-area-inset-bottom)); }
   .dlg { width: 100%; }
+  .dlg__item-link { height: var(--h-lg); }
   .dlg__actions { flex-direction: column-reverse; }
   .dlg__actions .btn { width: 100%; height: var(--h-lg); }
   /* 低權重的危險確認：取消在上、破壞動作在下，不讓它成為最上方最醒目的按鈕 */

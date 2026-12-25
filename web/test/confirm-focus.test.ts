@@ -2,6 +2,7 @@
 // （簽到斷簽時的「直接簽到」會讓連續天數退回，ui.md §3.6 要求預設停在「回去補簽」）。
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp, nextTick } from "vue";
+import { createMemoryHistory, createRouter } from "vue-router";
 import ConfirmDialog from "../src/components/ConfirmDialog.vue";
 import { confirmChoice, confirmDialog, settleConfirm } from "../src/lib/confirm";
 import { i18n } from "../src/lib/i18n";
@@ -11,6 +12,9 @@ async function mountDialog() {
   document.body.appendChild(host);
   const app = createApp(ConfirmDialog);
   app.use(i18n);
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: "/:locale(en)?", component: { render: () => null } }] });
+  app.use(router);
+  await router.push("/en");
   app.mount(host);
   return () => { app.unmount(); host.remove(); };
 }
@@ -24,6 +28,15 @@ describe("確認框的預設焦點", () => {
     void confirmDialog({ message: "m", confirmText: "ok", cancelText: "back" });
     await nextTick(); await nextTick();
     expect((document.activeElement as HTMLElement | null)?.hasAttribute("data-confirm")).toBe(true);
+  });
+
+  it("清單上的連結另開分頁、念得出是哪一項；plain 的單顆按鈕不用主色", async () => {
+    unmount = await mountDialog();
+    void confirmDialog({ message: "m", confirmText: "close", single: true, plain: true, items: [{ name: "Night shift", link: { to: "/mine/workshops/w1/edit", text: "Update" } }] });
+    await nextTick(); await nextTick();
+    const link = document.querySelector<HTMLAnchorElement>(".dlg__items a");
+    expect([link?.getAttribute("href"), link?.target, link?.getAttribute("aria-label")]).toEqual(["/en/mine/workshops/w1/edit", "_blank", "Update Night shift"]);
+    expect(document.querySelector("[data-confirm]")?.classList.contains("btn--primary")).toBe(false);
   });
 
   it("focusCancel：焦點在取消鍵，確認鍵仍是一般樣式", async () => {

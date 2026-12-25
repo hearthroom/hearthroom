@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "刪除素材庫的檔案前，會一併檢查你的工坊擴充有沒有在用，並列出是哪一個。",
+    "zh-Hans": "删除素材库的文件前，会一并检查你的工坊扩展包有没有在用，并列出是哪一个。",
+    "en": "Before a library file is deleted, your Workshop extensions are now checked too, and any that use it are listed.",
+    "ja": "素材を削除する前に、使っているワークショップの拡張パックも一覧で表示します。",
+    "ko": "자료 보관함의 파일을 삭제하기 전에 창작마당 확장팩에서 쓰고 있는지도 확인하고, 쓰는 확장팩을 알려 줘요."
+  }
+}

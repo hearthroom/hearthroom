@@ -168,7 +168,7 @@ it("previews a rename that moves URLs and names the cards that still use the old
   capabilities.moves = true;
   try {
     mocks.folder.mockImplementation(async (action: string, body: Record<string, unknown>) =>
-      action === "rename" && body.dryRun ? { moved: 3, usedBy: [{ name: "Faces", published: true }] } : { moved: 3 },
+      action === "rename" && body.dryRun ? { moved: 3, usedBy: [{ name: "Faces", published: true }], usedByExtensions: [{ workshopId: "w1", name: "Night shift", published: true, reason: "public" }] } : { moved: 3 },
     );
     await mount();
     openRow("card");
@@ -186,7 +186,7 @@ it("previews a rename that moves URLs and names the cards that still use the old
     expect(mocks.folder.mock.calls[0]).toEqual(["rename", { path: "card", name: "story", dryRun: true }]);
     expect(confirmState.current?.title).toContain("story");
     expect(confirmState.current?.message).toContain("3 files");
-    expect(confirmState.current?.items).toEqual([{ name: "Faces", note: "Public" }]);
+    expect(confirmState.current?.items).toEqual([{ name: "Faces", note: "Public" }, { name: "Night shift", note: "Extension on another author’s card: Public" }]);
     expect(confirmState.current?.hint).toContain("right away");
     expect(confirmState.current?.danger).toBe(true);
     settleConfirm(true);

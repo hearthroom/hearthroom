@@ -24,7 +24,7 @@ import { ApiError } from "@/lib/api";
 import { acceptFor, canonicalType, formatLabel, kindOf, QUICKTIME } from "@/lib/media-type";
 import { buildFolderTree, findByFolderId, findNode, flattenTree, relativeName, type FolderNode } from "@/lib/resource-tree";
 import { collectFolderUrls, writeClipboardLater } from "@/lib/folder-urls";
-import { deleteLibraryFiles, libraryUseReason, shortList, type LibraryUseReason } from "@/lib/library-delete";
+import { deleteLibraryFiles, extensionRow, libraryUseReason, shortList, type LibraryExtensionUse, type LibraryUseReason } from "@/lib/library-delete";
 import { confirmDialog } from "@/lib/confirm";
 import { pageTitle } from "@/lib/i18n";
 import { useLocalePath } from "@/lib/use-locale";
@@ -515,7 +515,7 @@ async function remove() {
   await load(page.value, true);
   error.value = problem;
 }
-type MovePreview = { moved?: number; usedBy?: { name?: string; published?: boolean; reason?: LibraryUseReason }[] };
+type MovePreview = { moved?: number; usedBy?: { name?: string; published?: boolean; reason?: LibraryUseReason }[]; usedByExtensions?: (LibraryExtensionUse & { published?: boolean })[] };
 // 這個資源庫裡，改名和搬動會連網址一起改。先試算一次，有檔案要搬就講清楚舊網址會失效、
 // 哪些卡片還寫著舊網址，作者同意後才真的搬。
 async function confirmMove(
@@ -529,16 +529,20 @@ async function confirmMove(
   }
   const preview = await run({ dryRun: true });
   const cards = preview.usedBy ?? [];
-  if (preview.moved || cards.length) {
+  const uses = [...cards, ...(preview.usedByExtensions ?? [])];
+  if (preview.moved || uses.length) {
     const ok = await confirmDialog({
       title,
-      message: cards.length
-        ? t("resource.moveBreaksCards", { n: preview.moved ?? 0, cards: cards.length })
+      message: uses.length
+        ? t("resource.moveBreaksCards", { n: preview.moved ?? 0 })
         : t("resource.moveChangesUrls", { n: preview.moved ?? 0 }),
-      ...shortList(cards.map((c) => ({ name: c.name || t("resource.unnamedCard"), note: libraryUseReason(c.reason ?? (c.published ? "public" : "draft"), t) })), t),
-      hint: cards.some((c) => c.published) ? t("resource.movePublicHint") : undefined,
+      ...shortList([
+        ...cards.map((c) => ({ name: c.name || t("resource.unnamedCard"), note: libraryUseReason(c.reason ?? (c.published ? "public" : "draft"), t) })),
+        ...(preview.usedByExtensions ?? []).map((x) => extensionRow(x, t)),
+      ], t),
+      hint: uses.some((c) => c.published) ? t("resource.movePublicHint") : undefined,
       confirmText,
-      danger: cards.length > 0,
+      danger: uses.length > 0,
       phraseWrap: true,
     });
     if (!ok) return false;

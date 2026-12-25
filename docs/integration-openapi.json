@@ -3968,7 +3968,7 @@
           "Media library"
         ],
         "summary": "Delete library files",
-        "description": "Deletes library files owned by the caller: `imageId` for one file, `imageIds` for up to 100. A deleted file cannot be restored and its URL stops working. A file used by a public card, by a card in review, or set as one of a card's images is never deleted; update that card first. A file that only drafts, older versions or already played cards use, or a script, data or font file that no card names, needs confirmation: send `dryRun: true`, show the list, then repeat the request with the returned `confirm` value. The value covers only that list, so a list that has changed is returned again instead of being deleted. One file returns `{code:0,data:{imageId}}` or an error; `imageIds` and `dryRun` return 200 with a result for every file.",
+        "description": "Deletes library files owned by the caller: `imageId` for one file, `imageIds` for up to 100. A deleted file cannot be restored and its URL stops working. A file used by a public card, by a card in review, by a published Workshop extension of yours, or set as one of a card's images is never deleted; update that card or extension first. A file that only drafts, older versions, already played cards or extensions that players have added use, or a script, data or font file that nothing names, needs confirmation: send `dryRun: true`, show the list, then repeat the request with the returned `confirm` value. The value covers only that list, so a list that has changed is returned again instead of being deleted. One file returns `{code:0,data:{imageId}}` or an error; `imageIds` and `dryRun` return 200 with a result for every file.",
         "security": [
           {
             "userToken": []
@@ -4061,7 +4061,7 @@
             "description": "Resource unavailable."
           },
           "409": {
-            "description": "`media_delete_needs_confirm` for one file: `detail` holds `reason`, `cards` and the `confirm` value to send back.",
+            "description": "`media_delete_needs_confirm` for one file: `detail` holds `reason`, `cards`, `extensions` and the `confirm` value to send back.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4118,7 +4118,7 @@
         },
         "responses": {
           "200": {
-            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published,reason}` for your cards that use an old URL; `reason` has the same values as for deletion. A `published` card stops loading the files as soon as they move, and only moving them back restores it.",
+            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy,usedByExtensions}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published,reason}` for your cards that use an old URL; `usedByExtensions` lists `{workshopId,name,published,reason}` for your Workshop extensions, plus `roleId` and `cardName` when the card is yours too; `reason` has the same values as for deletion. A `published` card or extension stops loading the files as soon as they move, and only moving them back restores it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4433,7 +4433,7 @@
         },
         "responses": {
           "200": {
-            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published,reason}` for your cards that use an old URL; `reason` has the same values as for deletion. A `published` card stops loading the files as soon as they move, and only moving them back restores it.",
+            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy,usedByExtensions}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published,reason}` for your cards that use an old URL; `usedByExtensions` lists `{workshopId,name,published,reason}` for your Workshop extensions, plus `roleId` and `cardName` when the card is yours too; `reason` has the same values as for deletion. A `published` card or extension stops loading the files as soon as they move, and only moving them back restores it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -4544,7 +4544,7 @@
         },
         "responses": {
           "200": {
-            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published,reason}` for your cards that use an old URL; `reason` has the same values as for deletion. A `published` card stops loading the files as soon as they move, and only moving them back restores it.",
+            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy,usedByExtensions}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published,reason}` for your cards that use an old URL; `usedByExtensions` lists `{workshopId,name,published,reason}` for your Workshop extensions, plus `roleId` and `cardName` when the card is yours too; `reason` has the same values as for deletion. A `published` card or extension stops loading the files as soon as they move, and only moving them back restores it.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11673,7 +11673,7 @@
         },
         "responses": {
           "200": {
-            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published,reason}` for your cards that use an old URL; `reason` has the same values as for deletion. A `published` card stops loading the files as soon as they move, and only moving them back restores it. Also returns `imageId`, `imageUrl` and `fileName` at the new path.",
+            "description": "`{code:0,data:{...,dryRun,moved,pending,folders,usedBy,usedByExtensions}}`. `moved` counts files whose path changes; `pending` files are still being copied and serve at the new URL within minutes; `usedBy` lists `{roleId,name,published,reason}` for your cards that use an old URL; `usedByExtensions` lists `{workshopId,name,published,reason}` for your Workshop extensions, plus `roleId` and `cardName` when the card is yours too; `reason` has the same values as for deletion. A `published` card or extension stops loading the files as soon as they move, and only moving them back restores it. Also returns `imageId`, `imageUrl` and `fileName` at the new path.",
             "content": {
               "application/json": {
                 "schema": {
@@ -20211,7 +20211,8 @@
         "type": "object",
         "required": [
           "reason",
-          "cards"
+          "cards",
+          "extensions"
         ],
         "properties": {
           "imageId": {
@@ -20226,11 +20227,12 @@
               "played",
               "older",
               "removed",
+              "closed",
               "draft",
               "dynamic",
               "unlinked"
             ],
-            "description": "Why the file is still in use. `public`: a card anyone can open. `image`: set as one of a card's images. `in_review`: a version waiting for review. `played`: people who played the card can still open it. `older`: older saves may still use it. `removed`: a card taken down by the site, which uses the file again if restored. `draft`: a draft. `dynamic`: the card loads files from this folder by name. `unlinked`: no card names it, but another file may load it. The first three block deletion; the others need confirmation."
+            "description": "Why the file is still in use. `public`: a card or Workshop extension anyone can open. `image`: set as one of a card's images. `in_review`: a version waiting for review. `played`: people who played the card or added the extension can still use it. `older`: older saves may still use it. `removed`: a card or extension taken down by the site, which uses the file again if restored. `closed`: an extension whose card is not open to others or has its Workshop turned off; it uses the file again once opened. `draft`: a draft. `dynamic`: the card or extension loads files from this folder by name. `unlinked`: nothing names it, but another file may load it. The first three block deletion; the others need confirmation."
           },
           "cards": {
             "type": "array",
@@ -20258,6 +20260,48 @@
                     "played",
                     "older",
                     "removed",
+                    "closed",
+                    "draft",
+                    "dynamic",
+                    "unlinked"
+                  ]
+                }
+              }
+            }
+          },
+          "extensions": {
+            "type": "array",
+            "description": "Your Workshop extensions that use the file, each with its own reason. `roleId` and `cardName` are present only when the card is yours too.",
+            "items": {
+              "type": "object",
+              "required": [
+                "workshopId",
+                "name",
+                "reason"
+              ],
+              "properties": {
+                "workshopId": {
+                  "type": "string"
+                },
+                "roleId": {
+                  "type": "string"
+                },
+                "cardName": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "reason": {
+                  "type": "string",
+                  "enum": [
+                    "public",
+                    "image",
+                    "in_review",
+                    "played",
+                    "older",
+                    "removed",
+                    "closed",
                     "draft",
                     "dynamic",
                     "unlinked"
