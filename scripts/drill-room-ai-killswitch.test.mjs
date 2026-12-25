@@ -108,7 +108,7 @@ function world(o = {}) {
     pay: async (_room, limit) => { w.limit = limit; },
     // 有隱藏行動的卡，房間結束的消息送到計費伺服器後才給看花費
     spending: async () => { if (!w.ended || w.t < w.visibleAt || o.neverVisible) throw new Error("room_funding_not_visible"); return { items: w.items, total: w.items.reduce((n, i) => n + i.credits, 0) }; },
-    ledger: async () => w.ledger,
+    ledger: async (until) => (until === undefined ? w.ledger.slice(0, 2) : w.ledger), // 沒說翻到哪，只給最新一頁
     gateCounts: async () => ({ closed: o.counts?.closed ?? w.closed, unreachable: o.counts?.unreachable ?? 0 }),
   };
   return w;
@@ -141,7 +141,8 @@ test("看起來停了、其實是壞掉：不算過", async () => {
   const net = await runDrill(opts, world({ broken: true }).deps);
   assert.notEqual(net.verdict, "PASS");
   assert.equal(by(net).停止扣點的時間, "INCONCLUSIVE");
-  assert.equal(by(await runDrill(opts, world({ counts: { closed: 0, unreachable: 9 } }).deps)).真的是開關擋下的, "FAIL");
+  assert.equal(by(await runDrill(opts, world({ counts: { closed: 0, unreachable: 9 } }).deps)).真的是開關擋下的, "INCONCLUSIVE");
+  assert.equal(by(await runDrill(opts, world({ counts: { closed: 0, unreachable: 0 } }).deps)).真的是開關擋下的, "FAIL");
 });
 test("切開關時長回覆已經寫完：那一項是沒驗到", async () => {
   const r = await runDrill(opts, world({ longMs: 50 }).deps);
@@ -188,4 +189,8 @@ test("重連後的請求編號不重複：重複的話房間會當成已經送�
   }
   for (let i = 0; i < 2; i += 1) { const c = await connectRoom({ url: "ws://x", ticket: "t", label: "客人", Socket }); await c.request({ t: "send", text: "hi", to: "everyone", keep: true }); c.close(); }
   assert.equal(new Set(ids).size, 2);
+});
+test("付款帳號原本沒有流水：也要翻完整份", async () => {
+  const r = await runDrill(opts, world({ ledger: [] }).deps);
+  assert.equal(by(r).錢包流水, "PASS", JSON.stringify(r.checks));
 });

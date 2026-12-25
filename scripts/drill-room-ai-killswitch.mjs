@@ -195,7 +195,7 @@ export async function runDrill(opts, deps) {
     add("錢包流水", money.verdict, money.detail);
 
     const counts = await deps.gateCounts(cutAt, backAt);
-    add("真的是開關擋下的", !counts ? "INCONCLUSIVE" : counts.closed < 1 ? "FAIL" : counts.unreachable > 0 ? "INCONCLUSIVE" : "PASS", counts ? `房間服務記到：開關關著 ${counts.closed} 次、問不到開關 ${counts.unreachable} 次` : "讀不到房間服務的計數");
+    add("真的是開關擋下的", !counts ? "INCONCLUSIVE" : counts.unreachable > 0 ? "INCONCLUSIVE" : counts.closed < 1 ? "FAIL" : "PASS", counts ? `房間服務記到：開關關著 ${counts.closed} 次、問不到開關 ${counts.unreachable} 次` : "讀不到房間服務的計數");
   } catch (e) {
     add("中途出錯", "FAIL", e.message);
   } finally {
@@ -312,9 +312,9 @@ export function liveDeps(opts) {
       const { all, page } = await pages((cursor) => json(opts.billing, `/open/v1/room-funding/spending?${new URLSearchParams({ roomId, ...(cursor ? { cursor } : {}) })}`, { token: opts.hostToken }), (p) => p.items, (p) => p.nextCursor, () => false);
       return { items: all, total: page.total };
     },
-    /** 給了 until 就翻到那一筆為止；沒給只要最新一頁。 */
+    /** 給了 until 就翻到那一筆為止，null 是翻完；沒給只要最新一頁。 */
     async ledger(until) {
-      const { all } = await pages((cursor) => json(opts.billing, `/open/v1/me/wallet?${new URLSearchParams(cursor ? { cursor } : {})}`, { token: opts.hostToken }), (p) => p.ledger, (p) => p.nextCursor, (rows) => !until || rows.some((l) => l.id === until));
+      const { all } = await pages((cursor) => json(opts.billing, `/open/v1/me/wallet?${new URLSearchParams(cursor ? { cursor } : {})}`, { token: opts.hostToken }), (p) => p.ledger, (p) => p.nextCursor, (rows) => until === undefined || rows.some((l) => l.id === until));
       return all;
     },
     /** 計數晚一兩分鐘才查得到；只有測試分組在用，這段時間的都是這次的。 */
