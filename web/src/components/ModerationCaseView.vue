@@ -28,6 +28,7 @@ const blocked = ref(false);
 const pending = computed(() => current.value?.status === "pending");
 const detail = computed(() => view.value?.detail);
 const allowed = computed(() => !blocked.value && !reading.value && !props.busy && !writing.value);
+const failure = computed(() => ({ card_reward_public_locked: "moderationV2.failedReward", work_access_conflict: "moderationV2.failedConflict" })[current.value?.readOnlyReason ?? ""]);
 const decisions = computed(() => !reading.value && !!props.proposal && pending.value && !current.value?.createdByMe && !blocked.value);
 const approve = computed(() => decisions.value && !!current.value?.canApprove && !!detail.value);
 const actions = computed(() => !props.proposal && !current.value && detail.value && !blocked.value &&
@@ -208,7 +209,11 @@ async function submit(command:Command) {
     <slot />
     <p v-if="unrelated" class="notice">{{ t('moderationV2.pending') }}</p>
     <template v-else-if="current">
-      <div class="summary"><span class="notice" role="status">{{ t('moderationV2.'+current.status) }}</span><time>{{ dateTime(current.createdAt) }}</time></div>
+      <div v-if="current.status==='failed'" class="notice notice--error" role="alert" data-failed>
+        <strong>{{ t('moderationV2.failedEffect') }}</strong>
+        <p v-if="failure">{{ t(failure) }}</p>
+      </div>
+      <div class="summary"><span v-if="current.status!=='failed'" class="notice" role="status">{{ t('moderationV2.'+current.status) }}</span><time>{{ dateTime(current.createdAt) }}</time></div>
       <h3>{{ t(current.action==='delete'?'moderationV2.byDelete':'moderationV2.byPrivate',{name:display(current.createdBy)}) }}</h3>
       <p>{{ target }}</p>
       <strong>{{ t('moderationV2.reason') }}</strong><p class="description">{{ current.reason }}</p>

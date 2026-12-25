@@ -132,6 +132,13 @@ it('shows the retained reward deadline and disables both narrower access options
  expect(root.textContent).toContain('2030');
 });
 
+it('does not ask the author to stay public after moderation made the card private',async()=>{
+ await mount({value:{...base,requiresReview:true,rewardRetention:{publicUntil:'2030-01-02T12:00:00Z',days:30,recoveryCredits:10000}}});
+ expect(root.querySelector('[data-requires-review]')).not.toBeNull();
+ expect(root.querySelector('[data-reward-retention]')).toBeNull();
+ expect(root.querySelector<HTMLInputElement>('input[value="private"]')!.disabled).toBe(false);
+});
+
 it('shows an actionable preview reminder without blocking unlisted or private',async()=>{
  const cover=vi.fn();await mount({previewMissing:true,missing:'Portrait cover',onCover:cover});
  expect(root.querySelector<HTMLInputElement>('input[value="public"]')!.disabled).toBe(true);
