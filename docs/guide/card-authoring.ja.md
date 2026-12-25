@@ -126,94 +126,27 @@
 
 ルールエディターの「テスト」欄にサンプルの返答を貼り付けると、ルール適用後の結果をすぐに確認できます。
 
-## サンドボックス作者 API
+## ステージ API
 
-サンドボックスページは、固定のノード属性と `sdk` オブジェクトを提供します。魅魔島（MMD）の新版サンドボックスと同一で、同じスクリプトが両方のプラットフォームで動作します。
+サンドボックスページのカードは、`sdk` を使ってセーブ、メッセージの送信、独自画面の表示、複数の AI の利用ができます。[ステージ API](/ja/developers/stage) には、すべてのメソッドとイベントの引数、エラー、制限、例と、名前が変わらない要素の一覧があります。本文は英語です。
 
-### ノード
-
-ノードは class 名ではなく `data-chat` 属性で選択してください。
-
-| セレクター | 説明 |
+| したいこと | ページ |
 |---|---|
-| `[data-chat="root"]` | チャット画面のルート。`data-theme` は `dark`／`light`、`data-composer` は入力欄の表示状態。 |
-| `[data-chat="message"]` | 1 件のメッセージ。`data-from` は `ai`／`user`、`data-state` は `pending`／`streaming`／`done`、`data-msg-id` はサーバー側のメッセージ ID。 |
-| `[data-chat="message-body"]` | メッセージ本文（ルール適用後の HTML）。 |
-| `[data-slot="statusbar"]` | 機能バー。 |
-| `[data-slot="left"]`／`[data-slot="right"]` | 左右のサイドバーの位置。ここに置いた内容はその側にドッキングしたサイドバーとして扱われ、メッセージ列がスペースを空けます（「サイドバー」を参照）。 |
-| `[data-chat="author-stage"]` | 作者ステージ。`sdk.stage.open('content')` はメッセージ領域を、`open('full')` はページ全体を覆います。 |
-| `[data-chat="input"]` | 入力ボックス。 |
-| `[data-chat="composer"]` | 入力欄。 |
+| 画面のある最初のカードを作る | [First steps](/ja/developers/stage/start) |
+| プレイヤーの進行状況を保存する | [Saves and cache](/ja/developers/stage/saves) |
+| 独自の画面、ボタン、サイドバーを表示する | [Page layout and the author stage](/ja/developers/stage/layout) |
+| 色とスタイルを変える | [Styles and colours](/ja/developers/stage/styles) |
+| メッセージを送り、返信に合わせて画面を更新する | [Messages](/ja/developers/stage/messages) |
+| 1 枚のカードで複数の AI を使う | [Several AIs in one card](/ja/developers/stage/contexts) |
+| 決まった項目で AI に答えさせる | [Card tools](/ja/developers/stage/tools) |
+| スクリプトを書く、音を鳴らす、画像を共有する、文字をコピーする | [Scripts](/ja/developers/stage/scripts) |
+| 共有リンクを作り、友だちの回答を集める | [Share links](/ja/developers/stage/share) |
+| 投票、カウンター、ランキングを加える | [Votes, counters and rankings](/ja/developers/stage/shared) |
+| 会話全体を読む | [Conversation history](/ja/developers/stage/history) |
+| ほかのプラットフォームのスクリプトを移す | [Card formats](/ja/developers/stage/card-formats) |
+| エラーを処理する | [Error codes](/ja/developers/stage/errors) |
 
-### CSS 変数
-
-サンドボックスには `--chat-*` 変数（例：`--chat-bg`、`--chat-text`、`--chat-accent`）もありますが、サンドボックス専用です。旧チャット画面と共通のスタイルには[よく使う外観変数](#よく使う外観変数)を使ってください。
-
-### sdk
-
-| メソッド | 説明 |
-|---|---|
-| `sdk.input.get()` / `set(text)` / `add(text)` / `insert(text)` / `clear()` / `focus()` / `blur()` / `getCursor()` / `setCursor(pos)` | 入力ボックスの読み書き。 |
-| `sdk.composer.show()` / `hide()` / `visible()` | 入力欄の表示・非表示。 |
-| `sdk.message.send(text)` | プレイヤーとしてメッセージを送信します。プレイヤーのクリックイベント内からの呼び出しでない場合、先にプレイヤーへ確認します。 |
-| `sdk.message.edit(id, text)` | 指定したメッセージを書き換えて再送します。同様に確認が必要です。 |
-| `sdk.save.get(key)` / `set(key, value)` / `remove(key)` / `keys()` | セーブ。カードごと・プレイヤーごとに最大 10 キー、全キー合計で 1 MB まで。1 つのキーで 1 MB を使い切ることもできます。キーは英数字、`_`、`-` のみ。現在の上限は `sdk.save.limits()` で取得できます。デバイスをまたいで保持されます。 |
-| `sdk.cache.get(key)` / `set(key, value)` / `remove(key)` | 一時保存。現在のページ読み込み中のみ有効です。 |
-| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 作者ステージ。`full` のとき、ブラウザやスマートフォンの「戻る」は先にステージを閉じ（カードに `stage:close` が届きます）、もう一度押すとページを離れます。 |
-| `sdk.role.get()` | キャラクター名とアバター。 |
-| `sdk.user.get()` | プレイヤーの呼び名、アバター、表示言語（`locale`、例：`zh-Hans`）。 |
-| `sdk.text.convert(text)` / `sdk.text.ready()` | スクリプトが描く文字を、返信と同じ方法でプレイヤーの中国語字形（簡体・繁体）に変換します。カードの言語がプレイヤーと同じ字形なら、そのまま返します。辞書の読み込み前は `convert` がそのまま返し、`ready()` は読み込み完了時（変換不要なら即時）に完了します。 |
-| `sdk.model.get()` | プレイヤーが選んでいるモデル：`{name, cost}`。`name` はモデル名（ヘッダーの「モデル名 · ルート名」）、`cost` は次のターンの推定ポイント（動的料金では範囲、例：`127–251`）。ページから届くまではどちらも空文字列です。モデル一覧を開くには入力欄のモデルボタンを押します。 |
-| `sdk.generation.get()` | このターンが何を待っているか：`{phase, since}`。`phase` は `idle`、`preparing`（送信直後でまだ何も返っていない）、`summarizing`（プラットフォームがここまでの物語を整理中。最初の一文字より前で、数十秒かかることも）、`thinking`（モデルが思考中で本文はまだ。思考しないモデルにはない）、`writing`（本文をストリーミング中）のいずれか。`since` はその段階に入った時刻（ミリ秒）。段階だけで、思考の内容は含みません。ほかに `outcome`：前のターンが正常に終わらなかったとき、チャット画面がその下に出すカードを `{kind, label, sub, actions}` で返します。正常に終わったときや生成中は `null`。`kind` は `model-error`、`network-error`、`server-error`、`rate-limit`、`quota`（ポイント不足）、`filtered`、`length-cap`、`stopped`、`compact-retryable`、`outcome-unconfirmed`（結果が届くのを待っている。ボタンはなく、届けば自動で表示）、`interrupted`（Agent のターンが終わっていない）のいずれか。`label`・`sub` はそのカードに出るプレイヤーの言語の文。`actions` は `[{action, label}]` で、`action` は `retry`、`continue`、`switch-model`、`model-settings`、`capacity`、`refresh`、`retry-stream-off`、`edit-message`、`switch-lane`、`resend-traditional` のどれかです。最後の 4 つは `filtered` のカードにだけ出ます。`retry-stream-off` はこの会話のストリーミング出力をオフにしてから再試行し、`edit-message` は止められたメッセージを編集状態で開き（送信するとそのメッセージを置き換えます）、`switch-lane` はモデルメニューを開いて今のモデルの別の回線を表示し、`resend-traditional` は止められたメッセージに簡体字が含まれるとき、全体を繁体字に変換してそのメッセージの代わりに送信します（同じメッセージには 1 回だけ）。 |
-| `sdk.generation.act(action)` | そのカードのボタン（`outcome.actions` の `action`）を押します。プレイヤーがプラットフォームのカードを押したのと同じ動きで、再試行は同じメッセージを使い、二重に送りません。プレイヤーがクリックしている最中にだけ呼べます（それ以外は `UNAUTHORIZED`、確認は出ません）。カードにないボタンは `INVALID_ARGS`、生成中は `BUSY`、1 分に 3 回まで。Promise を返します。 |
-| `sdk.archive.list()` / `save(title?)` / `fork(messageId)` / `open(id)` / `start(opening?)` / `rename(id, title)` / `remove(id)` | プラットフォームの会話セーブ（カードごとに最大 20 件、現在の会話を含む、端末をまたいで共有）。`open` はロード（現在の進行はそのまま一覧に残ります）、`save` は現在の進行に名前を付けて残し `{id, current}` を返す、`fork` は特定のメッセージ（吹き出しの `serverId`）から分岐、`start` は新規開始（0＝メインの開幕、1..＝別の開幕）、`list` は `{items, count, limit}` を返し、各行に `id, title, isCurrent, messageCount, lastMessage, createTime, lastUpdateTime` があります。変更する操作はプレイヤーのクリック中に呼び、カード自身の確認画面を使ってください。クリック外ではページが先に確認します。 |
-| `sdk.on(event, handler)` | イベントの購読。 |
-| `sdk.debug.log(...args)` | デバッグパネルに出力します。カードページの「下書きを試す」から会話を開き、URL に `?sdkDebug=1` を付けるとパネルが表示されます。パネルは作者本人が試すときだけ表示されます。 |
-
-### イベント
-
-| イベント | タイミング |
-|---|---|
-| `ready` | 既存メッセージがすべてマウントされた後に 1 回発火。 |
-| `message:new` | メッセージが作成された。 |
-| `message:mount` | メッセージノードが画面にマウントされた。 |
-| `message:stream` | ストリーミング出力が更新された。 |
-| `message:done` | メッセージが完了した。 |
-| `message:unmount` | メッセージノードが削除された。 |
-| `input:change` | 入力ボックスの内容が変わった。 |
-| `conversation:switch` | 会話が切り替わった（ロード、セーブ、分岐、新規開始の後）。ペイロードは `{ conversationId }`。 |
-| `theme:change` | ダーク／ライトが切り替わった。 |
-| `back` | プレイヤーが戻るを押した。 |
-| `stage:close` | プラットフォームが作者ステージを閉じた（プレイヤーが「戻る」を押したときなど）。自分で `close()` を呼んだときは発生しません。このイベントを受け取るカードは、ステージに戻る入口を自分で画面に用意してください。受け取るカードがなければ、「戻る」で `full` のステージを閉じたあと、プラットフォームが戻るボタンを表示します。 |
-| `dispose` | ページがアンロードされる直前。 |
-| `model:change` | プレイヤーがモデルを切り替えた、または次のターンのポイントが変わった（コンテキスト長・思考の深さ）。ペイロードは `sdk.model.get()` と同じ。 |
-| `generation:phase` | 待ちの段階が変わった。ペイロードは `{phase, since}`。再送はないので、後から動くスクリプトは `get()` を呼んでください。 |
-| `generation:outcome` | 前のターンの結果が変わった（失敗のカードが出た、再試行で消えた）。ペイロードは `sdk.generation.get().outcome` と同じで、`null` のこともあります。再送はありません。 |
-
-メインの会話でカードツールを使うと、サーバーがターンを受理した時点で `sdk.message.send()` が完了します。ターンの結果は `message:done` で確認できます。モデルの接続先が一時的に利用できない場合、イベントには `reasonCode: "service_unavailable"`、`reason: "interrupted"`、`toolCall: null` が含まれます。通常の中断は `reason: "interrupted"` で、`reasonCode` は省略されます。イベントの `content` は空の場合があります。未対応のツールから通常のテキスト生成に切り替わった場合は、同じ接続障害が起きても `reason: "unsupported"` が維持されます。処理の例は[カードツールガイド](https://github.com/hearthroom/cli/blob/main/docs/card-tools.md)を参照してください。
-
-強制ツールの応答が出力上限に達すると、`message:done` と `sdk.history.list({content:true})` には `reason: "interrupted"`、`reasonCode: "output_limit"`、`toolCall: null` が含まれます。生成済みの本文は `content` から取得できます。コンテキストのツール応答では、同じ2つの理由フィールドを `sdk.context.run()` から、途中までの本文を `text` から読み取ります。有効なツール結果を受け取ってからゲームの状態を更新してください。
-
-カードが `sdk.context.run()` で AI を呼び出している間、ページには実行中の回数を示すバブルが表示されます。役職を隠す夜の場面など、表示のタイミングや回数で展開が分かってしまう場合は、`sdk.capabilities().runningBubble` が true であることを確認してから `sdk.context.showRunning(false)` を呼ぶと非表示にできます。`showRunning(true)` で再び表示します。再読み込みするとバブルは再び表示されるため、カードの起動ごとに宣言してください。非表示にする間は、自分の停止ボタンを画面に置き、秘密の場面が終わるまで常に表示してください。プレイヤーは「その他の操作」メニューの「カード操作の履歴」からいつでも呼び出しを停止できます。呼び出しが多すぎてプラットフォームがカードを一時停止（`PAUSED`）している間は、バブルが表示されます。
-
-### 実行モデル
-
-- ページを開くと、既存の各メッセージについて `message:new`、`message:mount`、`message:done` が順に発火し、最後に `ready` が発火します。
-- メッセージのマウント後に `message:mount` または `message:done` を購読したハンドラーには、マウント済みメッセージ分が再送されます。
-- イベントハンドラー内の `document.querySelector` はそのメッセージ内のみを検索します。ハンドラー外では通常の `document` です。
-- スクリプトから外部 URL へリクエストを送ることはできません。外部の `<script src="https://…">`、画像、フォントは通常どおり読み込めます。
-
-### エラーコード
-
-| コード | 説明 |
-|---|---|
-| `UNAUTHORIZED` | プレイヤーが確認を要する操作を拒否した。 |
-| `RATE_LIMITED` | 呼び出しが多すぎる。 |
-| `INVALID_ARGS` | 引数が不正。 |
-| `HOST_DENIED` | ホストページが操作を拒否した。 |
-| `BUSY` | 生成中。 |
-| `LIMIT_REACHED` | 会話セーブが上限に達した。`err.data` は `{ count, limit }`。プレイヤーに一件削除してもらいます。 |
-| `NOT_SUPPORTED` | 現在の環境では利用できない機能。 |
+投票とカウンターの数値は、編集画面の「プレイヤーの投票とカウント」または `hearthroom card state` で確認、一時停止、リセットできます。AI エージェントは `hearthroom docs stage` で同じ内容を読めます。
 
 ## 従来ページからの移行
 
@@ -245,51 +178,5 @@
 | 選択肢やパネルが上の段落に重なる | HTML タグ間の改行は空行にならないため、空行を打ち消す負のマージン（`margin-top: -60px` など）があると上の要素にめり込みます。負のマージンを外すか、カード側の外枠に `white-space: pre-line` を指定してください。 |
 | 登場人数が増えるとステータス欄が元の文字列に戻る | 1 つのメッセージに対する単一ルールの出力が 256 KB（または元の長さの 4 倍）を超えると、そのルール全体が適用前に戻ります。共通の `<style>`・`<script>`・外枠は 1 回だけ読み込む別ルールに分け、項目ルールはデータの置換だけにしてください。 |
 | パネル下部のボタンが入力欄に隠れる、またはスクロールが先頭に戻る | 全画面パネルを使う場合は「正規表現ルール」の「階層を下げる」を外してください。スクリプトでマウント済みか確かめるときは `parentNode !== document.body` ではなく `!panel.isConnected` を使い、内側の一覧には高さの上限と `overflow-y: auto` を指定してください。 |
-| カード内のリンクを押すと接続エラーになる | タブ切り替えや開閉には `<button type="button">` を使ってください。外部サイトを開く場合は `window.open` ではなく、`target="_blank" rel="noopener noreferrer"` を付けた `https://` リンクを使ってください。 |
+| カード内のリンクを押すと接続エラーになる | タブ切り替えや開閉には `<button type="button">` を使ってください。外部サイトを開く場合は `window.open` ではなく、`target="_blank" rel="noopener noreferrer"` を付けた `https://` リンクを使ってください。「最初のページ」からは外部リンクを開けません。 |
 | 繁体字 UI でスクリプトが簡体字の項目を拾えない、または端のボタンが消える | ルールの検索語は繁体字・簡体字の両方に自動で一致しますが、カード自身の `<script>` で画面上の文字列を読む場合は両方の字体に対応してください（サンドボックスの自前 UI は `sdk.text.convert` が使えます）。移行後に一部ボタンが消える場合は、スクリプト内の元サイト URL 判定を削除してください。 |
-
-## 画像とテキストの共有
-
-カードのスクリプトは、プレイヤーがボタンを押したときに画像とテキストを共有できます。HTTPS のカードフレームにはホストが `web-share` と `clipboard-write` を委譲します。`navigator.share` には準備済みの画像 `File` とテキストを渡せます。`navigator.clipboard.write` と `ClipboardItem` で PNG を、`navigator.clipboard.writeText` で説明文を書き込めます。これはブラウザーの機能であり、新しい `sdk` メソッドや HTTP エンドポイントではありません。
-
-ファイルはクリック前に準備し、クリックハンドラーから直接呼び出してユーザーアクティベーションを保ってください。操作を表示する前に `navigator.share`、`navigator.canShare({ files: [file] })`、`navigator.clipboard.write`、`ClipboardItem` を確認します。対応状況はブラウザー、OS、権限、受信アプリに依存し、画像とテキストの両方が共有先に残るとは限りません。拒否とキャンセルを処理し、利用できない場合は画像のダウンロードと選択できる説明文を用意します。キャンセル後に共有画面を自動で開き直さないでください。ホストは `clipboard-read` を委譲しません。ローカルの不透明オリジンのプレビューでは拒否される場合があるため、対象端末の実際のクロスオリジンカードで確認してください。
-
-## コンテキスト付きの共有リンク
-
-カードのスクリプトは、コンテキストコード付きの共有リンクを作れます。友だちがそのリンクからカードを開くと同じコードを受け取れるので、「友だちはこれを選んだ。次はあなた」といった演出ができます。`sdk.share.link(code)`（クラシックカードでは `window.stage.share.link`）は、このカードの共有リンクを同期的に返します。リンク先はカードページ `/cards/<number>` で、ログイン中のプレイヤーの紹介コードが付き、コードを渡すと `?share=<code>` が加わります。リンクはクリック前に作っておき、クリックハンドラーの中で `navigator.share` に渡してください。
-
-友だち側では `sdk.share.context` でコードを読めます。コードがないとき、または過去の会話を見ているときは `null` です。コードは英数字と `.`、`_`、`-` からなる 1–64 文字の ASCII で、先頭は英数字です。規則に合わない場合、サンドボックスカードは `SHARE_CONTEXT_INVALID` を投げ、クラシックカードは `null` を受け取ります。プラットフォームはコードを届けるだけです。モデルには送られず、プレイヤーの情報も含みません。誰でも手入力できるので、カード自身が定義したコードだけを受け付けてください。友だちがすでにセーブを持っているかどうかはカードが判断します（例：`sdk.archive.list()`。ゲストにはセーブがありません）。
-
-`sdk.share.audience` はリンクを開ける人を示します：`author`（非公開カード。新しい友だちは開けません）、`link`、`public`。プラットフォームのスイッチがオフのとき、`sdk.share.enabled` は false、`context` は `null` になり、`link()` はコンテキストなしの通常リンクを返します。`sdk.share.qr(text)` は共有画像用に `{ size, path }`（`size` × `size` マスの SVG path）を返します。紹介コードの取得が遅れた場合は `share:change` が発生します。作者は `?mode=source&share=<code>` で下書きを試せます。
-
-
-## 確定したメッセージ履歴
-
-ページの作者 API は sandbox の `sdk.history` と classic の `stage.history` です。まず `capabilities().available` を確認してください。旧ホストやプレビューでは利用できない場合があります。`list({cursor,revision,content:true})` が読むのは現在のプレイヤー、カード、会話だけです。続きのページも最初のページと同じ revision で取得してください。全ページを蓄積し、最後のページで `complete:true` を確認してから、履歴全体を使ってください。
-
-各項目には `replyTo: string | null` があります。`role: 'ai'` の場合は、その返答を開始したプレイヤーメッセージの不透明な `id` です。この履歴と同じ ID を使い、対象が別のページにあることもあります。プレイヤーメッセージ、冒頭のメッセージ、対応を確認できない返答は `null` です。古いデータや分岐時にコピーされたメッセージでは対応が不明な場合があり、旧ホストはこのフィールドを省略することもあります。いずれも不明として扱い、隣り合う順序から推測しないでください。
-
-再生成するとプレイヤーと AI のメッセージ ID が新しくなり、新しい返答の `replyTo` は新しいプレイヤー ID を指します。AI の返答を手動編集しても、その ID と `replyTo` は変わりません。巻き戻すと破棄したメッセージが消えます。プレイヤーメッセージだけが削除され、AI の返答が残る場合、その `replyTo` は `null` になります。元の返答への通常の追記（`contine` / `continue_response`）は引き続き未対応です。保存済みの Agent 準備を続ける場合は元のプレイヤーメッセージ ID を使います。
-
-`onChange` の各項目は `{op, id, replyTo}`（任意で `replacementId`）を持ちます。`add` / `update` の `replyTo` は変更を読み取った時点で確認できる対応であり、過去のイベント revision のスナップショットではありません。`remove` では常に `null` です。イベントは派生状態を無効にする通知です。プレイヤーメッセージの削除だけが通知されても、AI の対応も不明になる場合があるため、完全なリストを再取得してください。
-
-`onChange(callback)` は購読解除関数を返し、未 mount・hollow 済みのメッセージの実際の削除も通知します。viewport unmount は削除ではありません。イベントの最初の部分を受け取った時点で派生状態を未確認にし、完全なリストを取得してから再計算してください。無効な cursor、reset、unavailable は不明状態であり、空の履歴ではありません。
-
-任意の本文は終了したメッセージの表示可能な原文だけで、thinking、生成途中の本文、moderation で隠された本文は含みません。`item.complete` は部分的・失敗した返答を成功扱いにしません。revision と不透明 ID はプレイヤーの識別子ではありません。
-
-別端末の変更は前面表示中に 15 秒ごと、および復帰時に確認します。カード終了時に購読を解除してください。
-
-## 投票・協力カウンター・共有への回答
-
-`rules.json` の `sharedState` で宣言した投票とカウンターは、このカードを遊ぶ全員で共有されます。読み書きには `sdk.shared`（クラシックカードでは `window.stage.shared`）を使います。
-
-- `read(keys)` はキー 1 つ、または最大 16 個を受け取り、`{ [key]: { kind: 'poll', counts, total, mine? } | { kind: 'counter', total, mine?, goal?, reachedAt?, previous? } }` を返します。宣言されていないキーは結果に含まれません。`mine` はプレイヤー自身の選択や貢献で、ゲストにはありません。`previous` は前の期間の合計です。
-- `vote(key, option)` は `{ mine }` を返します。1 つの投票につき、最初の投票を含めて 1 日 10 回まで投票・変更できます。同じ選択肢を選び直しても回数には数えません。
-- `add(key, delta)` は 1 からそのカウンターの `maxStep` までの整数を加え、`{ total, mine, reachedAt }` を返します。
-- `leaderboard(key, { limit })` は `{ items: [{ rank, name, value }], mine? }` を返します。今期もっとも貢献したプレイヤー（既定 10 人、最大 50 人）を公開ニックネームで示し、テストアカウントは載りません。カウンターの `total`、`mine`、ランキングは期間ごとにリセットされます。
-
-読み取りは誰でもできます。書き込みには、ログインしていて、このカードを遊んだことのある（会話を 1 つ始めていれば十分です）プレイヤーが必要です。数値はカードに自動で届かないので、必要に応じて読み直してください。間隔は 10 秒以上空けてください。作者は、新しい非公開カードや CLI で作った試遊カードを含め、自分のどのカードでも試せます。作者の数値はプレイヤーの数値と分けて記録されます。
-
-共有への回答は共有リンクの上に成り立っています。`sdk.share.tallyLink(code, pollKey)` は、`share: true` で宣言した投票に、プラットフォームの短縮コード（`?share=~XXXXXXXX`）付きリンクを作ります。非同期なので、クリック前に用意しておいてください。同じコードと投票の組み合わせなら同じリンクが返り、1 人 1 日 20 本まで、リンクは 90 日間有効です。友だちがリンクを開くと、`sdk.share.context` にコード、`sdk.share.poll` に答えられる質問 `{ key, options }`（ないときは `null`）が入り、`sdk.share.respond(option)` で答えます。この回答はリンクごとに記録され、投票そのものの票とは別に扱われます。共有した人は `sdk.share.results()` で自分のリンクを読みます。各項目は `{ context, pollKey, total, counts, updatedAt }` で、`total` はリアルタイム、`counts` は 3 人以上が答えると表示され、1 日 1 回更新されます。誰が共有し、誰が答えたかはカードにはわかりません。カードはこの数値でカード内のコンテンツを解放できますが、プラットフォームのポイントが付与されることはありません。
-
-エラーコードは両方のページで共通です：`SHARED_DISABLED`（プラットフォームまたは作者が一時停止中）、`NOT_DECLARED`、`OPTION_INVALID`、`NOT_ELIGIBLE`（まだ遊んでいない、または自分のリンクに答えようとした）、`UNAUTHORIZED`（未ログイン）、`RATE_LIMITED`（少し待って再試行）、`LIMIT_REACHED`（`err.data.reason` は `goal` か `limit`）、`HOST_DENIED`（古いプレイページ。過去の会話や審査用の試遊では読み取りのみ。審査に出したことも公開範囲を設定したこともないカード、たとえば試遊カードでは、ほかの人が開けないため `tallyLink` で回答用リンクを作れません）。作者の試遊（`?mode=source`）とテストアカウントは、プレイヤーとは別の数値を持ちます。編集画面の「プレイヤーの投票とカウント」または `hearthroom card state` で確認、一時停止、リセットできます。

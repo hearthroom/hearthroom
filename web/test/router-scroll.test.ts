@@ -20,6 +20,11 @@ const at = (path: string, query: Record<string, string> = {}, meta: Record<strin
 it('keeps the position when only the query changes on a page that asks for it', () => {
   expect(scrollFor(at('/me', { tab: 'saved' }, { keepScrollOnQuery: true }), at('/me', {}, { keepScrollOnQuery: true }), null)).toBe(false);
 });
+it('leaves the position to the page when only the section changes, and still starts another page at the top', () => {
+  const to = (path: string, hash: string) => ({ ...at(path), hash }) as any;
+  expect(scrollFor(to('/developers/stage/saves', '#sdk.save.get'), at('/developers/stage/saves'), null)).toBe(false);
+  expect(scrollFor(to('/developers/stage/saves', '#sdk.save.get'), at('/developers/stage'), null)).toEqual({ top: 0 });
+});
 it('still scrolls to the top on a new page or on pages that did not ask', () => {
   expect(scrollFor(at('/wallet'), at('/me', {}, { keepScrollOnQuery: true }), null)).toEqual({ top: 0 });
   expect(scrollFor(at('/authors/a', { offset: '24' }), at('/authors/a'), null)).toEqual({ top: 0 });
