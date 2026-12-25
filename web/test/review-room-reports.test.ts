@@ -164,6 +164,13 @@ describe("開始處理", () => {
     await open();
     expect(byId("room-case-claim")!.textContent!.trim()).toBe("接手");
   });
+  it("主管不用等逾時就能接手，接手後可以結案", async () => {
+    replies["GET /moderation/room-reports/g1"] = { body: makeCase({ assignedTo: "qiao", mine: false, canTakeOver: true }) };
+    await open();
+    expect(text()).toContain("你是主管，可以直接接手"); expect(text()).not.toContain("已經逾時");
+    await press(byId("room-case-claim"));
+    expect(byId("room-case-close")).not.toBeNull();
+  });
 });
 
 describe("結案", () => {
@@ -233,7 +240,7 @@ describe("結案", () => {
     replies["POST /moderation/room-reports/g1/close"] = { status: 403, body: { error: "moderation_forbidden" } };
     await open();
     await press(byId("room-case-submit")); await confirmClose();
-    expect(text()).toContain("米糰是現任審核員");
+    expect(text()).toContain("米糰是現任審核員，處分要由主管決定。案件會留在列表，請主管接著處理。");
   });
   it("帳號已註銷：不選處分，只結案", async () => {
     replies["GET /moderation/room-reports/g1"] = { body: makeCase({ targetHandle: null, targetDisplayName: null }) };
