@@ -1,0 +1,18 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "title": {
+    "zh-Hant": "匯入的世界書和另一張卡正在用的同名時，會另外建立一本，不會蓋掉原本的內容。",
+    "zh-Hans": "导入的世界书和另一张卡正在用的同名时，会另外建立一本，不会覆盖原来的内容。",
+    "en": "Importing a lorebook whose name matches one used by another card now creates a new book and keeps the original.",
+    "ja": "別のカードで使用中の世界設定と同名のファイルを読み込むと、元を残して別に作ります。",
+    "ko": "다른 카드에서 쓰는 세계관과 이름이 같은 파일을 가져오면, 원래 것은 두고 새로 만들어요."
+  },
+  "body": {
+    "zh-Hant": "適用於這張卡還沒有世界書的時候，新建那本的書名後面會加上編號。",
+    "zh-Hans": "适用于这张卡还没有世界书的时候，新建那本的书名后面会加上编号。",
+    "en": "This applies when the card does not have a lorebook yet, and the new book gets a number after its name.",
+    "ja": "カードにまだ世界設定がない場合が対象で、新しい方の名前には番号が付きます。",
+    "ko": "카드에 아직 세계관이 없을 때 적용되고, 새로 만든 것은 이름 뒤에 번호가 붙어요."
+  }
+}
