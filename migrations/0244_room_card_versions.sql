@@ -1,6 +1,6 @@
 -- 聯機房間鎖定卡片版本與內容雜湊快照追蹤（任務 2026-12-25-mp-room-version，方案 A）
 -- 主鍵使用房間服務另給的 room_id（不可拿來進房），不儲存房間邀請碼。
--- 快照本體存於既有 R2（env.AVATARS）前綴 room-snapshots/<sha256>.json，同內容雜湊跨房共用一份。
+-- 快照本體存於獨立私有 R2 bucket（env.ROOM_SNAPSHOTS／hearthroom-room-snapshots）前綴 room-snapshots/<sha256>-<gen>.json，同內容雜湊跨房共用一份。
 
 CREATE TABLE IF NOT EXISTS room_card_snapshots (
   snapshot_hash TEXT PRIMARY KEY,

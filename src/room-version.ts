@@ -1,3 +1,7 @@
+/**
+ * 聯機房間卡片與擴充快照（獨立私有 bucket env.ROOM_SNAPSHOTS／hearthroom-room-snapshots）。
+ * 整個 Worker 只有這個檔案碰 env.ROOM_SNAPSHOTS（測試會掃 src/ 檢查），絕不走公開路由或 r2.dev。
+ */
 import { Hono } from "hono";
 import { API_PROXY_PREFIX } from "../shared/api-proxy";
 import { ROOM_CODE_RE, roomApiProxyBase } from "../shared/room-proxy";
@@ -963,7 +967,7 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
   const now = input.now ?? Date.now();
   const ttlMs = Math.min(Math.max(input.ttlMs ?? ROOM_VERSION_MAX_TTL_MS, 60_000), ROOM_VERSION_MAX_TTL_MS);
   if (!ROOM_ID_RE.test(input.roomId)) throw new HttpError(400, "invalid_room_id");
-  if (!env.AVATARS) {
+  if (!env.ROOM_SNAPSHOTS) {
     await bumpOp(env.DB, "room_card_version", "capture", "unavailable");
     throw new HttpError(503, "room_snapshot_unavailable");
   }
@@ -1105,10 +1109,10 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
 
   let reused = false;
   try {
-    if (existedBefore && (await env.AVATARS.head(committedR2Key))) {
+    if (existedBefore && (await env.ROOM_SNAPSHOTS.head(committedR2Key))) {
       reused = true;
     } else {
-      await env.AVATARS.put(committedR2Key, bytes, { httpMetadata: { contentType: "application/json; charset=utf-8" } });
+      await env.ROOM_SNAPSHOTS.put(committedR2Key, bytes, { httpMetadata: { contentType: "application/json; charset=utf-8" } });
     }
   } catch {
     await env.DB.prepare("DELETE FROM room_card_versions WHERE room_id = ?").bind(input.roomId).run().catch(() => {});
@@ -1445,12 +1449,12 @@ export async function listActiveRoomIdsByCard(
 }
 
 async function readRoomSnapshot(env: Env, snapshotHash: string): Promise<RoomCardSnapshotPayload> {
-  if (!env.AVATARS) throw new HttpError(503, "room_snapshot_unavailable");
+  if (!env.ROOM_SNAPSHOTS) throw new HttpError(503, "room_snapshot_unavailable");
   const snapRow = await env.DB.prepare("SELECT r2_key FROM room_card_snapshots WHERE snapshot_hash = ?")
     .bind(snapshotHash)
     .first<{ r2_key: string }>();
   if (!snapRow?.r2_key) throw new HttpError(503, "room_snapshot_unavailable");
-  const obj = await env.AVATARS.get(snapRow.r2_key);
+  const obj = await env.ROOM_SNAPSHOTS.get(snapRow.r2_key);
   if (!obj) throw new HttpError(503, "room_snapshot_unavailable");
   try {
     const parsed = (await obj.json()) as Partial<RoomCardSnapshotPayload> & { schema?: number };
@@ -1480,7 +1484,7 @@ async function readRoomSnapshot(env: Env, snapshotHash: string): Promise<RoomCar
 }
 
 async function cleanupSnapshotIfUnreferenced(env: Env, snapshotHash: string, now: number): Promise<"deleted" | "retained"> {
-  if (!env.AVATARS) return "retained";
+  if (!env.ROOM_SNAPSHOTS) return "retained";
   // 原子條件刪除 D1 快照索引列並取回該世代專屬的 r2_key，刪除成功後才刪 R2 物件：
   // 任何並發建房若先寫入 room_card_versions，這條 DELETE 會刪除 0 列（retained）；
   // 若這條 DELETE 先贏，並發建房會配到全新的 r2_key，不互相干擾。
@@ -1494,7 +1498,7 @@ async function cleanupSnapshotIfUnreferenced(env: Env, snapshotHash: string, now
     .first<{ r2_key: string }>();
   if (!deleted) return "retained";
 
-  await env.AVATARS.delete(deleted.r2_key);
+  await env.ROOM_SNAPSHOTS.delete(deleted.r2_key);
   return "deleted";
 }
 

@@ -289,6 +289,7 @@ function installProviderMock(sourceRoleId: string, workId: string, state: MockPr
 
 describe("multiplayer room card version & host extension snapshot", () => {
   let mockR2: ReturnType<typeof createMockR2>;
+  let mockAvatars: ReturnType<typeof createMockR2>;
   let aliceId: string;
   let bobId: string;
   let carolId: string;
@@ -299,7 +300,8 @@ describe("multiplayer room card version & host extension snapshot", () => {
   function makeEnv(extra: Partial<Env> = {}): Env {
     return {
       ...env,
-      AVATARS: mockR2.bucket,
+      AVATARS: mockAvatars.bucket,
+      ROOM_SNAPSHOTS: mockR2.bucket,
       ARKOLINK_API_BASE: "https://api.arkolink.com",
       ARKOLINK_OPEN_API_PERCENT: "100",
       ARKOLINK_EDGE_SECRET: "test-edge-secret",
@@ -456,6 +458,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
     await resetDb();
     await roomsGate("on");
     mockR2 = createMockR2();
+    mockAvatars = createMockR2();
     roomSeats.clear();
 
     authorId = await seedMember("author", 11, { allowAdult: true });
@@ -1160,6 +1163,82 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect(new URL(calls[0].url).pathname).toBe("/open/v1/role/author-asset/serve");
     expect(calls[0].auth).toBe("Bearer alice");
     expect(mockR2.puts).toHaveLength(0);
+  }, T);
+
+  it("isolates ROOM_SNAPSHOTS to src/room-version.ts, blocks all public routes from reading room-snapshots, and degrades cleanly when unbound", async () => {
+    // 1) Static invariant: only src/room-version.ts (and Env typing in src/types.ts) references ROOM_SNAPSHOTS
+    const sources = (import.meta as unknown as {
+      glob: (pattern: string, opts: { query: string; import: string; eager: true }) => Record<string, string>;
+    }).glob("../src/**/*.ts", { query: "?raw", import: "default", eager: true });
+    expect(Object.keys(sources).length).toBeGreaterThan(20);
+    const refs = Object.entries(sources)
+      .filter(([, text]) => /\bROOM_SNAPSHOTS\b/.test(text))
+      .map(([path]) => path)
+      .sort();
+    expect(refs).toEqual(["../src/room-version.ts", "../src/types.ts"]);
+
+    // 2) Capture an unlisted card snapshot -> stored ONLY in ROOM_SNAPSHOTS, never in AVATARS
+    const { card, sourceRoleId, workId, state } = await seedManagedCard({ access: "unlisted" });
+    installProviderMock(sourceRoleId, workId, state);
+    const e = makeEnv();
+    const now = Date.now();
+    const captured = await captureRoomCardVersion(e, {
+      roomId: "rid_private_r2",
+      cardRef: String(card.id),
+      viewerAllowAdult: true,
+      now,
+    });
+    expect(mockR2.puts).toHaveLength(1);
+    expect(mockAvatars.puts).toHaveLength(0);
+    const r2Key = mockR2.puts[0];
+    expect(r2Key.startsWith("room-snapshots/")).toBe(true);
+
+    // 3) No public or avatar/media/evidence route can read room-snapshots (anonymous or signed-in non-member)
+    for (const path of [
+      `/${r2Key}`,
+      `/v1/${r2Key}`,
+      `/avatars/${r2Key}`,
+      `/v1/avatars/${r2Key}`,
+      `/v1/media/${r2Key}`,
+      `/v1/blog/media/${r2Key}`,
+      `/media/${r2Key}`,
+      `/v1/campaign/evidence/${encodeURIComponent(r2Key)}`,
+      `/arkolink-api/open/v1/${r2Key}`,
+      `/v1/rooms/room-snapshots/card`,
+    ]) {
+      const anonRes = await callWorker(path, { env: e });
+      const anonBody = await anonRes.text();
+      expect([400, 401, 403, 404], `anon ${path}`).toContain(anonRes.status);
+      expect(anonBody, `anon ${path}`).not.toContain("v1-script");
+      expect(anonBody, `anon ${path}`).not.toContain("Wolf v1");
+      expect(anonBody, `anon ${path}`).not.toContain("Welcome to v1");
+
+      const userRes = await callWorker(path, { token: "stranger", env: e });
+      const userBody = await userRes.text();
+      expect([400, 401, 403, 404], `stranger ${path}`).toContain(userRes.status);
+      expect(userBody, `stranger ${path}`).not.toContain("v1-script");
+      expect(userBody, `stranger ${path}`).not.toContain("Wolf v1");
+      expect(userBody, `stranger ${path}`).not.toContain("Welcome to v1");
+    }
+    expect(captured.snapshotHash).toMatch(/^[a-f0-9]{64}$/);
+
+    // 4) Missing ROOM_SNAPSHOTS binding: room capture fails cleanly with 503 without writing D1, while normal site features work
+    const unboundEnv = makeEnv({ ROOM_SNAPSHOTS: undefined });
+    await expect(
+      captureRoomCardVersion(unboundEnv, {
+        roomId: "rid_unbound_01",
+        cardRef: String(card.id),
+        viewerAllowAdult: true,
+        now: now + 1_000,
+      }),
+    ).rejects.toMatchObject({ status: 503, message: "room_snapshot_unavailable" });
+    expect(await env.DB.prepare("SELECT 1 FROM room_card_versions WHERE room_id = 'rid_unbound_01'").first()).toBeNull();
+
+    // Non-room endpoints remain completely unaffected when ROOM_SNAPSHOTS is unbound
+    const directRes = await callWorker(`/arkolink-api/open/v1/role/author-asset/serve?roleId=${sourceRoleId}`, { token: "alice", env: unboundEnv });
+    expect(directRes.status).toBe(200);
+    const cardRes = await callWorker(`/v1/cards/${card.id}/platforms`, { token: "alice", env: unboundEnv });
+    expect(cardRes.status).toBe(200);
   }, T);
 
   it("uses indexed query plans (zero table scans) for all new D1 queries", async () => {
