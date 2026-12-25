@@ -27,7 +27,10 @@ const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /** 邀請碼：32 個字取 10 位，猜不到。 */
 export const newRoomCode = () => [...crypto.getRandomValues(new Uint8Array(10))].map((n) => CODE_CHARS[n % 32]).join("");
 const MUTES_MAX = 1000;
-/** 同一個人的訊息在這段時間內讓房間出錯這麼多次，就先擋住他，從最後一次起算同樣長的時間。 */
+/**
+ * 同一個人的訊息在這段時間內讓房間出錯這麼多次，就先擋住他，從最後一次起算同樣長的時間。
+ * 這段時間內還有別人也出錯，多半是儲存或程式的問題，誰都不擋。
+ */
 const FAULTS = { max: 3, ms: 10 * 60_000 };
 /** 變動沒有存成。房間裡的狀態要從存下來的重建；blameless：不是這個人造成的（別間房叫不動）。 */
 class Unsaved extends Error { constructor(readonly reason: unknown, readonly blameless = false) { super("not saved"); } }
@@ -199,7 +202,7 @@ export class Room extends DurableObject<Env> {
     } catch (e) { return this.restart(e); }
     // 只記是哪一種錯、在哪一行；錯誤訊息可能帶著玩家的內容，不記
     const { name, message, stack } = failure.reason instanceof Error ? failure.reason : { name: typeof failure.reason, message: "", stack: "" };
-    console.error(JSON.stringify({ event: "room_message_failed", error: name, at: (stack ?? "").replace(message, "").split("\n").filter((l) => /^\s+at /.test(l)).slice(0, 4).map((l) => l.trim()) }));
+    console.error(JSON.stringify({ event: this.unhealthy(at.member, now) ? "room_unhealthy" : "room_message_failed", error: name, at: (stack ?? "").replace(message, "").split("\n").filter((l) => /^\s+at /.test(l)).slice(0, 4).map((l) => l.trim()) }));
     const out = this.engine!.detach(at.conn, now);
     ws.serializeAttachment(null);
     ws.close(ROOM_CLOSE.flood, "flood");
@@ -214,8 +217,10 @@ export class Room extends DurableObject<Env> {
   /** 他一再讓房間出錯，這段時間先不讓他連進來。 */
   private blocked(member: string): boolean {
     const row = this.exec<{ count: number; at: number }>("SELECT count, at FROM faults WHERE member = ?", member)[0];
-    return !!row && row.count >= FAULTS.max && Date.now() < row.at + FAULTS.ms;
+    return !!row && row.count >= FAULTS.max && Date.now() < row.at + FAULTS.ms && !this.unhealthy(member, row.at);
   }
+  /** 他出錯的前後，還有別人也出錯。 */
+  private unhealthy(member: string, at: number): boolean { return this.exec("SELECT 1 FROM faults WHERE member <> ? AND at > ? AND at < ? LIMIT 1", member, at - FAULTS.ms, at + FAULTS.ms).length > 0; }
 
   async webSocketClose(ws: WebSocket): Promise<void> { await this.gone(ws); }
   async webSocketError(ws: WebSocket): Promise<void> { await this.gone(ws); }

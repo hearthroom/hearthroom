@@ -169,6 +169,24 @@ describe("處理一則訊息時出錯", () => {
     await b.window().sdk.room.join({ code });
   });
 
+  it("不只一個人出錯：當作房間異常，誰都不擋，已經擋下的也放行；另外記成房間異常", async () => {
+    const { rooms, a, b, code } = await setup();
+    const spy = breaks();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    const boom = async (p: typeof a, times: number) => { for (let i = 0; i < times; i += 1) { await expect(p.sdk.room.send({ text: "boom" })).rejects.toMatchObject({ code: "NETWORK" }); if (i < times - 1) await rooms.settle(); } };
+    await boom(b, 3); b.disconnect(); await rooms.settle(); b.connect();
+    await expect(b.window().sdk.room.join({ code })).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    await boom(a, 3); await rooms.settle();
+    spy.mockRestore();
+    const events = logged.mock.calls.map((c) => (JSON.parse(String(c[0])) as { event: string }).event);
+    logged.mockRestore();
+    expect(events).toEqual([...Array(3).fill("room_message_failed"), ...Array(3).fill("room_unhealthy")]);
+    const back = b.window();
+    await back.sdk.room.join({ code }); await rooms.settle();
+    await a.sdk.room.send({ text: "fine" }); await rooms.settle();
+    expect((await back.sdk.room.messages()).items.map((m) => m.text)).toEqual(["fine"]);
+  });
+
   it("進房時程式出錯：那個人進不來，做到一半的不留下，別人不斷線", async () => {
     const { rooms, a, code } = await setup();
     const before = await links(code);
