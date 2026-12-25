@@ -34,10 +34,10 @@ function browser() {
   const disk = new Disk(), locks = browserLocks();
   return {
     disk,
-    tab(send: (items: ReplayItem[], keepalive: boolean) => Promise<Replayed> = async () => { throw new Error("offline"); }, o: { reread?: () => Promise<any>; locks?: null } = {}) {
+    tab(send: (items: ReplayItem[], keepalive: boolean) => Promise<Replayed> = async () => { throw new Error("offline"); }, o: { reread?: () => Promise<any>; locks?: null; later?: (work: () => void) => void } = {}) {
       const mine = locks(), dropped = vi.fn(), sent: { items: ReplayItem[]; keepalive: boolean }[] = [];
       const replay = createSaveReplay({
-        storage: disk, locks: o.locks === null ? null : mine, dropped,
+        storage: disk, locks: o.locks === null ? null : mine, dropped, later: o.later ?? ((work) => work()),
         send: (_role, items, keepalive) => { sent.push({ items, keepalive }); return send(items, keepalive); },
         reread: o.reread ?? (async () => { throw new Error("offline"); }),
       });
@@ -85,6 +85,30 @@ describe("記", () => {
     const one = t.replay.write("r1", "a", { value: 1 })!, two = t.replay.write("r1", "a", { value: 2 })!;
     two.done(lost);
     expect(b.disk.items()).toEqual([[{ key: "a", accept: ["v0"], value: 1, rev: one.rev }]]);
+  });
+
+  it("離開頁面時請求先被中斷、失敗比離頁通知早到：紀錄還在，離開的當下照樣送", async () => {
+    const waiting: (() => void)[] = [];
+    const b = browser(), t = b.tab(async () => stored({}, {}), { later: (work) => waiting.push(work) });
+    await t.open({ a: "v0" });
+    const one = t.replay.write("r1", "a", { value: 1 })!;
+    one.done(lost);
+    t.replay.leave();
+    expect(t.sent).toEqual([{ items: [{ key: "a", accept: ["v0"], value: 1, rev: one.rev }], keepalive: true }]);
+    expect(b.disk.map.size).toBe(1);
+    // 頁面其實沒有走：過一會兒就算有結果，不再留著
+    waiting.forEach((work) => work());
+    expect(b.disk.map.size).toBe(0);
+    t.replay.write("r1", "a", { value: 2 });
+    expect(b.disk.items()[0][0].accept).toEqual(["v0", one.rev]);
+  });
+
+  it("網站有答覆的失敗當場算數", async () => {
+    const b = browser(), t = b.tab(undefined, { later: () => {} });
+    await t.open({ a: "v0" });
+    t.replay.write("r1", "a", { value: 1 })!.done(refused);
+    t.replay.write("r1", "b", { value: 1 })!.done(Object.assign(new Error("down"), { status: 503 }));
+    expect(b.disk.map.size).toBe(0);
   });
 
   it("空格只有自己刪的才認得：寫成過之後不再認空格", async () => {

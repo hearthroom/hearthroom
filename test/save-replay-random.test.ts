@@ -51,7 +51,8 @@ async function round(seed: number, broken: Break, stat: Record<string, number>):
       stat[done.result] = (stat[done.result] ?? 0) + 1;
       return done;
     };
-    const page = createSaveReplay({ storage, locks: { request }, send: async (_role, items, keepalive) => { sends.push({ items, keepalive }); if (keepalive) throw new Error("left"); return pack(items); }, reread: () => now() });
+    // 沒有答覆的失敗晚一點才算數：有時來得及，有時頁面先走了
+    const page = createSaveReplay({ storage, locks: { request }, later: (work) => { if (rnd(2)) work(); }, send: async (_role, items, keepalive) => { sends.push({ items, keepalive }); if (keepalive) throw new Error("left"); return pack(items); }, reread: () => now() });
     const open = async () => { const s = await now(); return page.opened(ROLE, { saves: s.saves, versions: null, replay: await replayBase(M, ROLE, s.versions) }); };
     return { page, open, sends, pack, close: () => { for (const name of mine) held.delete(name); } };
   };

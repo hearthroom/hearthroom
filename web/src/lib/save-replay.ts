@@ -30,6 +30,8 @@ export interface SaveReplayDeps {
   reread(roleId: string): Promise<{ saves: Record<string, unknown>; versions: Record<string, string> }>;
   /** 試了幾次都不成，丟掉了。 */
   dropped?(): void;
+  /** 過一會兒再做；頁面不見了就不做。 */
+  later?(work: () => void): void;
 }
 
 const PREFIX = "hearthroom.saves.unsent.";
@@ -43,6 +45,11 @@ const LOCK_MS = 1_000;
 /** 瀏覽器規定關頁後仍會送的請求合計不超過 64 KB；留一點給標頭與別的請求。 */
 const LEAVE_BYTES = 60 * 1024;
 const MAX_ACCEPT = 60;
+/**
+ * 沒有答覆的失敗等多久才算有結果。離開頁面時瀏覽器先中斷請求，失敗比 pagehide 早到（Chrome 實測同一毫秒，
+ * 別家在換頁一開始就中斷）；當場算數的話，紀錄在真正要用的時候剛好被清掉。
+ */
+const LOST_MS = 3_000;
 
 interface Write { rev: Version; change: Change; state: "sent" | "ok" | "lost" | "refused" }
 /** 一格從「上次大家都有結果」到現在的寫入。base：開始之前可能是哪幾版。 */
@@ -88,7 +95,7 @@ function settled(cell: Cell): Version[] {
   return recent(uniq(landed.map((w) => w.rev).filter((v) => v !== null || sure.rev === null)));
 }
 
-export function createSaveReplay({ storage, locks, send, reread, dropped }: SaveReplayDeps) {
+export function createSaveReplay({ storage, locks, send, reread, dropped, later = (work) => { setTimeout(work, LOST_MS); } }: SaveReplayDeps) {
   const page = crypto.randomUUID();
   const byCard = new Map<string, Open>();
   const byRole = new Map<string, Open>();
@@ -179,14 +186,17 @@ export function createSaveReplay({ storage, locks, send, reread, dropped }: Save
         rev: rev ?? undefined,
         done(error) {
           const status = Number((error as { status?: unknown } | null | undefined)?.status);
-          // 網站明白拒絕的沒有寫；其餘的失敗不知道寫了沒
-          write.state = error === undefined ? "ok" : status >= 400 && status < 500 ? "refused" : "lost";
-          if (byCard.get(`${one.owner}.${one.card}`) !== one || one.cells.get(key) !== cell) return;
-          if (cell.writes.every((w) => w.state !== "sent")) {
-            one.known.set(key, settled(cell));
-            one.cells.delete(key);
-          }
-          keep(one);
+          const settle = () => {
+            // 網站明白拒絕的沒有寫；其餘的失敗不知道寫了沒
+            write.state = error === undefined ? "ok" : status >= 400 && status < 500 ? "refused" : "lost";
+            if (byCard.get(`${one.owner}.${one.card}`) !== one || one.cells.get(key) !== cell) return;
+            if (cell.writes.every((w) => w.state !== "sent")) {
+              one.known.set(key, settled(cell));
+              one.cells.delete(key);
+            }
+            keep(one);
+          };
+          if (error === undefined || status) settle(); else later(settle);
         },
       };
     },
