@@ -4,7 +4,7 @@ import type { CardRow } from "./cards";
 import type { ProviderId } from "./providers";
 import type { RoomCard, RoomCards, RoomNamespace } from "./room-entry";
 import {
-  captureRoomCardVersion, checkRoomJoinCardEligibility, keepRoomCardVersion, readActiveRoomCardVersion, releaseRoomCardVersion, setRoomMembershipGateway,
+  captureRoomCardVersion, checkRoomJoinCardEligibility, readActiveRoomCardVersion, releaseRoomCardVersion, setRoomMembershipGateway,
 } from "./room-version";
 import { HttpError, pickLocale, type Env } from "./types";
 
@@ -36,12 +36,8 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
       }
     },
     async check(c, roomId, viewer, joining) {
-      const now = Date.now();
-      const found = await checkRoomJoinCardEligibility(c.env, roomId, viewer, now, joining ? "join_new" : "member_read");
-      if (found.ok) {
-        await keepRoomCardVersion(c.env.DB, found.room, now);
-        return { ok: true, card: shown(c, found.card), version: found.room.version_token, extensions: found.extensions };
-      }
+      const found = await checkRoomJoinCardEligibility(c.env, roomId, viewer, Date.now(), joining ? "join_new" : "member_read");
+      if (found.ok) return { ok: true, card: shown(c, found.card), version: found.room.version_token, extensions: found.extensions };
       if (found.error === "extension_unusable" && found.card) return { ok: false, reason: "extensions", card: shown(c, found.card), extensions: found.extensions ?? [] };
       return { ok: false, reason: found.error === "adult_content" ? "adult" : found.error === "region_unavailable" ? "region" : found.error === "card_private_unavailable" ? "closed" : "gone" };
     },

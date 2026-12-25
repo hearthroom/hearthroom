@@ -1051,11 +1051,6 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect((await call("bob", `/${code}/card`)).status).toBe(404);
     expect((await call("bob", `/${code}/invite`)).body).toMatchObject({ kind: "open", cardName: expect.any(String), hostName: "Alice" });
 
-    // 還有人進出就往後延
-    await env.DB.prepare("UPDATE room_card_versions SET expires_at = ?").bind(Date.now() + 60_000).run();
-    expect((await call("alice", `/${code}/enter`, {})).status).toBe(200);
-    expect((await env.DB.prepare("SELECT expires_at t FROM room_card_versions WHERE ended_at IS NULL").first<{ t: number }>())!.t).toBeGreaterThan(Date.now() + 3_600_000);
-
     state.access = "private"; state.epoch = 2;
     await env.DB.prepare("UPDATE managed_work_access SET access = 'private', epoch = 2 WHERE work_id = ?").bind(workId).run();
     expect((await call("bob", `/${code}/invite`)).body).toEqual({ kind: "card_closed" });

@@ -1421,13 +1421,6 @@ export async function readActiveRoomCardVersion(db: D1Database, roomId: string, 
   return row;
 }
 
-/** 房間還有人進出就往後延：快照的期限是保底清理用的，不是房間能開多久。只剩一半時才寫一次。 */
-export async function keepRoomCardVersion(db: D1Database, room: RoomCardVersionRow, now = Date.now()): Promise<void> {
-  if (room.expires_at - now > ROOM_VERSION_MAX_TTL_MS / 2) return;
-  await db.prepare("UPDATE room_card_versions SET expires_at = ?1 WHERE room_id = ?2 AND ended_at IS NULL")
-    .bind(now + ROOM_VERSION_MAX_TTL_MS, room.room_id).run();
-}
-
 /**
  * 查詢某張卡目前進行中的所有房間 roomId（覆蓋索引，供下架／停權／安全撤回時通知進行中房間使用）。
  */

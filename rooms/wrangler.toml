@@ -4,6 +4,17 @@
 name = "hearthroom-rooms"
 main = "src/index.ts"
 compatibility_date = "2026-08-22"
+workers_dev = false
+preview_urls = false
+# 每個站台網域各一個：有些玩家只連得到其中幾個。比主站的 *.<網域>/* 更明確，所以由這裡接手；DNS 與憑證用各網域現成的萬用記錄。
+routes = [
+  { pattern = "rooms.sukisuki.ai/*", zone_name = "sukisuki.ai" },
+  { pattern = "rooms.sukisuki.chat/*", zone_name = "sukisuki.chat" },
+  { pattern = "rooms.sukisuki.pro/*", zone_name = "sukisuki.pro" },
+  { pattern = "rooms.qimengchat.com/*", zone_name = "qimengchat.com" },
+  { pattern = "rooms.qimengchat1.com/*", zone_name = "qimengchat1.com" },
+  { pattern = "rooms.hearthroom.club/*", zone_name = "hearthroom.club" },
+]
 
 [[durable_objects.bindings]]
 name = "ROOMS"
@@ -32,3 +43,8 @@ simple = { limit = 10, period = 60 }
 [observability]
 enabled = true
 redact_query_string = true
+
+# 只留程式自己寫的紀錄：逐次紀錄會記下每則訊息與每次鬧鐘，網址裡還有邀請碼。
+[observability.logs]
+enabled = true
+invocation_logs = false

@@ -6,6 +6,7 @@
  */
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { PRIMARY_HOST, siteRootOf } from "../shared/site-hosts";
 import { requireMember, viewerAllowsNsfw, viewerCountryRegion, type Member } from "./members";
 import { readBlockedSnapshot } from "./member-blocks";
 import { bumpOp } from "./ops-metrics";
@@ -121,7 +122,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     } catch { await bumpOp(c.env.DB, "room_entry", "attend", "error").catch(() => undefined); }
   };
   const pass = (c: Ctx, code: string, made: { ticket: string; page: number }, version: string, card: RoomCard) =>
-    c.json({ code, card: card.id, ticket: made.ticket, page: made.page, version, url: `${c.env.ROOMS_ORIGIN!.replace(/\/$/, "")}/r/${code}` });
+    c.json({ code, card: card.id, ticket: made.ticket, page: made.page, version, url: `${c.env.ROOMS_ORIGIN!.replace("{site}", siteRootOf(new URL(c.req.url).hostname) ?? PRIMARY_HOST)}/r/${code}` });
 
   /** 先把卡片存好再開房：開不成就把存的放掉，不會有開了卻載不到卡的房間。 */
   const opening = async <T,>(c: Ctx, at: RoomNamespace, which: { ref: string } | { sameAs: string }, viewer: RoomViewer, page: RoomPageVersion, open: (code: string, roomId: string, version: string, card: RoomCard) => Promise<{ kept: boolean; value: T }>): Promise<T> => {

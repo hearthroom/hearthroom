@@ -146,7 +146,15 @@ name = "COMPONENT_READ_LIMIT"
 namespace_id = "6409"
 simple = { limit = 120, period = 60 }
 
+# 聯機房間：每間房一個 Durable Object，類別在另一個 Worker（rooms/）。要先部署它，這裡才綁得上。
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+script_name = "hearthroom-rooms"
+
 [vars]
+# 頁面連房間的位址；{site} 換成玩家正在用的站台網域（rooms/wrangler.toml 的六條路由）。
+ROOMS_ORIGIN = "wss://rooms.{site}"
 GAME_RELAY_COUNTRIES = "CN"
 GAME_OFFICIAL_SOURCE = "github:hearthroom/components"
 GAME_COMMUNITY_SOURCE = "github:hearthroom/components-community"

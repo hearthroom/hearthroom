@@ -37,7 +37,7 @@ function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?
   app.onError((e, c) => (e instanceof HttpError ? c.json({ error: e.message, ...e.extra }, e.status) : c.json({ error: "internal" }, 500 as never)));
   app.route("/", createRoomEntryRoutes(deps));
   const call = async (path: string, token = "alice", body?: unknown, more: Partial<Env> = {}) => {
-    const res = await app.request(`https://c.test/v1/rooms${path}`, { method: body === undefined ? "GET" : "POST", headers: { ...(token ? bearer(token) : {}), "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }, { ...env, ROOMS_ORIGIN: "wss://rooms.test/", ROOM_AVATAR_SECRET: "s", ROOM_ENTRY_LIMIT: undefined, ...more } as Env);
+    const res = await app.request(`https://c.test/v1/rooms${path}`, { method: body === undefined ? "GET" : "POST", headers: { ...(token ? bearer(token) : {}), "Content-Type": "application/json" }, body: body === undefined ? undefined : JSON.stringify(body) }, { ...env, ROOMS_ORIGIN: "wss://rooms.{site}", ROOM_AVATAR_SECRET: "s", ROOM_ENTRY_LIMIT: undefined, ...more } as Env);
     return { status: res.status, body: await res.json() as Record<string, unknown>, headers: res.headers };
   };
   const names = () => calls.map(([n]) => n);
@@ -69,7 +69,7 @@ describe("房間的主站入口", () => {
     for (const [path, body] of [["", { card: "7", options: {} }], [`/${CODE}/invite`, undefined], [`/${CODE}/enter`, {}], [`/${CODE}/next`, {}]] as const) {
       const out = await call(path, "", body);
       expect([out.status, out.headers.get("Cache-Control")]).toEqual([401, "private, no-store"]);
-      expect((await call(path, "alice", body, { ROOMS_ORIGIN: "" })).body).toEqual({ error: "NOT_SUPPORTED" });
+      expect((await call(path, "alice", body, { ROOMS_ORIGIN: undefined })).body).toEqual({ error: "NOT_SUPPORTED" });
       expect((await call(path, "alice", body, { ROOM_ENTRY_LIMIT: { limit: async () => ({ success: false }) } as never })).body).toEqual({ error: "RATE_LIMITED" });
     }
     expect(names()).toEqual([]);
@@ -78,7 +78,7 @@ describe("房間的主站入口", () => {
   it("開房：先存卡片再開，回連線要用的東西；不含房間編號與帳號", async () => {
     const { call, calls, names } = setup({ room: inside });
     const out = await call("", "alice", { card: "7", options: { capacity: 4 }, page: { roleId: "r1", junk: 1 } });
-    expect([out.status, out.body]).toEqual([200, { code: NEXT, card: 7, ticket: "t.t.t", page: 1, version: "v2", url: `wss://rooms.test/r/${NEXT}` }]);
+    expect([out.status, out.body]).toEqual([200, { code: NEXT, card: 7, ticket: "t.t.t", page: 1, version: "v2", url: `wss://rooms.sukisuki.ai/r/${NEXT}` }]);
     expect(names().slice(0, 2)).toEqual(["capture", "enter"]);
     expect(names()).not.toContain("release");
     expect(calls[0][2]).toMatchObject({ roomId: `id-of-${NEXT}`, card: { ref: "7" }, page: { roleId: "r1" } });
@@ -118,7 +118,7 @@ describe("房間的主站入口", () => {
 
   it("進房：用房間鎖住的版本；第一次進來才登記；房間說不行就照樣回", async () => {
     const first = setup();
-    expect((await first.call(`/${CODE.toLowerCase()}/enter`, "alice", { spectator: true })).body).toEqual({ code: CODE, card: 7, ticket: "t.t.t", page: 1, version: "v1", url: `wss://rooms.test/r/${CODE}` });
+    expect((await first.call(`/${CODE.toLowerCase()}/enter`, "alice", { spectator: true })).body).toEqual({ code: CODE, card: 7, ticket: "t.t.t", page: 1, version: "v1", url: `wss://rooms.sukisuki.ai/r/${CODE}` });
     expect(first.calls.find(([n]) => n === "enter")!.slice(1, 5)).toEqual([CODE, "v1", expect.objectContaining({ accountKey: alice }), { join: { spectator: true, resume: undefined } }]);
     expect(first.calls.find(([n]) => n === "check")!.at(-1)).toBe(true);
     const back = setup({ room: inside });

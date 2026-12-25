@@ -40,6 +40,9 @@ export default defineConfig({
       wrangler: { configPath: "./wrangler.toml" },
       miniflare: {
         ...blockExternalRequests(),
+        // 房間服務在另一個 Worker（rooms/，自己有測試）；這裡只要綁得上，要用房間的測試自己帶假的。
+        workers: [{ name: "hearthroom-rooms", modules: true, compatibilityDate: "2026-08-22", durableObjects: { ROOMS: "Room" },
+          script: 'import { DurableObject } from "cloudflare:workers"; export class Room extends DurableObject {} export default {};' }],
         d1Databases: ["TEST_PUBLIC_CATALOG"],
         bindings: {
           TEST_MIGRATIONS: migrations,
