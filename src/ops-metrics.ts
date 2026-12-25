@@ -42,6 +42,11 @@ const METRICS = {
     operations: ["submit", "append", "replace", "dedup", "purge", "expiring_open", "overdue_open", "unreviewable_open"],
     outcomes: ["success", "denied", "rate_limited", "alerted", "error"],
   },
+  room_entry: {
+    name: "hearthroom_room_entry_total",
+    help: "Multiplayer room opening, invite reads, entry and next-room requests at the site gate, by outcome.",
+    label: "operation", operations: ["open", "invite", "enter", "next", "attend"], outcomes: ["success", "denied", "error"],
+  },
   room_moderation: {
     name: "hearthroom_room_moderation_total",
     help: "Human staff room-report moderation reads, claims, closures, and room-mute updates.",

@@ -268,8 +268,8 @@ it("主站問他在不在房裡：只有現在在房裡的人有答案；房間�
   const [ka, kb] = ["account-1-A", "account-2-B"];
   const mine = await stubOf(code).membership(ka);
   // 主站拿邀請碼就算得出編號，也能憑編號叫到這間房；反過來推不出邀請碼
-  expect(mine).toEqual({ roomId: idOf(code), version: "1", from: null });
-  expect(await stubOf(code).membership(kb)).toEqual(mine);
+  expect(mine).toEqual({ roomId: idOf(code), memberId: a.sdk.room.info()!.self, version: "1", from: null });
+  expect(await stubOf(code).membership(kb)).toEqual({ ...mine, memberId: b.sdk.room.info()!.self });
   expect([await stubOf(code).membership("stranger"), await stubOf("HHHHHHHHHH").membership(ka)]).toEqual([null, null]);
   const pass = await (await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify({ account: "c", name: "C", code }) })).json<RoomTicket>();
   const ws = (await SELF.fetch(pass.url.replace(/^ws/, "http"), { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": `room.v1, ${pass.ticket}` } })).webSocket!;
@@ -284,7 +284,7 @@ it("主站問他在不在房裡：只有現在在房裡的人有答案；房間�
   expect([await stubOf(code).membership(kb), await stubOf(code).membership(ka)]).toEqual([null, mine]);
   const next = await stubOf(code).next({ accountKey: ka, name: "A", avatarUrl: "" }, null, { code: newRoomCode(), version: "2" });
   const after = await stubOf((next as { code: string }).code).membership(ka);
-  expect(after).toEqual({ roomId: idOf((next as { code: string }).code), version: "2", from: mine!.roomId });
+  expect(after).toEqual({ memberId: expect.any(String), roomId: idOf((next as { code: string }).code), version: "2", from: mine!.roomId });
 });
 
 it("去下一間分兩步：先問，要新開的才由主站帶新的邀請碼與版本來開；已經開過的直接給，不用再存一次卡片", async () => {
@@ -302,7 +302,7 @@ it("去下一間分兩步：先問，要新開的才由主站帶新的邀請碼�
   expect(await stubOf(fresh).membership("account-1-A")).toBe(null);
   expect(await stubOf(code).next(guest, null, { code: fresh, version: "2" })).toEqual({ ok: false, code: "NOT_ALLOWED" });
   expect(await stubOf(code).next(host, null, { code: fresh, version: "2" })).toEqual({ ok: true, code: fresh });
-  expect(await stubOf(fresh).membership("account-1-A")).toEqual({ roomId: idOf(fresh), version: "2", from: idOf(code) });
+  expect(await stubOf(fresh).membership("account-1-A")).toMatchObject({ roomId: idOf(fresh), version: "2", from: idOf(code) });
   expect(await stubOf(code).next(guest, null, null)).toEqual({ ok: true, code: fresh });
   expect(await stubOf(code).next(host, null, { code: newRoomCode(), version: "3" })).toEqual({ ok: true, code: fresh });
 });

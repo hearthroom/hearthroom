@@ -8,6 +8,7 @@ import { cardReportRoutes } from "./card-report-routes";
 import { memberBlockRoutes } from "./member-block-routes";
 import { roomReportRoutes } from "./room-report-routes";
 import { roomModerationRoutes } from "./room-moderation-routes";
+import { roomAvatar } from "./room-avatar";
 import { purgeExpiredRoomReportData } from "./room-reports";
 import { markCardReportsOverdue } from "./card-reports";
 import { CHAT_BODY_MISSING, chatBodyObservation } from "../shared/chat-body-observation";
@@ -2155,6 +2156,8 @@ app.get('/v1/avatars/:handle/:file',async c=>{
  if(!/^[a-z]{8}$/.test(handle)||!/^[-a-f0-9]{36}\.(webp|gif|png)$/.test(file))throw new HttpError(404,'avatar not found');
  return publicAvatar(c.env, c.executionCtx, c.req.url, handle, file);
 });
+/** 房間裡的頭像：網址看不出是誰。圖片讀取帶不了登入資料，所以不受房間總開關管；只認伺服器自己發的網址。 */
+app.get('/v1/room-avatars/:token',c=>roomAvatar(c.env,c.executionCtx,c.req.url,c.req.param('token')));
 
 /**
  * 文章留言：跟卡片留言同一套（src/comments.ts），只有公開文章有留言區，未公開一律 404。

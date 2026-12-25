@@ -125,6 +125,14 @@ export type Env = Omit<Cloudflare.Env, "EVENTS" | "VISIT_LIMIT" | "AUTH_ROUTE_LI
   COMPONENT_READ_LIMIT?: RateLimit;
   /** 沙箱卡存檔寫入（sdk.save.set）的限流：每位會員每分鐘 60 次（wrangler.toml [[ratelimits]]）；沒綁就不限。 */
   CARD_SAVE_MEMBER_LIMIT?: RateLimit;
+  /** 房間服務（rooms/，另一個 Worker 的 Durable Object）。沒綁就不能開房與進房。 */
+  ROOMS?: DurableObjectNamespace;
+  /** 頁面連房間用的位址，例如 wss://…；沒設就不能開房與進房。 */
+  ROOMS_ORIGIN?: string;
+  /** 房間裡頭像網址的加密密鑰；沒設就不給頭像。 */
+  ROOM_AVATAR_SECRET?: string;
+  /** 開房、讀邀請、進房、去下一間合計的限流（每位成員）；沒綁就不限。 */
+  ROOM_ENTRY_LIMIT?: RateLimit;
   /** "on"：進頁讀存檔時附上每一格的版本，頁面才會讓卡片附條件存檔；其他值一律不附。 */
   CARD_SAVE_VERSIONS?: string;
   /** Hearthroom 在 Harbor 的固定 OAuth 客戶端（公開識別，非密鑰）；設了就不再動態註冊。 */

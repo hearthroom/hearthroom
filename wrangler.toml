@@ -133,6 +133,12 @@ name = "CARD_SAVE_MEMBER_LIMIT"
 namespace_id = "6408"
 simple = { limit = 60, period = 60 }
 
+# 聯機房間的主站入口（開房、讀邀請、進房、去下一間合計）：每位成員每分鐘 30 次。開一間房要讀整張卡並存快照。
+[[ratelimits]]
+name = "ROOM_ENTRY_LIMIT"
+namespace_id = "6421"
+simple = { limit = 30, period = 60 }
+
 # 組件庫的讀取（不登入也能讀）：只算沒命中共用快取、真的要查 D1 的，每個連線 IP 每分鐘 120 次。
 # CLI 安裝時每個組件（含相依）讀 1～2 次，一次安裝不會碰到上限。
 [[ratelimits]]
