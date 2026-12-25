@@ -1,0 +1,113 @@
+-- Multiplayer report & block tables (2026-12-25-mp-report-block).
+-- Reserved migration number: 0242 (assigned by release duty; 0240/0241 reserved by sibling branches).
+
+-- Player-to-player blocks. Two-way indexes support both personal block list (capped, default 500)
+-- and future stranger matchmaking exclusion without scanning unbounded reverse lists.
+CREATE TABLE member_blocks (
+ blocker_member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+ blocked_member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+ created_at INTEGER NOT NULL,
+ PRIMARY KEY(blocker_member_id, blocked_member_id),
+ CHECK(blocker_member_id <> blocked_member_id)
+);
+-- Covering index for both `listBlockedIds` and `listBlocks` pagination without TEMP B-TREE.
+CREATE INDEX member_blocks_recent ON member_blocks(blocker_member_id, created_at DESC, blocked_member_id ASC);
+CREATE INDEX member_blocks_blocked ON member_blocks(blocked_member_id, blocker_member_id);
+
+CREATE TRIGGER qa_member_blocks_insert BEFORE INSERT ON member_blocks
+ WHEN EXISTS(SELECT 1 FROM members WHERE account_class='test' AND id IN (NEW.blocker_member_id, NEW.blocked_member_id))
+ BEGIN SELECT RAISE(ABORT, 'test_account_operation_not_allowed'); END;
+
+CREATE TRIGGER qa_member_blocks_update BEFORE UPDATE ON member_blocks
+ WHEN EXISTS(SELECT 1 FROM members WHERE account_class='test' AND id IN (NEW.blocker_member_id, NEW.blocked_member_id))
+ BEGIN SELECT RAISE(ABORT, 'test_account_operation_not_allowed'); END;
+
+CREATE TRIGGER legacy_member_blocks_insert BEFORE INSERT ON member_blocks
+ WHEN EXISTS(SELECT 1 FROM legacy_account_fence WHERE member_id IN (NEW.blocker_member_id, NEW.blocked_member_id))
+ BEGIN SELECT RAISE(ABORT, 'legacy_account_retired'); END;
+
+CREATE TRIGGER legacy_member_blocks_update BEFORE UPDATE ON member_blocks
+ WHEN EXISTS(SELECT 1 FROM legacy_account_fence WHERE member_id IN (NEW.blocker_member_id, NEW.blocked_member_id))
+ BEGIN SELECT RAISE(ABORT, 'legacy_account_retired'); END;
+
+-- Room report groups: merges open reports targeting the same member in the same room.
+-- priority: 0 = normal, 1 = low-trust urgent (capped 24h SLA), 2 = normal urgent (minor safety).
+CREATE TABLE room_report_groups (
+ id TEXT PRIMARY KEY,
+ room_code TEXT NOT NULL,
+ target_member_id TEXT NOT NULL,
+ card_id INTEGER,
+ card_version TEXT NOT NULL DEFAULT '',
+ restricted INTEGER NOT NULL DEFAULT 0 CHECK(restricted IN (0,1)),
+ room_ended_at INTEGER,
+ created_at INTEGER NOT NULL,
+ due_at INTEGER NOT NULL,
+ priority INTEGER NOT NULL DEFAULT 0 CHECK(priority IN (0,1,2)),
+ count INTEGER NOT NULL DEFAULT 0,
+ revision INTEGER NOT NULL DEFAULT 0,
+ assigned_to TEXT,
+ claimed_at INTEGER,
+ closed_at INTEGER,
+ result TEXT CHECK(result IN ('upheld','dismissed')),
+ disposition TEXT CHECK(disposition IN ('none','warn','room_mute_7d','room_mute_30d','room_mute_perm','escalate_account')),
+ internal_note TEXT,
+ operation_id TEXT,
+ evidence_purged_at INTEGER
+);
+CREATE UNIQUE INDEX room_report_groups_open_target ON room_report_groups(room_code, target_member_id) WHERE closed_at IS NULL;
+CREATE INDEX room_report_groups_open_due ON room_report_groups(priority DESC, due_at ASC) WHERE closed_at IS NULL;
+CREATE INDEX room_report_groups_closed ON room_report_groups(closed_at DESC, id) WHERE closed_at IS NOT NULL;
+CREATE INDEX room_report_groups_target ON room_report_groups(target_member_id, created_at DESC);
+
+-- Individual room reports. A reporter may append follow-up evidence (up to 3 snippets per room+target)
+-- and escalate an open group to urgent ('minor') without being dropped as duplicate.
+CREATE TABLE room_reports (
+ id TEXT PRIMARY KEY,
+ group_id TEXT NOT NULL REFERENCES room_report_groups(id),
+ room_code TEXT NOT NULL,
+ reporter_member_id TEXT REFERENCES members(id) ON DELETE SET NULL,
+ reporter_code TEXT NOT NULL,
+ target_member_id TEXT NOT NULL,
+ target_room_member_id TEXT NOT NULL,
+ anchor_seq INTEGER,
+ reason TEXT NOT NULL CHECK(reason IN ('spam','abuse','sexual','privacy','other','minor')),
+ note TEXT NOT NULL DEFAULT '' CHECK(length(note) <= 300),
+ operation_id TEXT NOT NULL,
+ abusive_flag INTEGER NOT NULL DEFAULT 0 CHECK(abusive_flag IN (0,1)),
+ created_at INTEGER NOT NULL,
+ due_at INTEGER NOT NULL,
+ closed_at INTEGER,
+ UNIQUE(reporter_member_id, operation_id)
+);
+CREATE INDEX room_reports_group ON room_reports(group_id, created_at ASC);
+CREATE INDEX room_reports_mine ON room_reports(reporter_member_id, created_at DESC, id) WHERE reporter_member_id IS NOT NULL;
+CREATE INDEX room_reports_room_target_reporter ON room_reports(room_code, target_member_id, reporter_member_id);
+
+-- Isolated evidence snapshots so closure / expiry can purge verbatim messages while keeping case audit metadata.
+CREATE TABLE room_report_evidence (
+ report_id TEXT PRIMARY KEY REFERENCES room_reports(id) ON DELETE CASCADE,
+ group_id TEXT NOT NULL REFERENCES room_report_groups(id),
+ messages_json TEXT,
+ created_at INTEGER NOT NULL,
+ expires_at INTEGER NOT NULL,
+ purged_at INTEGER
+);
+CREATE INDEX room_report_evidence_group ON room_report_evidence(group_id);
+CREATE INDEX room_report_evidence_expire ON room_report_evidence(expires_at) WHERE purged_at IS NULL;
+
+-- Coalesced urgent Discord alert queue (at most 1 alert per room report group; never includes text/nicknames/room code).
+CREATE TABLE room_report_alerts (
+ group_id TEXT PRIMARY KEY REFERENCES room_report_groups(id),
+ next_at INTEGER NOT NULL,
+ sent_at INTEGER
+);
+CREATE INDEX room_report_alerts_ready ON room_report_alerts(next_at) WHERE sent_at IS NULL;
+
+-- Room-only sanctions (7d / 30d / permanent). Restricts multiplayer rooms only, never single-player card play.
+CREATE TABLE room_mutes (
+ member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+ until INTEGER,
+ reason TEXT NOT NULL,
+ by_member_id TEXT NOT NULL,
+ created_at INTEGER NOT NULL
+);

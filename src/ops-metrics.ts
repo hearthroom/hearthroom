@@ -30,6 +30,11 @@ const METRICS = {
     help: "Staff report queue and assignment requests.",
     label: "operation", operations: ["queue", "claim", "takeover"], outcomes: ["success", "denied", "error"],
   },
+  member_blocks: {
+    name: "hearthroom_member_blocks_total",
+    help: "Player-to-player block list reads and updates by outcome.",
+    label: "operation", operations: ["list", "block", "unblock"], outcomes: ["success", "denied", "limit_reached", "error"],
+  },
   moderation_proposal: {
     name:"hearthroom_moderation_proposals_total",help:"Moderation proposals, decisions and issuer reconciliation.",
     label:"operation",operations:["propose","approve","reject","withdraw","make_private","delete","restore"],
