@@ -141,25 +141,33 @@ describe("member blocks API & D1 semantics (Phase 1)", () => {
     expect(metrics).toContain('hearthroom_member_blocks_total{operation="block",outcome="limit_reached"} 1');
   });
 
-  it("blocks and unblocks by room-local targetMemberId via RoomBlockSyncBridge without leaking internal IDs and pushes live setMutes", async () => {
+  it("blocks and unblocks by room-local targetMemberId via RoomBlockSyncBridge without leaking internal IDs, reports roomSynced + failure metric, and uses monotonic revisions against concurrent stale overwrite", async () => {
     const aliceId = await makeMember(51001);
     const bobId = await makeMember(51002);
+    const carolId = await makeMember(51003);
     const bobHandle = await handleOf(bobId);
 
-    const pushed: Array<{ roomCode: string; accountKey: string; mutes: string[] }> = [];
+    const pushed: Array<{ roomCode: string; accountKey: string; mutes: string[]; revision: number }> = [];
+    let appliedRev = 0;
+    let appliedMutes: string[] = [];
     const bridge: RoomBlockSyncBridge = {
       async resolveMemberAccount(roomCode, requesterAccountKey, targetMemberId) {
-        if (roomCode === "ROOMAB2345" && requesterAccountKey === aliceId && targetMemberId === "m_bob") {
-          return bobId;
-        }
+        if (roomCode !== "ROOMAB2345" || requesterAccountKey !== aliceId) return null;
+        if (targetMemberId === "m_bob") return bobId;
+        if (targetMemberId === "m_carol") return carolId;
         return null;
       },
-      async setMutes(roomCode, accountKey, mutes) {
-        pushed.push({ roomCode, accountKey, mutes });
+      async setMutes(roomCode, accountKey, mutes, revision) {
+        pushed.push({ roomCode, accountKey, mutes, revision });
+        // Simulate Room DO revision fence: ignore stale revisions arriving out of order!
+        if (revision >= appliedRev) {
+          appliedRev = revision;
+          appliedMutes = [...mutes];
+        }
       },
     };
 
-    // Room-member block resolves server-to-server and pushes live setMutes
+    // Room-member block resolves server-to-server, pushes live setMutes with revision=1, returns roomSynced: true
     const res = await call("/v1/me/blocks", {
       method: "POST",
       token: "alice",
@@ -169,17 +177,38 @@ describe("member blocks API & D1 semantics (Phase 1)", () => {
     expect(res.status).toBe(201);
     const bodyText = await res.text();
     expect(bodyText).not.toContain(bobId);
-    expect(JSON.parse(bodyText)).toEqual({ blocked: true, alreadyBlocked: false, handle: bobHandle });
-    expect(pushed).toEqual([{ roomCode: "ROOMAB2345", accountKey: aliceId, mutes: [bobId] }]);
+    expect(JSON.parse(bodyText)).toEqual({ blocked: true, alreadyBlocked: false, handle: bobHandle, roomSynced: true });
+    expect(pushed[0]).toEqual({ roomCode: "ROOMAB2345", accountKey: aliceId, mutes: [bobId], revision: 1 });
 
-    // Unblock with ?roomCode= immediately syncs empty mutes to DO
-    const del = await call(`/v1/me/blocks/${bobHandle}?roomCode=ROOMAB2345`, {
-      method: "DELETE",
+    // Concurrent/subsequent block of Carol gets revision=2; out-of-order replay of revision=1 cannot overwrite [bob, carol]!
+    const res2 = await call("/v1/me/blocks", {
+      method: "POST",
       token: "alice",
+      body: { roomCode: "ROOMAB2345", targetMemberId: "m_carol" },
       bridge,
     });
-    expect(del.status).toBe(200);
-    expect(pushed[1]).toEqual({ roomCode: "ROOMAB2345", accountKey: aliceId, mutes: [] });
+    expect(res2.status).toBe(201);
+    expect(pushed[1].revision).toBe(2);
+    expect(new Set(appliedMutes)).toEqual(new Set([bobId, carolId]));
+    // Simulate delayed network delivery of older revision=1 -> ignored by revision fence!
+    await bridge.setMutes("ROOMAB2345", aliceId, [bobId], 1);
+    expect(new Set(appliedMutes)).toEqual(new Set([bobId, carolId]));
+
+    // If DO setMutes fails, block still succeeds in D1, response reports roomSynced: false, and error metric increments!
+    const flakyBridge: RoomBlockSyncBridge = {
+      async resolveMemberAccount() { return bobId; },
+      async setMutes() { throw new Error("DO timeout"); },
+    };
+    const flakyRes = await call(`/v1/me/blocks/${bobHandle}?roomCode=ROOMAB2345`, {
+      method: "DELETE",
+      token: "alice",
+      bridge: flakyBridge,
+    });
+    expect(flakyRes.status).toBe(200);
+    expect(await flakyRes.json()).toEqual({ blocked: false, handle: bobHandle, roomSynced: false });
+    const metrics = await opsMetrics(env.DB);
+    expect(metrics).toContain('hearthroom_member_blocks_total{operation="room_sync",outcome="success"} 2');
+    expect(metrics).toContain('hearthroom_member_blocks_total{operation="room_sync",outcome="error"} 1');
 
     // Unknown room member / non-participant requester -> 404
     const miss = await call("/v1/me/blocks", {
@@ -189,6 +218,27 @@ describe("member blocks API & D1 semantics (Phase 1)", () => {
       bridge,
     });
     expect(miss.status).toBe(404);
+  });
+
+  it("listBlockedIds ALWAYS uses hard cap 1000 so lowering memberBlockLimit never silently drops earlier blocks", async () => {
+    const aliceId = await makeMember(51001);
+    const bobId = await makeMember(51002);
+    const carolId = await makeMember(51003);
+    const daveId = await makeMember(51004);
+    const bobHandle = await handleOf(bobId);
+    const carolHandle = await handleOf(carolId);
+    const daveHandle = await handleOf(daveId);
+
+    // Block 2 people while limit is default 500
+    expect((await call("/v1/me/blocks", { method: "POST", token: "alice", body: { handle: bobHandle } })).status).toBe(201);
+    expect((await call("/v1/me/blocks", { method: "POST", token: "alice", body: { handle: carolHandle } })).status).toBe(201);
+
+    // Ops lowers memberBlockLimit to 1: adding a 3rd MUST fail with 409,
+    // but listBlockedIds MUST still return ALL 2 existing blocked IDs!
+    await env.DB.prepare("INSERT OR REPLACE INTO community_settings(key, value, updated_by, updated_at) VALUES (?, '1', 'admin', 1)")
+      .bind(MEMBER_BLOCK_LIMIT_SETTING_KEY).run();
+    expect((await call("/v1/me/blocks", { method: "POST", token: "alice", body: { handle: daveHandle } })).status).toBe(409);
+    expect(new Set(await listBlockedIds(env.DB, aliceId))).toEqual(new Set([bobId, carolId]));
   });
 
   it("cleans up blocks, room_mutes, and reporter PII cleanly on account deletion while keeping open cases", async () => {
@@ -304,15 +354,31 @@ describe("member blocks API & D1 semantics (Phase 1)", () => {
     await expect(env.DB.prepare("INSERT INTO member_blocks VALUES (?, ?, 99)").bind(aliceId, bobId).run())
       .rejects.toThrow(/legacy_account_retired/);
 
-    // 6. Test-account isolation: normal user cannot block test account; test account cannot mutate /v1/me/blocks; DB trigger rejects direct insert
-    const qaId = "qa-block-test";
-    const qaHandle = "qablocka";
-    await env.DB.prepare("INSERT INTO members(id, handle, created_at, account_class, test_generation) VALUES (?, ?, 1, 'test', 1)")
-      .bind(qaId, qaHandle).run();
-    expect((await call("/v1/me/blocks", { method: "POST", token: "alice", body: { handle: qaHandle } })).status).toBe(404);
-    await expect(env.DB.prepare("INSERT INTO member_blocks VALUES (?, ?, 99)").bind(aliceId, qaId).run())
+    // 6. Test-account isolation: test <-> test allowed for QA; normal <-> test strictly blocked at both API and DB trigger!
+    const qa1Id = "qa-block-test-1";
+    const qa1Handle = "qablocka";
+    const qa2Id = "qa-block-test-2";
+    const qa2Handle = "qablockb";
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO members(id, handle, created_at, account_class, test_generation) VALUES (?, ?, 1, 'test', 1)").bind(qa1Id, qa1Handle),
+      env.DB.prepare("INSERT INTO members(id, handle, created_at, account_class, test_generation) VALUES (?, ?, 1, 'test', 1)").bind(qa2Id, qa2Handle),
+      env.DB.prepare("INSERT INTO member_identities(provider, external_id, member_id, linked_at) VALUES ('arkolink', '88001', ?, 1)").bind(qa1Id),
+      env.DB.prepare("INSERT INTO member_identities(provider, external_id, member_id, linked_at) VALUES ('arkolink', '88002', ?, 1)").bind(qa2Id),
+    ]);
+    // Normal -> test rejected (404, never leaks test account existence)
+    expect((await call("/v1/me/blocks", { method: "POST", token: "alice", body: { handle: qa1Handle } })).status).toBe(404);
+    // DB trigger blocks cross-class in both directions
+    await expect(env.DB.prepare("INSERT INTO member_blocks VALUES (?, ?, 99)").bind(aliceId, qa1Id).run())
       .rejects.toThrow(/test_account_operation_not_allowed/);
-    await expect(env.DB.prepare("INSERT INTO member_blocks VALUES (?, ?, 99)").bind(qaId, aliceId).run())
+    await expect(env.DB.prepare("INSERT INTO member_blocks VALUES (?, ?, 99)").bind(qa1Id, aliceId).run())
       .rejects.toThrow(/test_account_operation_not_allowed/);
+    // Test <-> test allowed end-to-end (DB trigger + service)!
+    const { blockMemberByHandle, unblockMemberByHandle } = await import("../src/member-blocks");
+    const qaBlock = await blockMemberByHandle(env.DB, { blockerMemberId: qa1Id, handle: qa2Handle, now: 100 });
+    expect(qaBlock).toEqual({ blocked: true, alreadyBlocked: false, handle: qa2Handle });
+    await expect(blockMemberByHandle(env.DB, { blockerMemberId: qa1Id, handle: await handleOf(aliceId), now: 101 }))
+      .rejects.toThrow(/test_account_operation_not_allowed/);
+    const qaUnblock = await unblockMemberByHandle(env.DB, { blockerMemberId: qa1Id, handle: qa2Handle });
+    expect(qaUnblock).toEqual({ blocked: false, handle: qa2Handle });
   });
 });

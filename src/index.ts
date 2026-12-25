@@ -6,6 +6,8 @@ import { reviewerNames } from "./reviewer-name";
 import { moderationV2Enabled, moderationVisibilityEnabled } from "./moderation-v2";
 import { cardReportRoutes } from "./card-report-routes";
 import { memberBlockRoutes } from "./member-block-routes";
+import { roomReportRoutes } from "./room-report-routes";
+import { deliverRoomReportAlerts, purgeExpiredRoomReportData } from "./room-reports";
 import { markCardReportsOverdue } from "./card-reports";
 import { CHAT_BODY_MISSING, chatBodyObservation } from "../shared/chat-body-observation";
 import { nextRankOutageExpiry, rankOutageExposureKey, type RankOutageExposure } from './rank-outage-exposure';
@@ -438,6 +440,7 @@ app.route("/", reviewerCardDeleteRoutes);
 app.route("/", commentModerationRoutes);
 app.route("/", cardReportRoutes);
 app.route("/", memberBlockRoutes);
+app.route("/", roomReportRoutes);
 app.route("/", reviewAiRoutes);
 app.use('/v1/*',async(c,next)=>{
   if(c.req.header('X-Provider'))parseProvider(c.req.header('X-Provider'));
@@ -4421,6 +4424,7 @@ export default {
     }
     if(event.cron===RANK_RETRY_CRON){
       run(deliverCardReportAlerts(cronEnv.DB,cronEnv.CARD_REPORT_DISCORD_WEBHOOK,event.scheduledTime,fetch,cronEnv.COMMUNITY_SITE_URL).catch(() => console.warn("Card report reminder delivery unavailable")));
+      run(deliverRoomReportAlerts(cronEnv.DB,cronEnv.CARD_REPORT_DISCORD_WEBHOOK,event.scheduledTime,fetch,cronEnv.COMMUNITY_SITE_URL).catch(() => console.warn("Room report alert delivery unavailable")));
       run(markCardReportsOverdue(cronEnv.DB,event.scheduledTime).catch(() => console.warn("Card report SLA sweep unavailable")));
       run(refreshPublicCatalogProof(env,'cron'));
       if (cronEnv.PUBLIC_CATALOG_SYNC_ENABLED === "true") run(maintainCatalogCounts(cronEnv,event.scheduledTime).catch(() => console.warn('Public catalog counts sync unavailable')));
@@ -4468,6 +4472,8 @@ export default {
       run(purgeRetainedSnapshots(cronEnv.DB, event.scheduledTime)
         .then((n) => (n ? bumpOp(cronEnv.DB, 'review_retention', 'purge', 'deleted', n) : undefined))
         .catch(async () => { console.warn('Review snapshot retention purge unavailable'); await bumpOp(cronEnv.DB, 'review_retention', 'purge', 'error'); }));
+      run(purgeExpiredRoomReportData(cronEnv.DB, event.scheduledTime)
+        .catch(async () => { console.warn('Room report retention purge unavailable'); await bumpOp(cronEnv.DB, 'room_reports', 'purge', 'error'); }));
       // 審卡 V2：更新差異的摘要補漏（送審後當下沒算成的、0146 之前就在排隊的單）。每 5 分鐘 3 張：
       // 掛在每小時那一支時一小時只補 3 張，上線後舊的待審更新單要補好幾個小時（2026-11-23 讀回發現）
       run(diffMaintenance(cronEnv, event.scheduledTime).catch(() => { console.warn('Review diff maintenance unavailable'); }));

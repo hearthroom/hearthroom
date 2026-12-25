@@ -32,8 +32,15 @@ const METRICS = {
   },
   member_blocks: {
     name: "hearthroom_member_blocks_total",
-    help: "Player-to-player block list reads and updates by outcome.",
-    label: "operation", operations: ["list", "block", "unblock"], outcomes: ["success", "denied", "limit_reached", "error"],
+    help: "Player-to-player block list reads, updates, and live room mute syncs by outcome.",
+    label: "operation", operations: ["list", "block", "unblock", "room_sync"], outcomes: ["success", "denied", "limit_reached", "error"],
+  },
+  room_reports: {
+    name: "hearthroom_room_reports_total",
+    help: "Multiplayer room report submissions, follow-up appends, urgent alerts and retention purges.",
+    label: "operation",
+    operations: ["submit", "append", "replace", "dedup", "alert", "purge"],
+    outcomes: ["success", "denied", "rate_limited", "error"],
   },
   moderation_proposal: {
     name:"hearthroom_moderation_proposals_total",help:"Moderation proposals, decisions and issuer reconciliation.",

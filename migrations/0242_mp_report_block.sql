@@ -14,12 +14,22 @@ CREATE TABLE member_blocks (
 CREATE INDEX member_blocks_recent ON member_blocks(blocker_member_id, created_at DESC, blocked_member_id ASC);
 CREATE INDEX member_blocks_blocked ON member_blocks(blocked_member_id, blocker_member_id);
 
+-- Monotonic per-member revision for race-safe live `setMutes(accountKey, mutes, revision)` pushes to Room DO.
+CREATE TABLE member_block_revisions (
+ member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
+ rev INTEGER NOT NULL DEFAULT 0
+);
+
+-- Allow test accounts to block other test accounts (for QA verification), while strictly forbidding
+-- cross-class blocks (test <-> normal).
 CREATE TRIGGER qa_member_blocks_insert BEFORE INSERT ON member_blocks
- WHEN EXISTS(SELECT 1 FROM members WHERE account_class='test' AND id IN (NEW.blocker_member_id, NEW.blocked_member_id))
+ WHEN (SELECT account_class FROM members WHERE id = NEW.blocker_member_id)
+   <> (SELECT account_class FROM members WHERE id = NEW.blocked_member_id)
  BEGIN SELECT RAISE(ABORT, 'test_account_operation_not_allowed'); END;
 
 CREATE TRIGGER qa_member_blocks_update BEFORE UPDATE ON member_blocks
- WHEN EXISTS(SELECT 1 FROM members WHERE account_class='test' AND id IN (NEW.blocker_member_id, NEW.blocked_member_id))
+ WHEN (SELECT account_class FROM members WHERE id = NEW.blocker_member_id)
+   <> (SELECT account_class FROM members WHERE id = NEW.blocked_member_id)
  BEGIN SELECT RAISE(ABORT, 'test_account_operation_not_allowed'); END;
 
 CREATE TRIGGER legacy_member_blocks_insert BEFORE INSERT ON member_blocks
@@ -82,6 +92,19 @@ CREATE TABLE room_reports (
 CREATE INDEX room_reports_group ON room_reports(group_id, created_at ASC);
 CREATE INDEX room_reports_mine ON room_reports(reporter_member_id, created_at DESC, id) WHERE reporter_member_id IS NOT NULL;
 CREATE INDEX room_reports_room_target_reporter ON room_reports(room_code, target_member_id, reporter_member_id);
+CREATE UNIQUE INDEX room_reports_urgent_seq_dedup ON room_reports(group_id, reporter_member_id, anchor_seq) WHERE reason = 'minor' AND anchor_seq IS NOT NULL AND reporter_member_id IS NOT NULL;
+
+CREATE TRIGGER qa_room_reports_insert BEFORE INSERT ON room_reports
+ WHEN NEW.reporter_member_id IS NOT NULL
+  AND (SELECT account_class FROM members WHERE id = NEW.reporter_member_id)
+   <> (SELECT account_class FROM members WHERE id = NEW.target_member_id)
+ BEGIN SELECT RAISE(ABORT, 'test_account_operation_not_allowed'); END;
+
+CREATE TRIGGER qa_room_reports_update BEFORE UPDATE OF reporter_member_id, target_member_id ON room_reports
+ WHEN NEW.reporter_member_id IS NOT NULL
+  AND (SELECT account_class FROM members WHERE id = NEW.reporter_member_id)
+   <> (SELECT account_class FROM members WHERE id = NEW.target_member_id)
+ BEGIN SELECT RAISE(ABORT, 'test_account_operation_not_allowed'); END;
 
 -- Isolated evidence snapshots so closure / expiry can purge verbatim messages while keeping case audit metadata.
 CREATE TABLE room_report_evidence (
@@ -111,3 +134,18 @@ CREATE TABLE room_mutes (
  by_member_id TEXT NOT NULL,
  created_at INTEGER NOT NULL
 );
+
+-- Off-room reporting history (D-20261225-17 Rule 2): lets left/removed/post-end members find
+-- reportable rooms within each room's frozen retention window without needing an active WS or ticket.
+CREATE TABLE member_recent_rooms (
+ member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+ room_code TEXT NOT NULL,
+ card_id INTEGER,
+ card_name TEXT NOT NULL DEFAULT '',
+ joined_at INTEGER NOT NULL,
+ ended_at INTEGER,
+ report_until INTEGER,
+ PRIMARY KEY(member_id, room_code)
+);
+CREATE INDEX member_recent_rooms_recent ON member_recent_rooms(member_id, joined_at DESC, room_code);
+CREATE INDEX member_recent_rooms_expire ON member_recent_rooms(report_until) WHERE report_until IS NOT NULL;
