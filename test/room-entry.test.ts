@@ -205,7 +205,7 @@ it("頭像的網址真的打得開，亂填的是 404", async () => {
   expect((await worker.fetch(new Request("https://c.test/v1/room-avatars/nope"), at as never, ctx)).status).toBe(404);
 });
 
-it("開房前列出會用到的擴充；總開關關著就沒有這個入口", async () => {
+it("開房前列出會用到的擴充", async () => {
   const { call } = setup();
   expect((await call("/extensions?card=7")).body).toEqual({ extensions: [{ id: "e1", name: "Pack" }] });
   expect((await call("/extensions")).status).toBe(400);
@@ -215,7 +215,7 @@ it("在一張卡裡輸入別張卡的邀請碼：進不去，也沒有加入那�
   const { call, names } = setup();
   expect(await call(`/${CODE}/enter`, "alice", { card: 8 })).toMatchObject({ status: 404, body: { error: "ROOM_UNAVAILABLE" } });
   expect(names()).not.toContain("enter");
-  expect((await call(`/${CODE}/enter`, "alice", { card: 7 })).status).toBe(200);
+  for (const card of [7, "7"]) expect((await call(`/${CODE}/enter`, "alice", { card })).status).toBe(200);
 });
 
 it("邀請頁不讓搜尋引擎收", () => {

@@ -196,3 +196,13 @@ describe("card event APIs", () => {
     expect((await call("/v1/me/features", MEMBER)).json).toEqual({ games: true });
   });
 });
+
+describe("room APIs", () => {
+  it("is nowhere while the gate is off, including the list of extensions a room would use", async () => {
+    const nowhere = await call("/v1/zz-no-such-route", OUTSIDER);
+    for (const path of ["/v1/rooms/extensions?card=1", "/v1/rooms/K7WM2QHX4T/card", "/v1/rooms/K7WM2QHX4T/invite"]) {
+      const got = await call(path, OUTSIDER);
+      expect([got.status, got.json]).toEqual([nowhere.status, nowhere.json]);
+    }
+  });
+});

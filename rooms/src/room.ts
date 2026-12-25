@@ -9,6 +9,7 @@ import { ROOM_FRAME_MAX, roomCreateArgs, roomError, type ClientFrame, type Serve
 import { RoomEngine, roomAccountOf, roomEvidence, type RoomEvidenceResult, type RoomEntry, type StoredMessage, type RoomOutput, type RoomPerson, type RoomPreview, type RoomMembership, type RoomSnapshot, type RoomTrace, type RoomWrite } from "../../stage/src/common/room-engine";
 import type { RoomTextRulesSnapshot } from "../../stage/src/common/room-text";
 import { ROOM_CLOSE, ROOM_PROTOCOL, type ResumeFrame } from "../../stage/src/common/room-socket";
+import { createRoomTelemetryReporter, type RoomMarkEvent, type RoomTelemetryReporter, type SiteTelemetryBinding } from "./room-telemetry";
 import { signTicket } from "./ticket";
 
 export interface Env {
@@ -21,6 +22,8 @@ export interface Env {
   ROOM_EVENTS?: AnalyticsEngineDataset;
   /** 同一張憑證一分鐘最多連幾次；沒綁就不擋。已經作廢的憑證簽名還是對的，沒有這道就能一直叫醒房間。 */
   ROOM_DIALS?: RateLimit;
+  /** 主站收告警用的計數；沒綁就不送。 */
+  SITE_TELEMETRY?: SiteTelemetryBinding;
 }
 /** text：網站目前的文字規則。 */
 export type EnterRequest = { text?: RoomTextRulesSnapshot | null } & ({ /** 卡片給的原樣，這裡自己驗。 */ create: unknown; /** 先前幾間移出過的帳號鍵；從上一間開過來的才有。 */ barred?: string[]; /** 從哪一間開過來的（房間編號）。 */ from?: string } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } });
@@ -64,13 +67,18 @@ export class Room extends DurableObject<Env> {
   /** 上一次有人送東西的時間。休眠過就忘了，剛好等於「沒人動作」。 */
   private activeAt = 0;
 
+  private readonly telemetry: RoomTelemetryReporter;
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
+    this.telemetry = createRoomTelemetryReporter(env.SITE_TELEMETRY, { waitUntil: (p) => ctx.waitUntil(p) });
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
     this.load();
   }
 
-  private mark(event: "enter" | "next" | "resume" | "message" | "lead" | "text", outcome: string) { this.env.ROOM_EVENTS?.writeDataPoint({ indexes: [event], blobs: [event, outcome], doubles: [1] }); }
+  private mark(event: RoomMarkEvent, outcome: string) {
+    this.env.ROOM_EVENTS?.writeDataPoint({ indexes: [event], blobs: [event, outcome], doubles: [1] });
+    this.telemetry.record(event, outcome);
+  }
   private get open() { return this.env.ROOMS_OPEN === "on"; }
 
   protected exec<T extends Record<string, SqlStorageValue>>(query: string, ...args: SqlStorageValue[]): T[] { return this.ctx.storage.sql.exec<T>(query, ...args).toArray(); }

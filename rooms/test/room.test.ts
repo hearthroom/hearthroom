@@ -318,6 +318,17 @@ it("計數只有事件名與結果，沒有房間、成員、帳號與憑證", a
   expect(points).toEqual([["enter", "created"], ["enter", "VERSION_MISMATCH"], ["next", "NETWORK"]].map((blobs) => ({ indexes: [blobs[0]], blobs, doubles: [1] })));
 });
 
+it("會變成告警的事也送一份給主站；沒綁主站、或主站壞了，房間照常", async () => {
+  await runInDurableObject(stubOf("FFFFFFFFFF"), async (o, ctx) => {
+    const made = (site: unknown) => new (o.constructor as new (ctx: DurableObjectState, env: object) => object)(ctx, { ...(o as unknown as { env: object }).env, SITE_TELEMETRY: site }) as unknown as { mark(event: string, outcome: string): void };
+    const sent: unknown[] = [];
+    const room = made({ recordRoomSignals: async (events: unknown[]) => { sent.push(...events); } });
+    room.mark("resume", "refused"); room.mark("enter", "created"); room.mark("message", "room_unhealthy"); room.mark("lead", "paused");
+    expect(sent).toEqual([{ event: "resume", outcome: "refused", count: 1 }, { event: "message", outcome: "room_unhealthy", count: 1 }, { event: "lead", outcome: "paused", count: 1 }]);
+    for (const site of [undefined, {}, { recordRoomSignals: () => { throw new Error("down"); } }]) expect(() => made(site).mark("resume", "refused")).not.toThrow();
+  });
+});
+
 it("看不懂或太大的內容：不算有人在動，太多就收線；太大的直接收線", async () => {
   const made = await (await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify({ account: "a", name: "A", create: { capacity: 2 } }) })).json<RoomTicket>();
   const dial = async (ticket: string) => {

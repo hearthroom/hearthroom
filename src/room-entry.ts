@@ -213,7 +213,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
       throw refuse("ROOM_UNAVAILABLE", !asked.ok && asked.code === "ROOM_UNAVAILABLE" ? asked.data : undefined);
     }
     // 從一張卡裡輸入別張卡的邀請碼：不能加入，也不說那是哪一張
-    if (b.card !== undefined && b.card !== card.card.id) throw refuse("ROOM_UNAVAILABLE");
+    if (b.card !== undefined && String(b.card) !== String(card.card.id)) throw refuse("ROOM_UNAVAILABLE");
     const made = await room.enter(code, card.version, person, join);
     if (!made.ok) throw failed(made);
     if (!inside) await attend(c, member, person, room, code, card.card);
