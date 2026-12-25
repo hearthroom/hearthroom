@@ -418,6 +418,9 @@ const title = computed(() => {
 .room-panel__host { padding-top: var(--s-2); border-top: 1px solid var(--line); }
 .room-panel__about { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.6; color: var(--text-2); }
 .room-panel:focus { outline: none; }
+/* 長的清單還能往下捲時，底部淡出，不把最後一列攔腰切斷；捲到底時落在面板的留白裡，看不見 */
+.room-panel:is([data-view="members"], [data-view="spending"]) { display: flex; flex-direction: column; padding-bottom: 12px; }
+.room-panel:is([data-view="members"], [data-view="spending"])::after { content: ""; position: sticky; bottom: calc(-1 * var(--s-4)); flex: none; height: 28px; margin: calc(-1 * var(--s-3)) calc(-1 * var(--s-2)) -28px; background: linear-gradient(transparent, var(--surface)); pointer-events: none; }
 .room-panel__switch { display: flex; align-items: center; gap: var(--s-3); min-height: 56px; padding: var(--s-1) var(--s-2); cursor: pointer; }
 .room-panel__switch strong { flex: 1; min-width: 0; font-weight: 500; font-size: 15px; }
 .room-panel__switch input { appearance: none; position: relative; flex: none; width: 36px; height: 22px; margin: 0; border-radius: var(--r-pill); background: var(--border-strong); cursor: pointer; transition: background var(--dur) var(--ease); }
@@ -425,6 +428,11 @@ const title = computed(() => {
 .room-panel__switch input:checked { background: var(--accent-btn); }
 .room-panel__switch input:checked::after { transform: translateX(14px); }
 .room-panel__switch input:disabled { opacity: .5; cursor: default; }
+/* 矮的手機：每列收窄，一般人數的房間不用捲就看得到最後的「結束房間」 */
+@media (max-height: 700px) {
+  .room-panel[data-view="members"] { gap: var(--s-2); }
+  .room-panel[data-view="members"] :deep(.room-row), .room-panel__switch { min-height: 48px; }
+}
 .room-panel__confirm { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-1); }
 .room-panel__danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: transparent; }
 @media (max-width: 480px) {
