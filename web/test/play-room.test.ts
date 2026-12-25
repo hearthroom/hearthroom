@@ -11,7 +11,7 @@ let replies: Record<string, Reply> = {};
 let asked: Array<{ path: string; body: any }> = [];
 beforeEach(() => {
   asked = [];
-  replies = { [`/rooms/extensions?card=7`]: { body: { extensions: [] } }, "/rooms": { body: pass(CODE, "v1") }, [`/rooms/${CODE}/enter`]: { body: pass(CODE, "v1") }, [`/rooms/${NEXT}/enter`]: { body: pass(NEXT, "v1") } };
+  replies = { "/rooms": { body: pass(CODE, "v1") }, [`/rooms/${CODE}/enter`]: { body: pass(CODE, "v1") }, [`/rooms/${NEXT}/enter`]: { body: pass(NEXT, "v1") } };
   vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input instanceof Request ? input.url : input).replace(/^.*?\/v1/, "");
     asked.push({ path, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
@@ -32,7 +32,7 @@ function rig(over: Partial<PlayRoomPage> = {}, loaded: LoadedPage = { workshopHa
   const dial = vi.fn(async () => {});
   const socket = { hidden: vi.fn(), stop: vi.fn(), ask: vi.fn(async () => {}), post: vi.fn(), close: vi.fn(), stalled: vi.fn() };
   const page = { roleId: "role", number: "7", cardName: "狼人殺", room: null, token: async () => "tok", link: (code: string) => `https://site.test/r/${code}`, mark: vi.fn(), load: vi.fn(), ...over };
-  const panels = { open: vi.fn(() => true), confirmStart: vi.fn(async () => true), showRestricted: vi.fn(), showWithdrawn: vi.fn() };
+  const panels = { open: vi.fn(() => true), showRestricted: vi.fn(), showWithdrawn: vi.fn() };
   const room = createPlayRoom({ open: () => gate, decided: async () => gate === true });
   room.enterPage(page);
   room.setPanels(panels);
@@ -47,11 +47,10 @@ const create: RoomRequest = { create: { capacity: 4 } };
 const join = (code: string | null): RoomRequest => ({ join: { code, spectator: false } });
 
 describe("開房", () => {
-  it("先列出擴充、玩家確認了才開；帶這一頁載的內容，成功後只換網址不重載", async () => {
-    const { room, open, page, panels, tell, port } = rig();
+  it("按下去就開，不先問；帶這一頁載的內容，成功後只換網址不重載", async () => {
+    const { room, open, page, tell, port } = rig();
     await open(create);
-    expect(asked).toEqual([{ path: "/rooms/extensions?card=7", body: undefined }, { path: "/rooms", body: { card: "7", options: { capacity: 4 }, page: { roleId: "role", workshopHash: "h", assetVersion: 3 } } }]);
-    expect(panels.confirmStart).toHaveBeenCalledWith([]);
+    expect(asked).toEqual([{ path: "/rooms", body: { card: "7", options: { capacity: 4 }, page: { roleId: "role", workshopHash: "h", assetVersion: 3 } } }]);
     expect([page.mark.mock.calls, page.load.mock.calls.length]).toEqual([[[CODE]], 0]);
     // 離開後舞台要一頁乾淨的：載入不帶房間的那一頁
     port!.goSolo!();
@@ -60,13 +59,6 @@ describe("開房", () => {
     expect(room.host.state).toMatchObject({ code: CODE, url: `https://site.test/r/${CODE}`, cardName: "狼人殺", leadId: "a", hasSaves: false });
     expect(room.host.now() - Date.now()).toBeGreaterThan(4_000);
     expect(room.contentBase()).toMatch(new RegExp(`^https?://.+/rooms/${CODE}$`));
-  });
-
-  it("玩家按取消：不開房，網址不動", async () => {
-    const { open, page, panels, room } = rig();
-    panels.confirmStart.mockResolvedValue(false);
-    await expect(open(create)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
-    expect([asked.length, page.mark.mock.calls.length, room.contentBase()]).toEqual([1, 0, null]);
   });
 
   it("說不準這一頁裝了哪些擴充：整頁載入房間那一版，不往下連", async () => {
@@ -88,9 +80,10 @@ describe("開房", () => {
     room.setPanels(null);
     const waiting = open(create);
     waiting.catch(() => {});
-    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    await vi.waitFor(() => expect(room.wanted.value).toBe(true));
     room.panelsFailed();
     await expect(waiting).rejects.toMatchObject({ code: "NETWORK" });
+    expect(asked).toEqual([]);
   });
 });
 

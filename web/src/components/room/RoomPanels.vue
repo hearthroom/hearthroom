@@ -2,9 +2,8 @@
 /**
  * 聯機房間的平台面板：邀請、成員、檢舉、封鎖、移出、結束，以及遊戲停住時選人接手。
  *
- * 由站台畫在卡片之上，卡片關不掉、也不能代按。宿主交進 RoomPanelHost，並用露出的兩個方法開面板：
+ * 由站台畫在卡片之上，卡片關不掉、也不能代按。宿主交進 RoomPanelHost，並用露出的方法開面板：
  *   open(panel, memberId?, anchor?)  卡片要求打開面板時叫；開不了回 false
- *   confirmStart(extensions?)  開房之前叫；有開擴充才問，列出這間房會用哪些，沒有就直接回 true
  *   showWithdrawn()  房間因為這張卡不能再玩而結束時叫；別的結束原因不要叫
  * 倒數的那一條看 info.closingAt 自己出現。
  * 停住的那一條只給旁觀的人：玩家在畫面前時系統一定已經挑了人接手，閃一下反而嚇到人。
@@ -18,12 +17,11 @@ import { dateTime } from "@/lib/format";
 import { useLocalePath } from "@/lib/use-locale";
 import { useRoomsMessages } from "@/lib/games-messages";
 import { installPrompt } from "@/lib/pwa";
-import { blockRoomMember, roomErrorCode, type RoomAnchor, type RoomExtension, type RoomPanelHost, type RoomPanelMember, type RoomPanelName } from "@/lib/rooms";
+import { blockRoomMember, roomErrorCode, unblock, type RoomAnchor, type RoomPanelHost, type RoomPanelMember, type RoomPanelName } from "@/lib/rooms";
 import PresetSheet from "@/components/preset/PresetSheet.vue";
 import ActionToast from "@/components/ActionToast.vue";
 import RoomClosing from "./RoomClosing.vue";
 import RoomInvite from "./RoomInvite.vue";
-import RoomExtensions from "./RoomExtensions.vue";
 import RoomReport from "./RoomReport.vue";
 import RoomRow from "./RoomRow.vue";
 
@@ -36,11 +34,10 @@ const ready = useRoomsMessages();
 type Person = Pick<RoomPanelMember, "id" | "name" | "avatarUrl">;
 interface RoomRef { code: string; cardName: string }
 type View =
-  | { name: "start"; extensions: readonly RoomExtension[] }
   | { name: "restricted"; until: number }
   | { name: "invite" | "members" | "end" }
   | { name: "member" | "remove"; who: Person }
-  | { name: "block" | "blocksFull"; who: Person; room: RoomRef }
+  | { name: "blocksFull"; who: Person; room: RoomRef }
   | { name: "report"; who: Person; room: RoomRef; anchor?: RoomAnchor };
 
 const stack = ref<View[]>([]);
@@ -70,12 +67,12 @@ async function show(next: View[], focus = true) {
   (body.value?.querySelector<HTMLElement>("[data-autofocus]") ?? body.value?.querySelector<HTMLElement>("input, textarea, button, a"))?.focus();
 }
 const push = (next: View) => show([...stack.value, next]);
-const back = () => { if (view.value?.name === "start") finishStart(false); else void show(stack.value.slice(0, -1)); };
+const back = () => show(stack.value.slice(0, -1));
 const closeAll = () => show([]);
 
 function open(panel: RoomPanelName, memberId?: string | null, anchor?: RoomAnchor): boolean {
   const now = state.value;
-  if (!now || view.value?.name === "start") return false;
+  if (!now) return false;
   if (panel !== "member") { void show([{ name: panel }]); return true; }
   const who = now.members.find((m) => m.id === memberId);
   if (!who) return false;
@@ -87,26 +84,14 @@ function open(panel: RoomPanelName, memberId?: string | null, anchor?: RoomAncho
 const person = ({ id, name, avatarUrl }: Person): Person => ({ id, name, avatarUrl });
 const roomRef = (): RoomRef | null => state.value ? { code: state.value.code, cardName: state.value.cardName } : null;
 
-let startDone: ((ok: boolean) => void) | null = null;
-function confirmStart(extensions: readonly RoomExtension[] = []): Promise<boolean> {
-  if (!extensions.length) return Promise.resolve(true);
-  startDone?.(false);
-  void show([{ name: "start", extensions }]);
-  return new Promise((resolve) => { startDone = resolve; });
-}
-function finishStart(ok: boolean) {
-  void closeAll();
-  startDone?.(ok);
-  startDone = null;
-}
 /** 被處分的人想開房或進房時，由宿主叫。 */
-const showRestricted = (until: number) => { startDone?.(false); startDone = null; void show([{ name: "restricted", until }]); };
+const showRestricted = (until: number) => { void show([{ name: "restricted", until }]); };
 const showWithdrawn = () => { withdrawn.value = true; };
-defineExpose({ open, confirmStart, showRestricted, showWithdrawn });
+defineExpose({ open, showRestricted, showWithdrawn });
 
 watch(state, (now) => {
   if (now) { withdrawn.value = false; return; }
-  const keep = stack.value.filter((v) => v.name === "report" || v.name === "block" || v.name === "blocksFull" || v.name === "start" || v.name === "restricted");
+  const keep = stack.value.filter((v) => v.name === "report" || v.name === "blocksFull" || v.name === "restricted");
   if (keep.length !== stack.value.length) void show(keep);
 });
 
@@ -142,8 +127,9 @@ function memberNote(m: RoomPanelMember): string {
 const display = (m: Person) => m.id === info.value?.self ? t("rooms.members.you", { name: m.name }) : m.name;
 const live = (who: Person) => state.value?.members.find((m) => m.id === who.id) ?? null;
 
-// ---- 封鎖 ----
-const toast = ref<{ message: string; retry?: () => void } | null>(null);
+// ---- 封鎖：可以解除，所以按下去就做，不先問 ----
+interface Toast { message: string; label?: string; act?: () => void }
+const toast = ref<Toast | null>(null);
 async function block(who: Person, room: RoomRef) {
   if (busy.value) return;
   busy.value = true;
@@ -151,14 +137,30 @@ async function block(who: Person, room: RoomRef) {
   try {
     const token = await session.accessToken();
     if (!token) throw new Error("session required");
-    const result = await blockRoomMember({ code: room.code, cardName: room.cardName }, who, token);
+    const { roomSynced, blockId } = await blockRoomMember({ code: room.code, cardName: room.cardName }, who, token);
     // 名單已經存好；還在這個房間、房間卻沒跟上時才說，並給重試
-    const late = result.roomSynced === false && state.value?.code === room.code;
-    toast.value = late ? { message: t("rooms.block.late", { name: who.name }), retry: () => { void block(who, room); } } : { message: t("rooms.block.done", { name: who.name }) };
-    if (view.value?.name === "block") await closeAll();
+    const late = roomSynced === false && state.value?.code === room.code;
+    toast.value = late ? { message: t("rooms.block.late", { name: who.name }), label: t("rooms.block.retry"), act: () => { void block(who, room); } }
+      : { message: t("rooms.block.done", { name: who.name }), ...(blockId ? { label: t("rooms.block.undo"), act: () => { void undoBlock(blockId, who, room); } } : {}) };
+    await closeAll();
   } catch (err) {
-    if (roomErrorCode(err) === "block_limit_reached") await show([...stack.value.filter((v) => v.name !== "block"), { name: "blocksFull", who, room }]);
-    else error.value = t("rooms.actionFailed");
+    if (roomErrorCode(err) === "block_limit_reached") { toast.value = null; await push({ name: "blocksFull", who, room }); }
+    else if (view.value) error.value = t("rooms.actionFailed");
+    else toast.value = { message: t("rooms.actionFailed"), label: t("rooms.block.retry"), act: () => { void block(who, room); } };
+  } finally {
+    busy.value = false;
+  }
+}
+async function undoBlock(id: string, who: Person, room: RoomRef) {
+  if (busy.value) return;
+  busy.value = true;
+  try {
+    const token = await session.accessToken();
+    if (!token) throw new Error("session required");
+    await unblock({ id }, token, room.code);
+    toast.value = { message: t("rooms.blocks.unblocked", { name: who.name }) };
+  } catch {
+    toast.value = { message: t("rooms.actionFailed"), label: t("rooms.block.retry"), act: () => { void undoBlock(id, who, room); } };
   } finally {
     busy.value = false;
   }
@@ -171,14 +173,12 @@ const selfMember = computed(() => state.value?.members.find((m) => m.id === info
 const title = computed(() => {
   const v = view.value;
   switch (v?.name) {
-    case "start": return t("rooms.start.title");
     case "restricted": return t("rooms.restricted.title");
     case "invite": return t("rooms.invite.title");
     case "members": return t("rooms.members.title");
     case "end": return t("rooms.end.title");
     case "member": return v.who.name;
     case "remove": return t("rooms.remove.title", { name: v.who.name });
-    case "block": return t("rooms.block.title", { name: v.who.name });
     case "blocksFull": return t("rooms.block.fullTitle");
     case "report": return reportTitle.value;
     default: return "";
@@ -201,21 +201,12 @@ const title = computed(() => {
 
     <PresetSheet v-if="view" :title="title" testid="room-panel" @close="back">
       <div ref="body" class="room-panel" :data-view="view.name">
-        <template v-if="view.name === 'start'">
-          <p class="muted">{{ $t("rooms.start.body") }}</p>
-          <RoomExtensions :items="view.extensions" mine />
-          <div class="modal__actions">
-            <button type="button" class="btn" @click="finishStart(false)">{{ $t("dialog.cancel") }}</button>
-            <button type="button" class="btn btn--primary" data-autofocus data-testid="room-start" @click="finishStart(true)">{{ $t("rooms.start.open") }}</button>
-          </div>
-        </template>
-
-        <template v-else-if="view.name === 'restricted'">
+        <template v-if="view.name === 'restricted'">
           <p class="muted">{{ $t("rooms.restricted.body", { time: dateTime(view.until) }) }}</p>
           <div class="modal__actions"><button type="button" class="btn btn--primary" data-autofocus data-testid="restricted-ok" @click="closeAll">{{ $t("rooms.ok") }}</button></div>
         </template>
 
-        <RoomInvite v-else-if="view.name === 'invite' && state" :url="state.url" :card-name="state.cardName" :locked="state.info.locked || closing !== null" :can-unlock="isHost && closing === null" :busy="busy" @unlock="setLocked(false)" />
+        <RoomInvite v-else-if="view.name === 'invite' && state" :code="state.code" :url="state.url" :card-name="state.cardName" :locked="state.info.locked || closing !== null" :can-unlock="isHost && closing === null" :busy="busy" @unlock="setLocked(false)" />
 
         <template v-else-if="view.name === 'members' && state">
           <div class="room-panel__rows">
@@ -240,7 +231,7 @@ const title = computed(() => {
           <RoomRow v-if="live(view.who)?.muted" :to="blocksUrl" :title="$t('rooms.member.unblock')">
             <template #icon><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M6 6l12 12" /></svg></template>
           </RoomRow>
-          <RoomRow v-else action :title="$t('rooms.member.block')" data-testid="member-block" @click="push({ name: 'block', who: view.who, room: roomRef()! })">
+          <RoomRow v-else action :title="$t('rooms.member.block')" :disabled="busy" data-testid="member-block" @click="block(view.who, roomRef()!)">
             <template #icon><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path d="M6 6l12 12" /></svg></template>
           </RoomRow>
           <RoomRow v-if="isHost && live(view.who)" action :title="$t('rooms.member.remove')" data-testid="member-remove" @click="push({ name: 'remove', who: view.who })">
@@ -263,13 +254,6 @@ const title = computed(() => {
             <button type="button" class="btn room-panel__danger" :disabled="busy" data-testid="end-confirm" @click="endRoom">{{ $t("rooms.members.end") }}</button>
           </div>
         </template>
-        <template v-else-if="view.name === 'block'">
-          <p class="muted">{{ $t("rooms.block.body", { name: view.who.name }) }}</p>
-          <div class="room-panel__confirm">
-            <button type="button" class="btn" data-autofocus @click="back">{{ $t("dialog.cancel") }}</button>
-            <button type="button" class="btn room-panel__danger" :disabled="busy" data-testid="block-confirm" @click="block(view.who, view.room)">{{ $t("rooms.member.block") }}</button>
-          </div>
-        </template>
         <template v-else-if="view.name === 'blocksFull'">
           <p class="muted">{{ $t("rooms.block.fullBody", { name: view.who.name }) }}</p>
           <div class="modal__actions">
@@ -281,7 +265,7 @@ const title = computed(() => {
         <RoomReport
           v-else-if="view.name === 'report'" :key="view.who.id" v-model:title="reportTitle" :can-block="!live(view.who)?.muted"
           :target="{ roomCode: view.room.code, memberId: view.who.id, nickname: view.who.name, avatarUrl: view.who.avatarUrl, anchor: view.anchor }"
-          @close="closeAll" @block="show([{ name: 'block', who: view.who, room: view.room }])"
+          @close="closeAll" @block="block(view.who, view.room)"
         />
 
         <p v-if="error" class="notice notice--error" role="alert">{{ error }}</p>
@@ -289,7 +273,7 @@ const title = computed(() => {
     </PresetSheet>
 
     <Teleport to="body">
-      <ActionToast v-if="toast" class="room-toast" :message="toast.message" :action-label="toast.retry ? $t('rooms.block.retry') : undefined" :busy="busy" @action="toast.retry?.()" @dismiss="toast = null" />
+      <ActionToast v-if="toast" class="room-toast" :message="toast.message" :action-label="toast.label" :busy="busy" @action="toast.act?.()" @dismiss="toast = null" />
     </Teleport>
   </template>
 </template>

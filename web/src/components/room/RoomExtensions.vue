@@ -1,13 +1,13 @@
 <script setup lang="ts">
 /** 這間房用哪些擴充：整間房照房主開的那一組（owner 12-25），點開看名稱。沒有擴充就不出現。 */
 import type { RoomExtension } from "@/lib/rooms";
-defineProps<{ items?: readonly RoomExtension[]; /** 自己是房主 */ mine?: boolean }>();
+defineProps<{ items?: readonly RoomExtension[] }>();
 </script>
 
 <template>
   <details v-if="items?.length" class="room-ext" data-testid="room-extensions">
     <summary>
-      <span>{{ $t(mine ? "rooms.extensions.mine" : "rooms.extensions.host", { n: items.length }, items.length) }}</span>
+      <span>{{ $t("rooms.extensions.used", { n: items.length }, items.length) }}</span>
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
     </summary>
     <ul><li v-for="item in items" :key="item.id">{{ item.name }}</li></ul>

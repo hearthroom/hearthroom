@@ -8,7 +8,6 @@ import {
   checkRoomJoinCardEligibility,
   evaluateRoomCardPolicy,
   listActiveRoomIdsByCard,
-  previewHostRoomExtensions,
   releaseRoomCardVersion,
   roomApiProxyBase,
   ROOM_SNAPSHOT_MAX_BYTES,
@@ -631,16 +630,6 @@ describe("multiplayer room card version & host extension snapshot", () => {
     const { calls } = installProviderMock(sourceRoleId, workId, state);
     const e = makeEnv();
     const now = Date.now();
-
-    // Pre-start preview returns Alice's 5 extensions for confirmStart(retentionHours, extensions)
-    const preview = await previewHostRoomExtensions(e, {
-      cardRef: String(card.id),
-      hostAuthorization: "Bearer alice",
-      viewerAllowAdult: true,
-      viewerCountryRegion: "TW",
-    });
-    expect(preview.extensions).toHaveLength(5);
-    expect(preview.extensions.map((x) => x.name)).toEqual(["角色包1", "角色包2", "角色包3", "角色包4", "角色包5"]);
 
     // Host opens room
     const r1 = await captureRoomCardVersion(e, {

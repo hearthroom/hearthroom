@@ -278,22 +278,18 @@ describe("成員與房主的動作", () => {
     await click("room-unlock");
     expect(calls).toEqual([["setLocked", false]]);
   });
-  // 房間須知整塊拿掉（owner 12-26）：沒有東西要選就不問
-  it("開房：沒有開擴充就直接開；有開才列出來問一次", async () => {
-    const { host } = fakeHost(null);
+  // 開房不先問（12-26）；用了哪些擴充從房間自己的邀請資料來，重新整理後也還在
+  it("邀請面板列出這間房用的擴充；沒有用或讀不到就不出現那一行", async () => {
+    const { host } = fakeHost(room("yu"));
     const panels = await mount(RoomPanels, { host });
-    expect(await panels.value.confirmStart()).toBe(true);
-    expect(byId("room-panel")).toBeNull();
-    let asked: Promise<boolean> = panels.value.confirmStart(packs);
-    await flush();
-    expect(text()).toContain("房間會使用你開啟的 2 個擴充");
+    const invite = async (reply: Reply) => { replies["GET /rooms/K7WM2QHX4T/invite"] = reply; panels.value.open("members"); await flush(); panels.value.open("invite"); await flush(); };
+    await invite({ body: { kind: "open", extensions: packs } });
+    expect(text()).toContain("房間會使用 2 個擴充");
     expect([...byId("room-extensions")!.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["雪山莊", "新身分包"]);
-    await click(button("取消"));
-    expect(await asked).toBe(false);
-    asked = panels.value.confirmStart(packs);
-    await flush();
-    await click("room-start");
-    expect(await asked).toBe(true);
+    await invite({ body: { kind: "open", extensions: [] } });
+    expect(byId("room-extensions")).toBeNull();
+    await invite({ status: 503, body: {} });
+    expect([byId("room-extensions"), byId("room-link") !== null, byId("room-panel")!.querySelector("[role=alert]")]).toEqual([null, true, null]);
   });
   it("被處分的人開房：說到什麼時候，不說誰檢舉；沒在房間裡也看得到", async () => {
     const { host } = fakeHost(room("yu"));
@@ -328,8 +324,10 @@ describe("檢舉", () => {
     await click("report-send");
     expect(requests.find((r) => r.method === "POST")!.body).toMatchObject({ targetMemberId: "mi", anchorSeq: 12, reason: "abuse", note: "" });
     expect(text()).toContain("檢舉已送出");
+    replies["POST /me/blocks"] = { status: 201, body: { blocked: true, blockId: "b9", roomSynced: true } };
     await click("report-block");
-    expect(text()).toContain("封鎖米糰？");
+    expect(text()).toContain("已封鎖米糰");
+    expect(byId("room-panel")).toBeNull();
   });
   it("原因只有三種，順序固定", async () => {
     await openReport();
@@ -409,7 +407,6 @@ describe("封鎖", () => {
     panels.value.open("member", "mi");
     await flush();
     await click("member-block");
-    await click("block-confirm");
   }
   it("名單存好了、房間慢了一步：說清楚並給重試", async () => {
     let synced = false;
@@ -421,6 +418,20 @@ describe("封鎖", () => {
     await click(button("再試一次"));
     expect(text()).not.toContain("這一局仍會顯示");
     expect(text()).toContain("已封鎖米糰");
+  });
+  it("按下去就封鎖，不先問；可以復原，復原也會告訴這間房", async () => {
+    replies["POST /me/blocks"] = { status: 201, body: { blocked: true, blockId: "b9", roomSynced: true } };
+    replies["DELETE /me/blocks/id/b9"] = { status: 503, body: {} };
+    await openBlock();
+    expect(byId("room-panel")).toBeNull();
+    expect(text()).toContain("已封鎖米糰");
+    await click(button("復原"));
+    expect(text()).toContain("這次沒有成功，請再試一次。");
+    replies["DELETE /me/blocks/id/b9"] = { body: { blocked: false } };
+    await click(button("再試一次"));
+    expect(requests.at(-1)!.path).toBe("/me/blocks/id/b9?roomCode=K7WM2QHX4T");
+    expect(text()).toContain("已解除封鎖米糰");
+    expect(button("復原")).toBeFalsy();
   });
   it("名單滿了給得出路", async () => {
     replies["POST /me/blocks"] = { status: 409, body: { error: "block_limit_reached" } };
@@ -482,7 +493,7 @@ describe("邀請頁", () => {
     expect(text()).not.toContain("擴充");
     app!.unmount(); document.body.innerHTML = "";
     await page({ ...invited, extensions: packs });
-    expect(text()).toContain("房間會使用房主的 2 個擴充");
+    expect(text()).toContain("房間會使用 2 個擴充");
     expect(text()).toContain("新身分包");
     expect(byId("room-join")).not.toBeNull();
   });

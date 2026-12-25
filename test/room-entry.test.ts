@@ -33,7 +33,6 @@ function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?
       capture: note("capture", async () => (over.capture ? over.capture() : { version: "v2", card })),
       check: note("check", async () => over.check ?? fine),
       release: note("release", async () => {}),
-      extensions: note("extensions", async () => [{ id: "e1", name: "Pack" }]),
     },
   };
   const app = new Hono<{ Bindings: Env }>();
@@ -217,12 +216,6 @@ it("頭像的網址真的打得開，亂填的是 404", async () => {
   const { avatarUrl } = await roomFace(at, alice, "room-1");
   expect((await worker.fetch(new Request(`https://c.test${avatarUrl}`), at as never, ctx)).status).toBe(200);
   expect((await worker.fetch(new Request("https://c.test/v1/room-avatars/nope"), at as never, ctx)).status).toBe(404);
-});
-
-it("開房前列出會用到的擴充", async () => {
-  const { call } = setup();
-  expect((await call("/extensions?card=7")).body).toEqual({ extensions: [{ id: "e1", name: "Pack" }] });
-  expect((await call("/extensions")).status).toBe(400);
 });
 
 it("在一張卡裡輸入別張卡的邀請碼：進不去，也沒有加入那一間", async () => {
