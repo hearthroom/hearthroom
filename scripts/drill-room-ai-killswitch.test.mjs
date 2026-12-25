@@ -39,14 +39,22 @@ test("停止時間：中間空太久、沒看滿、混到別的錯誤，都是�
   assert.equal(stop(ok.map((p, i) => (i === 6 ? { ...p, outcome: "other:NETWORK" } : p))).verdict, "INCONCLUSIVE");
 });
 
-const money = (over = {}) => judgeMoney({ calls: ["complete", "complete"], items: [{ credits: 9 }, { credits: 11 }], total: 20, ledger: [{ amount: -9 }, { amount: -11 }], ...over });
-test("對帳：則數、明細、流水三邊都要一樣", () => {
+const row = (at, amount) => ({ at, amount });
+const money = (over = {}) => judgeMoney({ calls: ["complete", "complete"], items: [{ credits: 9 }, { credits: 11 }], total: 20, ledger: [row("t2", -11), row("t1", -9)], ...over });
+test("對帳：一則會拆成好幾筆流水，同一則的時間相同，加起來再逐則比", () => {
   assert.equal(money().verdict, "PASS");
-  assert.equal(money({ ledger: [{ amount: -9 }, { amount: -11 }, { amount: -11 }] }).verdict, "FAIL");
-  assert.equal(money({ items: [{ credits: 20 }] }).verdict, "FAIL");
-  assert.equal(money({ ledger: [{ amount: -9 }, { amount: -10 }] }).verdict, "FAIL");
+  assert.equal(money({ ledger: [row("t2", -4), row("t2", -7), row("t1", -9)] }).verdict, "PASS");
+  assert.equal(money({ ledger: [row("t3", -11), row("t2", -11), row("t1", -9)] }).verdict, "FAIL");
+  // 總數一樣、逐則不一樣：兩則的錯互相抵銷
+  assert.equal(money({ ledger: [row("t2", -12), row("t1", -8)] }).verdict, "FAIL");
+  assert.equal(money({ total: 21 }).verdict, "FAIL");
+  assert.equal(money({ items: [{ credits: 9 }, { credits: 11 }, { credits: 5 }], total: 25, ledger: [row("t3", -5), row("t2", -11), row("t1", -9)] }).verdict, "FAIL");
+});
+test("對帳：不知道結果、或寫完卻沒扣點，都是沒驗到；失敗的不該扣", () => {
+  const one = { items: [{ credits: 9 }], total: 9, ledger: [row("t1", -9)] };
   assert.equal(money({ calls: ["complete", "running"] }).verdict, "INCONCLUSIVE");
-  assert.equal(money({ calls: ["complete", "failed"], items: [{ credits: 9 }], total: 9, ledger: [{ amount: -9 }] }).verdict, "PASS");
+  assert.equal(money(one).verdict, "INCONCLUSIVE");
+  assert.equal(money({ calls: ["complete", "failed"], ...one }).verdict, "PASS");
 });
 
 /** 假的整套：開關延遲幾秒生效、每則回覆寫幾秒、扣幾點都可調。 */
@@ -82,7 +90,7 @@ function world(o = {}) {
       async outcome(step) {
         const x = later.find((l) => l.step === step);
         if (w.t < x.at) w.t = x.at;
-        if (!x.paid) { x.paid = true; for (let i = 0; i < (o.charges ?? 1); i += 1) { w.items.push({ credits: x.credits }); w.ledger.unshift({ id: `l${w.ledger.length}`, amount: -x.credits, roomPayment: true }); } }
+        if (!x.paid) { x.paid = true; for (let i = 0; i < (o.charges ?? 1); i += 1) { w.items.push({ credits: x.credits }); for (const part of [4, x.credits - 4]) w.ledger.unshift({ id: `l${w.ledger.length}`, at: `t${w.items.length}`, amount: -part, roomPayment: true }); } }
         return "complete";
       },
       running: (step) => later.some((l) => l.step === step && l.at > w.t),

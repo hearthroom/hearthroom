@@ -71,14 +71,21 @@ export function judgeStop({ offAt, probes, boundMs, watchMs, gapMs }) {
   return say("PASS", "之後全部拒絕");
 }
 
-/** 放行的則數、房間花費明細、付款人的錢包流水，三邊都要一樣。失敗的那幾則不扣。 */
+/**
+ * 放行的則數、房間花費明細、付款人的錢包流水，三邊都要對上。失敗的那幾則不扣。
+ * 一則用到幾批積分，流水就有幾筆；同一則在同一次交易裡寫入，時間相同，先加起來再逐則比。只比總數抓不到互相抵銷的錯。
+ */
 export function judgeMoney({ calls, items, total, ledger }) {
-  const charged = calls.filter((c) => c !== "failed").length;
+  const written = calls.filter((c) => c !== "failed").length;
+  const each = new Map();
+  for (const l of ledger) each.set(l.at, (each.get(l.at) ?? 0) - l.amount);
+  const sorted = (list) => [...list].sort((a, b) => a - b).join(",");
   const spent = items.reduce((n, i) => n + i.credits, 0), paid = -ledger.reduce((n, l) => n + l.amount, 0);
-  const detail = `該扣 ${charged} 則；明細 ${items.length} 則 ${spent} 點（合計欄 ${total}）；流水 ${ledger.length} 筆 ${paid} 點`;
+  const detail = `寫出來的 ${written} 則；明細 ${items.length} 則 ${spent} 點（合計欄 ${total}）；流水 ${each.size} 則 ${paid} 點，共 ${ledger.length} 筆`;
   const open = calls.filter((c) => !["complete", "interrupted", "stopped", "failed"].includes(c));
   if (open.length) return { verdict: "INCONCLUSIVE", detail: `${detail}；有 ${open.length} 則不知道結果` };
-  return { verdict: items.length === charged && ledger.length === charged && spent === paid && spent === total ? "PASS" : "FAIL", detail };
+  if (items.length > written || spent !== total || sorted(items.map((i) => i.credits)) !== sorted(each.values())) return { verdict: "FAIL", detail };
+  return items.length < written ? { verdict: "INCONCLUSIVE", detail: `${detail}；有 ${written - items.length} 則寫出來了卻沒扣點` } : { verdict: "PASS", detail };
 }
 
 export async function runDrill(opts, deps) {
