@@ -140,7 +140,7 @@ export class Room extends DurableObject<Env> {
     let frame: ClientFrame;
     try { frame = JSON.parse(message); } catch { return; }
     this.activeAt = Date.now();
-    const next = frame?.t === "next" ? this.engine.nextCode() : null;
+    const next = this.engine.nextToCheck(at.conn, frame, this.activeAt);
     // 期間擋住其他事件，跟開下一間一樣；問不到就當作還在，讓進房那一步去判斷
     if (next && !(await this.ctx.blockConcurrencyWhile(() => this.stub(next).alive().catch(() => true)))) this.engine.forgetNext();
     let out: RoomOutput;
