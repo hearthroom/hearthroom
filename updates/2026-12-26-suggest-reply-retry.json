@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "建議回覆沒顯示出來時，再試一次不會重複扣積分。",
+    "zh-Hans": "建议回复没有显示出来时，再试一次不会重复扣积分。",
+    "en": "If suggested replies fail to appear, trying again no longer charges you twice.",
+    "ja": "返信の候補が表示されずに再試行しても、ポイントは二重に消費されません。",
+    "ko": "추천 답변이 뜨지 않아 다시 시도해도 포인트가 두 번 차감되지 않아요."
+  }
+}
