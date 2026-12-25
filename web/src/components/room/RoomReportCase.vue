@@ -85,7 +85,8 @@ async function claim() {
     Object.assign(item, { revision, mine: true, canTakeOver: false });
     emit("touched", { id: item.id, revision, mine: true, canTakeOver: false });
     await nextTick();
-    decision.value?.focus({ preventScroll: true });
+    // 按鈕收掉了：焦點放回案件開頭，接下來是看對話
+    heading.value?.focus({ preventScroll: true });
   } catch (err) { if (alive) actionError.value = roomModerationError(err, "action"); }
   finally { if (alive) busy.value = false; }
 }
@@ -105,7 +106,6 @@ const unconfirmed = (line: EvidenceLine) => !line.fromAi && line.confirmedHumanI
 const isHit = (line: EvidenceLine, report: RoomCaseReport) => report.anchorSeq !== null && line.seq === report.anchorSeq;
 
 /* ---- 結案 ---- */
-const decision = ref<HTMLElement | null>(null);
 const result = ref<RoomResult>("upheld");
 const penalty = ref<RoomDisposition>("room_mute_1h");
 const abusive = ref<string[]>([]);
@@ -197,9 +197,9 @@ onMounted(load);
           </template>
           <div v-else>
             <dt>{{ $t("roomReview.fact.due") }}</dt>
-            <dd :class="{ case__late: overdue }">{{ $t("roomReview.due.at", { time: monthDayTime(data.dueAt), span: $t(overdue ? "roomReview.due.late" : "roomReview.due.left", { span: spanLabel(data.dueAt - now) }) }) }}</dd>
+            <dd class="case__due" :class="{ case__late: overdue }">{{ $t("roomReview.due.at", { time: monthDayTime(data.dueAt), span: $t(overdue ? "roomReview.due.late" : "roomReview.due.left", { span: spanLabel(data.dueAt - now) }).replace(/ /g, "\u00a0") }) }}</dd>
           </div>
-          <div><dt>{{ $t("roomReview.fact.by") }}</dt><dd>{{ data.mine ? $t("roomReview.me") : data.assignedTo ?? $t("roomReview.nobody") }}</dd></div>
+          <div v-if="!data.closedAt || data.assignedTo"><dt>{{ $t("roomReview.fact.by") }}</dt><dd>{{ data.mine ? $t("roomReview.me") : data.assignedTo ?? $t("roomReview.nobody") }}</dd></div>
           <div>
             <dt>{{ $t("roomReview.fact.mute") }}</dt>
             <dd class="case__mute">{{ data.targetRoomMuteUntil ? $t("roomReview.fact.muteUntil", { time: dateTime(data.targetRoomMuteUntil) }) : $t("roomReview.fact.muteNone") }}
@@ -230,7 +230,7 @@ onMounted(load);
             <p v-if="!lines(report).length" class="notice">{{ $t("roomReview.purged") }}</p>
             <template v-else>
               <p v-if="report.anchorSeq === null" class="notice">{{ $t("roomReview.noAnchor") }}</p>
-              <ol class="talk">
+              <ol class="talk" data-pet-avoid>
                 <li v-for="line in lines(report)" :key="line.seq" :class="{ 'talk--target': line.speakerRole === 'target' && !line.fromAi, 'talk--ai': line.fromAi, 'talk--hit': isHit(line, report) }">
                   <p class="talk__meta">
                     <strong>{{ speaker(line, report) }}</strong>
@@ -253,8 +253,8 @@ onMounted(load);
         <button v-if="data.reportsHasNext" type="button" class="btn" :disabled="busy" @click="loadMore">{{ $t("roomReview.moreReports") }}</button>
       </div>
 
-      <form v-if="data.mine && !data.closedAt" class="close" data-testid="room-case-close" @submit.prevent="close">
-        <h4 ref="decision" tabindex="-1">{{ $t("roomReview.close.title") }}</h4>
+      <form v-if="data.mine && !data.closedAt" class="close" data-pet-avoid data-testid="room-case-close" @submit.prevent="close">
+        <h4>{{ $t("roomReview.close.title") }}</h4>
         <fieldset>
           <legend>{{ $t("roomReview.close.result") }}</legend>
           <label v-for="key in (['upheld', 'dismissed'] as const)" :key="key" class="pickbox">
@@ -309,6 +309,7 @@ onMounted(load);
 .case__facts dt { color: var(--text-2); }
 .case__facts dd { margin: 0; overflow-wrap: anywhere; }
 .case__mute { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-2) var(--s-3); }
+.case__due { word-break: keep-all; }
 .case__late { color: var(--danger); font-weight: 600; }
 .case__tag { flex: none; padding: 0 8px; border-radius: var(--r-sm); background: var(--surface-2); color: var(--text-2); font-size: 12px; font-weight: 500; line-height: 1.7; }
 .case__claim { display: grid; gap: var(--s-3); justify-items: start; }
@@ -332,18 +333,20 @@ onMounted(load);
 .talk--hit { padding: var(--s-3); border-radius: var(--r-md); box-shadow: 0 0 0 2px var(--danger); }
 .talk__hit { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; color: var(--danger); }
 .close { display: grid; gap: var(--s-4); padding-top: var(--s-4); border-top: 1px solid var(--line); }
-.close h4 { margin: 0; font-size: 17px; font-weight: 600; outline: none; }
+.close h4 { margin: 0; font-size: 17px; font-weight: 600; }
 .close fieldset { display: grid; gap: var(--s-2); margin: 0; padding: 0; border: 0; min-width: 0; }
 .close legend { padding: 0; margin-bottom: var(--s-2); font-size: 14px; font-weight: 600; }
 .close__past { font-size: 14px; }
-.close__lengths { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px, 1fr)); gap: var(--s-2); }
+.close__lengths { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2); }
 .close__reason { display: grid; gap: 6px; font-size: 14px; font-weight: 600; }
 .close__reason textarea { font-weight: 400; }
 .close > .btn { justify-self: end; min-width: 120px; }
+@media (max-width: 480px) { .close__lengths { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 860px) {
   .case { padding: var(--s-4); }
   .case__back { display: inline-flex; height: var(--h-lg); }
   .case__claim .btn--primary, .close > .btn { justify-self: stretch; height: var(--h-lg); }
+  .case__mute .btn { height: var(--h-lg); }
   .case__facts > div { grid-template-columns: 7.5em minmax(0, 1fr); }
 }
 </style>
