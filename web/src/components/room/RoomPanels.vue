@@ -7,7 +7,7 @@
  *   confirmStart(retentionHours?, extensions?)  開房之前叫；第一次看須知，之後直接回 true；有開擴充時每次都列出這間房會用哪些
  *   showWithdrawn()  房間因為這張卡不能再玩而結束時叫；別的結束原因不要叫
  * 倒數的那一條看 info.closingAt 自己出現。
- * 停住的那一條看 info.leadPaused 自己出現，停住的人回來就自己收掉。
+ * 停住的那一條只給旁觀的人：玩家在畫面前時系統一定已經挑了人接手，閃一下反而嚇到人。
  *
  * 檢舉與封鎖不靠房間連線，所以房間結束時這兩張留著，其餘的關掉。
  */
@@ -17,7 +17,7 @@ import { useSession } from "@/lib/session";
 import { dateTime } from "@/lib/format";
 import { useLocalePath } from "@/lib/use-locale";
 import { useRoomsMessages } from "@/lib/games-messages";
-import { blockRoomMember, roomErrorCode, takeoverChoices, type RoomAnchor, type RoomExtension, type RoomPanelHost, type RoomPanelMember, type RoomPanelName } from "@/lib/rooms";
+import { blockRoomMember, roomErrorCode, type RoomAnchor, type RoomExtension, type RoomPanelHost, type RoomPanelMember, type RoomPanelName } from "@/lib/rooms";
 import PresetSheet from "@/components/preset/PresetSheet.vue";
 import ActionToast from "@/components/ActionToast.vue";
 import RoomClosing from "./RoomClosing.vue";
@@ -38,7 +38,7 @@ interface RoomRef { code: string; cardName: string }
 type View =
   | { name: "start"; retentionHours?: number | null; extensions?: readonly RoomExtension[]; /** 須知看過了，只列擴充 */ seen?: boolean }
   | { name: "restricted"; until: number }
-  | { name: "invite" | "members" | "takeover" | "end" }
+  | { name: "invite" | "members" | "end" }
   | { name: "member" | "remove"; who: Person }
   | { name: "block" | "blocksFull"; who: Person; room: RoomRef }
   | { name: "report"; who: Person; room: RoomRef; anchor?: RoomAnchor };
@@ -110,11 +110,6 @@ watch(state, (now) => {
   const keep = stack.value.filter((v) => v.name === "report" || v.name === "block" || v.name === "blocksFull" || v.name === "start" || v.name === "restricted");
   if (keep.length !== stack.value.length) void show(keep);
 });
-watch(() => info.value?.leadPaused, (paused) => {
-  minimized.value = false;
-  pausedError.value = "";
-  if (!paused && stack.value.some((v) => v.name === "takeover")) void show(stack.value.filter((v) => v.name !== "takeover"));
-});
 
 // ---- 房主的動作 ----
 async function run(action: () => Promise<unknown>, done?: () => void) {
@@ -171,33 +166,7 @@ async function block(who: Person, room: RoomRef) {
 }
 
 // ---- 遊戲停住 ----
-const choices = computed(() => state.value?.info.leadPaused ? takeoverChoices(state.value) : null);
-const minimized = ref(false);
-const pausedError = ref("");
-const pausedText = computed(() => {
-  const c = choices.value;
-  if (!c) return "";
-  return t(c.others.length ? "rooms.paused.pick" : c.waitForHost && c.self ? "rooms.paused.wait" : c.self ? "rooms.paused.self" : "rooms.paused.watch");
-});
-async function takeover(who: Person) {
-  if (busy.value) return;
-  busy.value = true;
-  error.value = pausedError.value = "";
-  let message = "";
-  try {
-    await props.host.takeover(who.id);
-  } catch (err) {
-    const code = roomErrorCode(err);
-    // CONFLICT：已經有人接手（那就收起來），或這個人的頁面在背景
-    if (code === "CONFLICT" && !info.value?.leadPaused) return;
-    message = code === "NOT_ALLOWED" && !isHost.value && info.value?.presence === "everyone" ? t("rooms.paused.hostHere")
-      : (code === "CONFLICT" || code === "INVALID_ARGS") && who.id !== info.value?.self ? t("rooms.takeover.gone", { name: who.name })
-      : t("rooms.actionFailed");
-  } finally {
-    busy.value = false;
-    if (message) { if (view.value) error.value = message; else pausedError.value = message; }
-  }
-}
+const paused = computed(() => !!info.value?.leadPaused && !!selfMember.value?.spectator);
 const selfMember = computed(() => state.value?.members.find((m) => m.id === info.value?.self) ?? null);
 
 const title = computed(() => {
@@ -207,7 +176,6 @@ const title = computed(() => {
     case "restricted": return t("rooms.restricted.title");
     case "invite": return t("rooms.invite.title");
     case "members": return t("rooms.members.title");
-    case "takeover": return t("rooms.takeover.title");
     case "end": return t("rooms.end.title");
     case "member": return v.who.name;
     case "remove": return t("rooms.remove.title", { name: v.who.name });
@@ -224,20 +192,11 @@ const title = computed(() => {
     <Teleport v-if="closing !== null || withdrawn" to="body">
       <RoomClosing :closing-at="closing" :now="() => host.now()" :has-saves="state?.hasSaves ?? false" @dismiss="withdrawn = false" />
     </Teleport>
-    <Teleport v-if="choices" to="body">
-      <button v-if="minimized" type="button" class="room-paused room-paused--small" data-testid="room-paused-open" @click="minimized = false">{{ $t("rooms.paused.title") }}</button>
-      <section v-else class="room-paused" role="status" data-testid="room-paused">
-        <div class="room-paused__text">
-          <strong>{{ $t("rooms.paused.title") }}</strong>
-          <!-- 那幾句都說進度還在；房間要結束時不成立 -->
-          <p v-if="closing === null">{{ pausedText }}</p>
-          <p v-if="pausedError" class="room-paused__error" role="alert">{{ pausedError }}</p>
-        </div>
-        <button type="button" class="btn btn--icon btn--ghost room-paused__hide" :aria-label="$t('rooms.paused.hide')" @click="minimized = true">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6" /></svg>
-        </button>
-        <button v-if="choices.others.length" type="button" class="btn btn--primary btn--lg room-paused__go" data-testid="room-pick" @click="show([{ name: 'takeover' }])">{{ $t("rooms.paused.choose") }}</button>
-        <button v-else-if="choices.self" type="button" class="btn btn--lg room-paused__go" :class="{ 'btn--primary': !choices.waitForHost }" :disabled="busy" data-testid="room-takeover-self" @click="takeover(selfMember!)">{{ $t("rooms.paused.me") }}</button>
+    <Teleport v-if="paused" to="body">
+      <section class="room-paused" role="status" data-testid="room-paused">
+        <strong>{{ $t("rooms.paused.title") }}</strong>
+        <!-- 房間要結束時不說進度還在 -->
+        <p v-if="closing === null">{{ $t("rooms.paused.body") }}</p>
       </section>
     </Teleport>
 
@@ -261,7 +220,6 @@ const title = computed(() => {
         <RoomInvite v-else-if="view.name === 'invite' && state" :url="state.url" :card-name="state.cardName" :locked="state.info.locked || closing !== null" :can-unlock="isHost && closing === null" :busy="busy" @unlock="setLocked(false)" />
 
         <template v-else-if="view.name === 'members' && state">
-          <button v-if="choices?.others.length" type="button" class="btn btn--primary btn--lg" @click="push({ name: 'takeover' })">{{ $t("rooms.paused.choose") }}</button>
           <div class="room-panel__rows">
             <RoomRow v-for="m in state.members" :key="m.id" person :title="display(m)" :avatar="m.avatarUrl" :note="memberNote(m)" :action="m.id !== state.info.self" @click="m.id !== state.info.self && push({ name: 'member', who: person(m) })" />
           </div>
@@ -274,14 +232,6 @@ const title = computed(() => {
             <RoomRow action danger :title="$t('rooms.members.end')" data-testid="room-end" @click="push({ name: 'end' })">
               <template #icon><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 4H5v16h5M14 8l4 4-4 4M18 12H9" /></svg></template>
             </RoomRow>
-          </div>
-        </template>
-
-        <template v-else-if="view.name === 'takeover' && choices">
-          <p class="muted">{{ $t("rooms.takeover.body") }}</p>
-          <div class="room-panel__rows">
-            <RoomRow v-if="choices.self && selfMember" person action :disabled="busy" :title="display(selfMember)" :avatar="selfMember.avatarUrl" :note="state!.info.leadSlipped.includes(selfMember.id) ? $t('rooms.takeover.slipped') : ''" @click="takeover(selfMember)" />
-            <RoomRow v-for="m in choices.others" :key="m.id" person action :disabled="busy" :title="m.name" :avatar="m.avatarUrl" :note="state!.info.leadSlipped.includes(m.id) ? $t('rooms.takeover.slipped') : ''" @click="takeover(m)" />
           </div>
         </template>
 
@@ -362,18 +312,13 @@ const title = computed(() => {
   .room-panel__confirm { flex-direction: column; }
   .room-panel__confirm .btn { width: 100%; min-height: var(--h-lg); height: auto; padding-block: var(--s-2); white-space: normal; }
 }
-/* 停住的橫條與失敗提示都壓過安裝提示（z-index 95），不然「接手」「再試一次」按不到。
+/* 停住的橫條與失敗提示都壓過安裝提示（z-index 95），不然看不到，「再試一次」也按不到。
    提示一句話加一顆按鈕，不讓它縮成半個螢幕寬 */
 .room-toast { width: max-content; z-index: 97; }
 .room-paused {
   position: fixed; z-index: 96; left: 50%; bottom: calc(var(--s-3) + env(safe-area-inset-bottom)); transform: translateX(-50%);
-  width: min(560px, calc(100vw - 2 * var(--s-3))); padding: var(--s-3) var(--s-4) var(--s-4);
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2) var(--s-3);
+  width: min(560px, calc(100vw - 2 * var(--s-3))); padding: var(--s-3) var(--s-4);
   background: var(--surface); color: var(--text); border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--line), var(--shadow-md);
 }
-.room-paused__text p { margin: 2px 0 0; font-size: 14px; line-height: 1.5; color: var(--text-2); }
-.room-paused__text .room-paused__error { color: var(--danger); }
-.room-paused__hide { width: var(--h-lg); height: var(--h-lg); margin: calc(-1 * var(--s-1)) calc(-1 * var(--s-2)) 0 0; }
-.room-paused__go { grid-column: 1 / -1; }
-.room-paused--small { display: block; width: auto; min-height: 44px; padding: var(--s-2) var(--s-4); border: 0; border-radius: var(--r-pill); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.room-paused p { margin: 2px 0 0; font-size: 14px; line-height: 1.5; color: var(--text-2); }
 </style>

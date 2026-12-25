@@ -33,8 +33,10 @@ export interface RoomPort {
   stalled(on: boolean): void;
   /** 要不要跟卡片說這裡能開房；殼開始前才問。 */
   offered?(): boolean;
+  /** 重新載入平常的這一頁。 */
+  goSolo?(): void;
 }
-type PlatformFrame = { t: "takeover"; to: string } | { t: "room"; act: "end" } | { t: "room"; act: "remove"; to: string } | { t: "room"; act: "update"; set: { locked: boolean } };
+type PlatformFrame = { t: "room"; act: "end" } | { t: "room"; act: "remove"; to: string } | { t: "room"; act: "update"; set: { locked: boolean } };
 export interface RoomSocket extends RoomPort { hidden(hidden: boolean): void; stop(): void; ask(frame: PlatformFrame): Promise<void> }
 export interface RoomSocketDeps {
   pending: RoomPort["pending"]; link: RoomPort["link"]; panel: RoomPort["panel"];
@@ -78,8 +80,8 @@ export interface PlayRoomPage {
   link(code: string): string;
   /** 把網址換成在這間房裡（或不在任何一間），不重新載入。 */
   mark(code: string | null): void;
-  /** 整頁載入這間房的版本。 */
-  load(code: string): void;
+  /** 整頁載入這間房的版本；null 是平常的頁面。 */
+  load(code: string | null): void;
 }
 
 const KNOWN = new Set(["NOT_SUPPORTED", "INVALID_ARGS", "RATE_LIMITED", "NETWORK", "CONFLICT", "ROOM_UNAVAILABLE", "ROOM_FULL", "VERSION_MISMATCH", "NOT_ALLOWED"]);
@@ -202,6 +204,7 @@ export function createPlayRoom(gate: RoomGate) {
       pending: line.pending, link: line.link, panel: line.panel, post: line.post, next: line.next, stalled: line.stalled,
       // 還沒問到答案就先當沒有：寧可這次不出現，也不讓沒開放的人看到按了沒用的按鈕
       offered: () => gate.open() === true,
+      goSolo: () => at.load(null),
       async open(request, sink, admitted) {
         if (!(await gate.decided())) throw failure("NOT_SUPPORTED");
         wanted.value = true;
@@ -245,7 +248,6 @@ export function createPlayRoom(gate: RoomGate) {
     setLocked: (on: boolean) => ask({ t: "room", act: "update", set: { locked: on } }),
     remove: (memberId: string) => ask({ t: "room", act: "remove", to: memberId }),
     end: () => ask({ t: "room", act: "end" }),
-    takeover: (memberId: string) => ask({ t: "takeover", to: memberId }),
   };
 
   return {

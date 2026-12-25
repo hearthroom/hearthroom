@@ -1,6 +1,6 @@
 /**
  * 聯機房間的平台面板（任務 2026-12-25-mp-party-ui）：真的 session、真的請求層、假的 fetch 與假的房間宿主。
- *   - 遊戲停住時誰看得到什麼：規則跟房間的 takeover 一致，在線狀態不公開的房間不說房主在不在；
+ *   - 遊戲停住的提示只給旁觀的人看，玩家看不到；
  *   - 檢舉的「已收到」與「案件已在處理、沒有另外存」是兩種畫面；送不出去時留著選的原因與寫的字，重送用同一個編號；
  *   - 封鎖名單上從房間封鎖的人不露帳號；總開關關著時設定頁與「我的投訴」都不出現、也不打那些 API；
  *   - 卡片不能再玩：倒數照房間的時間算，切到背景再回來要對；沒有存檔的卡不提存檔；別的結束原因不說這句；
@@ -22,13 +22,13 @@ import RoomBlockList from "../src/components/room/RoomBlockList.vue";
 import RoomInvitePage from "../src/pages/RoomInvitePage.vue";
 import { setRoomsForTest } from "../src/lib/features";
 import { resetManagedAuthForTest } from "../src/lib/managed-auth";
-import { reportFailure, reportOperations, takeoverChoices, type RoomInvite, type RoomPanelHost, type RoomPanelMember, type RoomPanelState } from "../src/lib/rooms";
+import { reportFailure, reportOperations, type RoomInvite, type RoomPanelHost, type RoomPanelMember, type RoomPanelState } from "../src/lib/rooms";
 import { useSession } from "../src/lib/session";
 
 const member = (id: string, name: string, more: Partial<RoomPanelMember> = {}): RoomPanelMember => ({ id, name, avatarUrl: "", spectator: false, presence: "online", muted: false, ...more });
 const room = (self: string, more: Partial<RoomPanelState["info"]> = {}, members = [member("yu", "小羽"), member("kai", "阿凱"), member("mi", "米糰", { presence: "offline" }), member("chen", "老陳", { spectator: true })]): RoomPanelState => ({
   code: "K7WM2QHX4T", url: "https://sukisuki.ai/r/K7WM2QHX4T", cardName: "狼人殺", hasSaves: true, leadId: null, members,
-  info: { self, host: "yu", locked: false, presence: "everyone", leadPaused: false, leadSlipped: [], closingAt: null, ...more },
+  info: { self, host: "yu", locked: false, presence: "everyone", leadPaused: false, closingAt: null, ...more },
 });
 const hidden = (list: RoomPanelMember[], self: string) => list.map((m) => ({ ...m, presence: m.id === self ? m.presence : null }));
 
@@ -71,7 +71,7 @@ function fakeHost(state: RoomPanelState | null) {
   const calls: unknown[][] = [];
   const fail: Record<string, string> = {};
   const act = (name: string) => async (...args: unknown[]) => { calls.push([name, ...args]); if (fail[name]) throw Object.assign(new Error(fail[name]), { code: fail[name] }); };
-  return { host: Object.assign(host, { setLocked: act("setLocked"), remove: act("remove"), end: act("end"), takeover: act("takeover"), now: () => Date.now() + clock.skew }) as RoomPanelHost & { state: RoomPanelState | null }, calls, fail, clock };
+  return { host: Object.assign(host, { setLocked: act("setLocked"), remove: act("remove"), end: act("end"), now: () => Date.now() + clock.skew }) as RoomPanelHost & { state: RoomPanelState | null }, calls, fail, clock };
 }
 
 beforeEach(async () => {
@@ -92,63 +92,16 @@ afterEach(() => { app?.unmount(); app = null; document.body.innerHTML = ""; setR
 
 const packs = [{ id: "a", name: "雪山莊" }, { id: "b", name: "新身分包" }];
 
-describe("遊戲停住時誰能接手", () => {
-  const paused = { leadPaused: true, leadSlipped: ["yu"] };
-  it("房主能選在線、坐在位子上的人；離線與旁觀的不列", () => {
-    const c = takeoverChoices(room("yu", paused));
-    expect(c.others.map((m) => m.id)).toEqual(["kai"]);
-    expect(c).toMatchObject({ self: true, waitForHost: false });
-  });
-  it("剛停住的排後面", () => {
-    const c = takeoverChoices(room("yu", { leadPaused: true, leadSlipped: ["kai"] }, [member("yu", "小羽"), member("kai", "阿凱"), member("lan", "小蘭")]));
-    expect(c.others.map((m) => m.id)).toEqual(["lan", "kai"]);
-  });
-  it("其他人一直按得到「由我接手」：房主把頁面切走時名單仍是在線", () => {
-    expect(takeoverChoices(room("kai", paused))).toMatchObject({ self: true, others: [], waitForHost: true });
-  });
-  it("旁觀的人不能接手", () => expect(takeoverChoices(room("chen", paused)).self).toBe(false));
-  it("在線狀態不公開：房主與其他人看到的一樣，不說房主在不在", () => {
-    const list = room("yu").members as RoomPanelMember[];
-    const host = takeoverChoices(room("yu", { ...paused, presence: "lead" }, hidden(list, "yu")));
-    const other = takeoverChoices(room("kai", { ...paused, presence: "lead" }, hidden(list, "kai")));
-    expect(host).toEqual({ self: true, others: [], waitForHost: false });
-    expect(other).toEqual(host);
-  });
-
-  it("停住時自己出現，有人接手就收掉", async () => {
-    const { host, calls } = fakeHost(room("yu", paused));
+describe("遊戲停住", () => {
+  it("只有旁觀的人看得到，有人接手就收掉；玩家看不到，也沒有要選誰", async () => {
+    const { host } = fakeHost(room("chen", { leadPaused: true }));
     await mount(RoomPanels, { host });
-    expect(byId("room-paused")!.textContent).toContain("遊戲停住了");
-    await click("room-pick");
-    await click([...document.querySelectorAll<HTMLElement>(".room-row")].find((r) => r.textContent!.includes("阿凱"))!);
-    expect(calls).toEqual([["takeover", "kai"]]);
-    host.state = room("yu");
-    await flush();
+    expect(byId("room-paused")!.textContent).toContain("有玩家回來就會繼續");
+    expect(byId("room-paused")!.querySelector("button")).toBeNull();
+    host.state = room("chen"); await flush();
     expect(byId("room-paused")).toBeNull();
-    expect(byId("room-panel")).toBeNull();
-  });
-  it("選到的人頁面不在前面：留在原地，請人選別人", async () => {
-    const { host, fail } = fakeHost(room("yu", paused));
-    fail.takeover = "CONFLICT";
-    await mount(RoomPanels, { host });
-    await click("room-pick");
-    await click([...document.querySelectorAll<HTMLElement>(".room-row")].find((r) => r.textContent!.includes("阿凱"))!);
-    expect(text()).toContain("阿凱現在不在，請選別人");
-  });
-  it("房主其實還在：說明等房主選，按鈕還在", async () => {
-    const { host, fail } = fakeHost(room("kai", paused));
-    fail.takeover = "NOT_ALLOWED";
-    await mount(RoomPanels, { host });
-    await click("room-takeover-self");
-    expect(byId("room-paused")!.textContent).toContain("房主還在");
-    expect(byId("room-takeover-self")).not.toBeNull();
-  });
-  it("在線狀態不公開時，就算被拒絕也不提房主", async () => {
-    const { host, fail } = fakeHost(room("kai", { ...paused, presence: "lead" }));
-    fail.takeover = "NOT_ALLOWED";
-    await mount(RoomPanels, { host });
-    await click("room-takeover-self");
-    expect(byId("room-paused")!.textContent).not.toContain("房主");
+    host.state = room("kai", { leadPaused: true }); await flush();
+    expect(byId("room-paused")).toBeNull();
   });
 });
 
@@ -236,14 +189,11 @@ describe("卡片不能再玩，房間要結束了", () => {
     await flush();
     expect(text()).not.toContain("不能玩了");
   });
-  it("遊戲這時停住：兩條都在，還是能接手", async () => {
-    const { host, calls } = fakeHost(room("kai", { closingAt: Date.now() + 60_000, leadPaused: true, presence: "lead" }));
+  it("遊戲這時停住：兩條都在，但不說進度還在", async () => {
+    const { host } = fakeHost(room("chen", { closingAt: Date.now() + 60_000, leadPaused: true }));
     await mount(RoomPanels, { host });
     expect(byId("room-closing")).not.toBeNull();
-    // 房間快沒了，不能再說進度都還在
     expect(byId("room-paused")!.textContent).not.toContain("進度都還在");
-    await click("room-takeover-self");
-    expect(calls).toEqual([["takeover", "kai"]]);
   });
   it("倒數時沒有人進得來：不給連結，也不給重新開放或鎖房；房主還是能提早結束", async () => {
     const { host } = fakeHost({ ...closing("yu") });

@@ -22,7 +22,7 @@ beforeEach(() => {
 afterEach(() => { vi.unstubAllGlobals(); });
 
 function pass(code: string, version: string) { return { code, url: `wss://rooms.test/r/${code}`, ticket: "t", page: 1, version, card: "7" }; }
-const info = (code: string) => ({ code, self: "a", host: "a", locked: false, presence: "everyone", leadPaused: false, leadSlipped: [], closingAt: null });
+const info = (code: string) => ({ code, self: "a", host: "a", locked: false, presence: "everyone", leadPaused: false, closingAt: null });
 const sync = (code: string): RoomFrame => ({ t: "sync", now: Date.now() + 5_000, info: info(code), members: [], lead: { id: "a" } }) as unknown as RoomFrame;
 
 /** 跟真的一樣的順序：先要入場券，再離開原本那間（舊的收到結束），才接上新的。 */
@@ -48,11 +48,14 @@ const join = (code: string | null): RoomRequest => ({ join: { code, spectator: f
 
 describe("開房", () => {
   it("先列出擴充、玩家確認了才開；帶這一頁載的內容，成功後只換網址不重載", async () => {
-    const { room, open, page, panels, tell } = rig();
+    const { room, open, page, panels, tell, port } = rig();
     await open(create);
     expect(asked).toEqual([{ path: "/rooms/extensions?card=7", body: undefined }, { path: "/rooms", body: { card: "7", options: { capacity: 4 }, page: { roleId: "role", workshopHash: "h", assetVersion: 3 } } }]);
     expect(panels.confirmStart).toHaveBeenCalledWith(24, []);
     expect([page.mark.mock.calls, page.load.mock.calls.length]).toEqual([[[CODE]], 0]);
+    // 離開後舞台要一頁乾淨的：載入不帶房間的那一頁
+    port!.goSolo!();
+    expect(page.load.mock.calls).toEqual([[null]]);
     tell(sync(CODE));
     expect(room.host.state).toMatchObject({ code: CODE, url: `https://site.test/r/${CODE}`, cardName: "狼人殺", leadId: "a", hasSaves: false });
     expect(room.host.now() - Date.now()).toBeGreaterThan(4_000);
@@ -171,8 +174,8 @@ describe("什麼時候沒有房間", () => {
 
   it("面板上按的送到房間；頁面切到背景也會說", async () => {
     const { room, socket } = rig();
-    await room.host.setLocked(true); await room.host.remove("b"); await room.host.takeover("c"); await room.host.end();
-    expect(socket.ask.mock.calls).toEqual([[{ t: "room", act: "update", set: { locked: true } }], [{ t: "room", act: "remove", to: "b" }], [{ t: "takeover", to: "c" }], [{ t: "room", act: "end" }]]);
+    await room.host.setLocked(true); await room.host.remove("b"); await room.host.end();
+    expect(socket.ask.mock.calls).toEqual([[{ t: "room", act: "update", set: { locked: true } }], [{ t: "room", act: "remove", to: "b" }], [{ t: "room", act: "end" }]]);
     const before = socket.hidden.mock.calls.length;
     document.dispatchEvent(new Event("visibilitychange"));
     expect(socket.hidden.mock.calls).toHaveLength(before + 1);

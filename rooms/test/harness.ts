@@ -155,7 +155,6 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
       sdk: { room: api, on(event: RoomEventName, fn: never) { listeners.set(event, [...(listeners.get(event) ?? []), fn]); }, capabilities: () => ({ rooms: true }) } as LocalPerson["sdk"],
       panels,
       mute(others) { mutes.set(account, others.map((p) => keys.get(p.name)!)); waiting += 1; void stubOf(current.get(account)!).setMutes(account, mutes.get(account)!).finally(() => { waiting -= 1; touched(); }); },
-      takeover: (memberId) => socket.ask({ t: "takeover", to: memberId }),
       preview: (code) => stubOf(code).preview(account),
       disconnect() { networkUp = false; for (const ws of [...live]) ws.close(); },
       connect() { networkUp = true; touched(); },

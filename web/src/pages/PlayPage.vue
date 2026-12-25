@@ -484,7 +484,8 @@ onMounted(() => {
           roleId: resolved.roleId, number: resolved.number, cardName: at?.name || displayName(resolved.card?.name ?? "", locale.value),
           room: at && roomCode ? { code: roomCode, version: at.version, invited: window.history.state?.roomInvite === roomCode } : null,
           token: accessToken, link: (code) => siteUrl(`/r/${code}`), mark: (code) => { void markRoom(code); },
-          load: (code) => location.assign(router.resolve({ path: route.path, query: { room: code } }).href),
+          // 回到平常的頁面用取代的：按上一頁不會又回到那間已經離開的房間
+          load: (code) => location[code ? "assign" : "replace"](router.resolve({ path: route.path, query: { room: code ?? undefined } }).href),
         });
       }
       const stage = await ensureStage({ app, router, session, provider, accessToken, player,
