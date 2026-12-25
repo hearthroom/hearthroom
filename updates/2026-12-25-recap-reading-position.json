@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "整理劇情時往上翻前文，畫面不會再跳回最新訊息。",
+    "zh-Hans": "整理剧情时往上翻前文，画面不会再跳回最新消息。",
+    "en": "Scrolling up while the story is being summarized no longer jumps you back to the latest message.",
+    "ja": "ストーリーの整理中に前の会話を読み返しても、最新メッセージに戻されなくなりました。",
+    "ko": "스토리를 정리하는 동안 이전 대화를 올려 봐도 더 이상 최신 메시지로 돌아가지 않아요."
+  }
+}
