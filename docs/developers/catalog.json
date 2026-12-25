@@ -2972,5 +2972,14 @@
   "d2cfe1e04179f": "`true` when a running rebuild has made no progress for an extended period. The server keeps trying; no retry call is needed. When `memoryDelayed` is also present, use this one. Absent otherwise.",
   "defcf70a3ff43": "Whether the retry route can continue a stopped rebuild. Present only when `status` is `memory_failed`. Read it from the single-import route; the list route does not check and always returns `false`.",
   "d9f8147cfcf5f": "Credits held before a stopped rebuild continues. Present only on the single-import route, when `status` is `memory_failed` and the rebuild is not free.",
-  "d71e635dac511": "`true` when the rebuild finished but part of the conversation has no memory notes. All messages were still imported. Absent otherwise."
+  "d71e635dac511": "`true` when the rebuild finished but part of the conversation has no memory notes. All messages were still imported. Absent otherwise.",
+  "d82ab4eb936a6": "Optional; present only after a successful save when the card names models that have left the catalog. The save is stored either way, and the card's model values are not changed.",
+  "d2f4473d9eb02": "Models the saved card names that have left the catalog, and what happens now for a player who opens the card for the first time and has not chosen a model. People already playing may keep the model they had.",
+  "d4f39620799c0": "The card context this notice is about. Absent for the main chat.",
+  "da5a60a019a48": "The context's name. Absent for the main chat.",
+  "ddff860591b02": "Listed values whose model is withdrawn.",
+  "d8cfaae49d565": "Listed values the catalog does not have: withdrawn, or misspelled.",
+  "dc53ef80509ea": "`model`: runs on `next`. `player_default`: the player's default model, or the platform's when none is set. `main_chat`: the context follows the main chat's model. `unavailable`: the context has no model it can run on until its model is changed or removed.",
+  "dc377c13e4e29": "Present when `outcome` is `model`.",
+  "d0c587c7c9029": "Name in the request's `language`, else the default name."
 }

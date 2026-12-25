@@ -1,0 +1,12 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "draft": true,
+  "title": {
+    "zh-Hant": "卡片指定的模型下架後，修改其他內容現在可以正常儲存。",
+    "zh-Hans": "卡片指定的模型下架后，修改其他内容现在可以正常保存。",
+    "en": "You can now save other edits to a card even after the model it specifies is retired.",
+    "ja": "カードの指定モデルが終了しても、ほかの内容を保存できるようになりました。",
+    "ko": "카드에 지정한 모델이 종료돼도 이제 다른 내용을 수정해 저장할 수 있어요."
+  }
+}
