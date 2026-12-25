@@ -11,7 +11,7 @@ import { ApiError } from "./api";
 import { communityRequest } from "./community";
 import { roomsDecided, roomsOpen, roomsPending } from "./features";
 import type { RoomPass } from "./room-invite";
-import type { RoomExtension, RoomPanelHost, RoomPanelInfo, RoomPanelMember, RoomPanelName, RoomPanelState } from "./rooms";
+import type { RoomPanelHost, RoomPanelInfo, RoomPanelMember, RoomPanelName, RoomPanelState } from "./rooms";
 
 // ---- 舞台那一側的型別（上游 common/room.ts、room-socket.ts），只寫這裡用得到的 ----
 export type RoomFrame =
@@ -61,7 +61,6 @@ export function roomCodeOf(raw: unknown): string | null {
 /** 平台面板露出來的方法（RoomPanels.vue）。 */
 export interface RoomPanelsRef {
   open(panel: RoomPanelName, memberId?: string | null): boolean;
-  confirmStart(extensions?: readonly RoomExtension[]): Promise<boolean>;
   showRestricted(until: number): void;
   showWithdrawn(): void;
 }
@@ -205,10 +204,8 @@ export function createPlayRoom(gate: RoomGate) {
       async open(request, sink, admitted) {
         if (!(await gate.decided())) throw failure("NOT_SUPPORTED");
         wanted.value = true;
-        if ("create" in request) {
-          const { extensions } = await call<{ extensions: RoomExtension[] }>(`/rooms/extensions?card=${encodeURIComponent(at.number)}`);
-          if (!(await (await panel()).confirmStart(extensions))) throw failure("UNAUTHORIZED");
-        }
+        // 沒有面板就邀不了人：載不下來時不開一間沒人進得來的房
+        if ("create" in request) await panel();
         const mine = (opens += 1);
         let left = false;
         try {

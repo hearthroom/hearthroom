@@ -919,46 +919,6 @@ async function resolveCardForNewRoom(
 }
 
 /**
- * 供開房前確認畫面（`confirmStart(extensions)`）讀取「房主當下啟用的擴充清單」。
- */
-export async function previewHostRoomExtensions(
-  env: Env,
-  input: { cardRef: string; provider?: ProviderId; hostAuthorization?: string; viewerAllowAdult: boolean; viewerCountryRegion?: string | null },
-): Promise<{ roleId: string; extensions: RoomExtensionSummary[] }> {
-  const provider = input.provider ?? DEFAULT_PROVIDER;
-  const { pinnedRoleId } = await resolveCardForNewRoom(
-    env,
-    input.cardRef,
-    provider,
-    input.viewerAllowAdult,
-    input.viewerCountryRegion,
-  );
-  if (!input.hostAuthorization) {
-    return { roleId: pinnedRoleId, extensions: [] };
-  }
-  const base = openApiBaseOf(env, provider);
-  const selectionUrl = `${base}/open/v1/workshop/selection?roleId=${encodeURIComponent(pinnedRoleId)}`;
-  const res = await fetch(selectionUrl, {
-    headers: serverUpstreamHeaders(env, selectionUrl, { authorization: input.hostAuthorization }),
-    redirect: "manual",
-    signal: AbortSignal.timeout(10_000),
-  });
-  if (res.status === 404) {
-    await res.body?.cancel().catch(() => {});
-    return { roleId: pinnedRoleId, extensions: [] };
-  }
-  if (!res.ok) {
-    await res.body?.cancel().catch(() => {});
-    throw new HttpError(503, "room_snapshot_unavailable");
-  }
-  const active = extractActiveSelectionItems(await res.json());
-  return {
-    roleId: pinnedRoleId,
-    extensions: active.map((item) => ({ id: item.workshopId, name: item.name })),
-  };
-}
-
-/**
  * 建房（含再來一局 `next()` 開新房）時鎖定目前這一版卡片與房主當下啟用的擴充組合，
  * 寫入內容雜湊去重快照（R2）與房間引用列（D1，鍵為 roomId）。
  * - 房主擴充組合由主站用 hostAuthorization 直接向 Provider 讀，絕不收頁面自報清單。

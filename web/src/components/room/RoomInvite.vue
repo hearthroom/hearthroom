@@ -1,12 +1,28 @@
 <script setup lang="ts">
-/** 邀請朋友：QR Code、連結、系統分享。房間鎖著時連結沒有用，先給重新開放的按鈕（只有房主按得到）。 */
+/** 邀請朋友：QR Code、連結、系統分享，以及這間房用到的擴充。房間鎖著時連結沒有用，先給重新開放的按鈕（只有房主按得到）。 */
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { shareQr } from "@/lib/play-share";
+import { roomInvite } from "@/lib/room-invite";
+import type { RoomExtension } from "@/lib/rooms";
+import { useSession } from "@/lib/session";
+import RoomExtensions from "./RoomExtensions.vue";
 
-const props = defineProps<{ url: string | null; cardName: string; locked: boolean; canUnlock: boolean; busy: boolean }>();
+const props = defineProps<{ code: string; url: string | null; cardName: string; locked: boolean; canUnlock: boolean; busy: boolean }>();
 const emit = defineEmits<{ unlock: [] }>();
 const { t } = useI18n();
+const session = useSession();
+
+/** 朋友會問用了什麼才看得到；讀不到就不出現這一行。 */
+const extensions = ref<readonly RoomExtension[]>([]);
+watch(() => props.code, async (code) => {
+  extensions.value = [];
+  try {
+    const token = await session.accessToken();
+    const found = token ? await roomInvite(code, token) : null;
+    if (code === props.code && found?.kind === "open") extensions.value = found.extensions ?? [];
+  } catch { /* 邀請照樣能用 */ }
+}, { immediate: true });
 
 const qr = ref<{ size: number; path: string } | null>(null);
 watch(() => props.url, async (url) => {
@@ -56,6 +72,7 @@ function share() {
     </div>
     <p v-if="copyFailed" class="notice" role="alert">{{ $t("rooms.invite.copyFailed") }}</p>
     <button v-if="canShare" type="button" class="btn btn--lg" data-testid="room-share" @click="share">{{ $t("rooms.invite.share") }}</button>
+    <RoomExtensions :items="extensions" />
   </template>
 </template>
 

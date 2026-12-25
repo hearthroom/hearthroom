@@ -94,7 +94,7 @@ export const GAME_API = /^\/v1\/(?:me\/cards\/[^/]+\/game-review|game-tags|cards
 export const EVENT_API = /^\/v1\/(?:card-events|me\/card-events|review\/card-events)(?:\/|$)/;
 
 /** 聯機房間玩家介面（開房、邀請、進房、去下一間、封鎖、檢舉、近期房間）：受總開關 rooms 保護，預設關；站方審核與到期清理不受限。 */
-export const ROOM_API = /^\/v1\/(?:me\/(?:blocks|room-reports|recent-rooms)|rooms(?:\/extensions|\/[^/]+\/(?:reports|invite|enter|next|card))?)(?:\/|$)/;
+export const ROOM_API = /^\/v1\/(?:me\/(?:blocks|room-reports|recent-rooms)|rooms(?:\/[^/]+\/(?:reports|invite|enter|next|card))?)(?:\/|$)/;
 
 /** 房間邀請頁。網址就是邀請碼，不讓搜尋引擎收。 */
 export const ROOM_INVITE_PATH = /^(?:\/(?:zh-Hant|zh-Hans|en|ja|ko))?\/r\/[^/]+\/?$/;

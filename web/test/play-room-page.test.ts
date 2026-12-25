@@ -110,7 +110,7 @@ it("格式不對的碼當沒有；房間以外的模式不理它", async () => {
 it("開房後網址記著房間，房間結束就拿掉；兩次舞台都不重掛", async () => {
   await mount("/play/7");
   vi.stubGlobal("fetch", async (input: any) => new Response(JSON.stringify(String(input).includes("/extensions") ? { extensions: [] } : { code: CODE, url: "wss://x", ticket: "t", page: 1, version: "v1", card: "7" }), { headers: { "Content-Type": "application/json" } }));
-  playRoom.setPanels({ open: () => true, confirmStart: async () => true, showRestricted() {}, showWithdrawn() {} });
+  playRoom.setPanels({ open: () => true, showRestricted() {}, showWithdrawn() {} });
   await line()!.open({ create: {} }, { frame() {}, connection() {} } as any, async () => {});
   await settle();
   expect(router.currentRoute.value.fullPath).toBe(`/play/7?room=${CODE}`);
