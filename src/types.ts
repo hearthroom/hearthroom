@@ -137,7 +137,7 @@ export type Env = Omit<Cloudflare.Env, "EVENTS" | "ROOMS" | "ROOM_SNAPSHOTS" | "
   ROOM_ENTRY_LIMIT?: RateLimit;
   /** "on"：進頁讀存檔時附上每一格的版本，頁面才會讓卡片附條件存檔；其他值一律不附。 */
   CARD_SAVE_VERSIONS?: string;
-  /** "on"：進頁讀存檔時附上補送要用的版本，頁面才會記下、補送離頁沒送完的存檔；其他值一律不附。 */
+  /** "on"：進頁讀存檔時附上補送要用的版本，頁面才會記下、補送離頁沒送完的存檔；"test"：只給測試帳號；其他值一律不附。 */
   CARD_SAVE_REPLAY?: string;
   /** Hearthroom 在 Harbor 的固定 OAuth 客戶端（公開識別，非密鑰）；設了就不再動態註冊。 */
   ARKOLINK_CLIENT_ID?: string;

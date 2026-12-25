@@ -6,6 +6,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { beforeEach, describe, expect, it } from "vitest";
 import { BEACON_DETAILS, BEACON_EVENTS } from "../src/analytics";
 import worker from "../src/index";
+import { upstream } from "../src/upstream";
 import { replaySaves, type ReplayItem } from "../src/save-replay";
 import { checkedSave, putSave, removeSave, saveSnapshot, type SaveVersion } from "../src/saves";
 import { bearer, envWithAssets, identities, resetDb } from "./helpers";
@@ -134,6 +135,13 @@ describe("網站路徑", () => {
     expect((await call("GET", "", undefined, envWithAssets())).body).toEqual({ saves: { a: 1 } });
     const { body } = await call("GET", "");
     expect(body).toEqual({ saves: { a: 1 }, replay: { owner: expect.stringMatching(/^[0-9a-f]{16}$/), card: "card:100090", versions: { a: "page-made-version-1" } } });
+  });
+
+  it("只給測試帳號的檔位：測試帳號讀得到補送要用的版本，一般玩家跟關著一樣", async () => {
+    const trial = { ...envWithAssets(), CARD_SAVE_REPLAY: "test" };
+    expect((await call("GET", "", undefined, trial)).body).toEqual({ saves: {} });
+    upstream.fetchMe = async () => ({ accountNumId: 80001, accountClass: "test", testState: "active", testGeneration: 1 });
+    expect((await call("GET", "", undefined, trial)).body.replay).toMatchObject({ card: "card:100090", versions: {} });
   });
 
   it("補成、不符、放不下：狀態碼與內容", async () => {

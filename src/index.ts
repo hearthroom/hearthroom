@@ -2339,10 +2339,11 @@ app.get("/v1/me/cards/:roleId/saves", async (c) => {
   const member = await requireMember(c);
   const memberId = await saveMemberId(c.env.DB, member);
   const { card, snapshot: { saves, versions } } = await openSaves(c.env.DB, memberId, c.req.param("roleId"));
+  const replayOn = c.env.CARD_SAVE_REPLAY === "on" || (c.env.CARD_SAVE_REPLAY === "test" && member.accountClass === "test");
   return c.json({
     saves,
     ...(c.env.CARD_SAVE_VERSIONS === "on" || c.req.query("fresh") === "1" ? { versions } : {}),
-    ...(c.env.CARD_SAVE_REPLAY === "on" && c.req.query("fresh") !== "1" ? { replay: await replayBase(memberId, card, versions) } : {}),
+    ...(replayOn && c.req.query("fresh") !== "1" ? { replay: await replayBase(memberId, card, versions) } : {}),
   }, 200, { "Cache-Control": "no-store" });
 });
 
