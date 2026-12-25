@@ -3702,6 +3702,7 @@
   "privacy.rooms.title": "Chat in multiplayer rooms",
   "privacy.rooms.p1": "Chat is deleted {hours} hours after a room closes, including messages that disappear on their own.",
   "privacy.rooms.p2": "Reported parts are kept until the report is resolved, then deleted.",
+  "privacy.rooms.p3": "Content the AI uses to write its replies is deleted about 10 minutes after the room ends, or within a day at the latest. AI replies that appear in the chat are deleted along with it. Credit history is kept.",
   "chat.balanceBelowEstimate": "Your {have} available credits are below this turn’s estimated maximum.",
   "credits.recovery.estimate": "Estimated: {min}–{max} credits",
   "credits.recovery.available": "Available: {have} credits",

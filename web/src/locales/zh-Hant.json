@@ -3702,6 +3702,7 @@
   "privacy.rooms.title": "多人房間的聊天內容",
   "privacy.rooms.p1": "房間結束 {hours} 小時後，聊天內容就會刪除，包括會自動消失的訊息。",
   "privacy.rooms.p2": "被檢舉的部分會保留到檢舉處理完，之後就會刪除。",
+  "privacy.rooms.p3": "AI 回覆時使用的內容，會在房間結束約 10 分鐘後刪除，最長一天。已經出現在聊天裡的 AI 回覆，和聊天內容一起刪除。積分記錄會保留。",
   "chat.balanceBelowEstimate": "目前可用 {have} 積分，低於本輪預估上限。",
   "credits.recovery.estimate": "本輪預估 {min}–{max} 積分",
   "credits.recovery.available": "目前可用 {have} 積分",

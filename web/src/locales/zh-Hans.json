@@ -3702,6 +3702,7 @@
   "privacy.rooms.title": "多人房间的聊天内容",
   "privacy.rooms.p1": "房间结束 {hours} 小时后，聊天内容就会删除，包括会自动消失的消息。",
   "privacy.rooms.p2": "被举报的部分会保留到举报处理完，之后就会删除。",
+  "privacy.rooms.p3": "AI 回复时使用的内容，会在房间结束约 10 分钟后删除，最长一天。已经出现在聊天里的 AI 回复，和聊天内容一起删除。积分记录会保留。",
   "chat.balanceBelowEstimate": "当前可用 {have} 积分，低于本轮预计上限。",
   "credits.recovery.estimate": "本轮预计 {min}–{max} 积分",
   "credits.recovery.available": "当前可用 {have} 积分",
