@@ -34,8 +34,12 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname === "/dev/stats") return Response.json(counters.get(env.ROOMS.idFromName(url.searchParams.get("code") ?? "").toString()) ?? blank());
-    if (url.pathname !== "/dev/enter") return rooms.fetch(request as never, env);
-    const body = await request.json<{ account: string; name: string; version?: string; create?: unknown; code?: string; spectator?: boolean; resume?: number; mutes?: string[] }>();
+    if (url.pathname !== "/dev/enter" && url.pathname !== "/dev/next") return rooms.fetch(request as never, env);
+    const body = await request.json<{ account: string; name: string; version?: string; create?: unknown; code?: string; spectator?: boolean; resume?: number; mutes?: string[]; options?: unknown }>();
+    if (url.pathname === "/dev/next") {
+      const made = await env.ROOMS.get(env.ROOMS.idFromName(body.code ?? "")).next(body.version ?? "1", { accountKey: body.account, name: body.name, avatarUrl: "", mutes: body.mutes }, body.options ?? null);
+      return Response.json(made, { status: made.ok ? 200 : 409 });
+    }
     const code = body.create ? newRoomCode() : body.code ?? "";
     const enter: EnterRequest = body.create ? { create: roomCreateArgs(body.create) } : { join: { spectator: !!body.spectator, resume: body.resume } };
     const result = await env.ROOMS.get(env.ROOMS.idFromName(code)).enter(code, body.version ?? "1", { accountKey: body.account, name: body.name, avatarUrl: "", mutes: body.mutes }, enter);

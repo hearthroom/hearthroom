@@ -13,6 +13,16 @@ class_name = "Room"
 tag = "v1"
 new_sqlite_classes = ["Room"]
 
+# 能不能開新房間（含再來一局）。改了要重新部署這個 Worker 才生效；進行中的房間照常玩完。
+# 平常要開關用主站的功能開關，這個是主站以外的第二道。
+[vars]
+ROOMS_OPEN = "off"
+
+# 只記事件名與結果：進房、續連、再來一局、房間出錯。
+[[analytics_engine_datasets]]
+binding = "ROOM_EVENTS"
+dataset = "hearthroom_rooms"
+
 [observability]
 enabled = true
 redact_query_string = true

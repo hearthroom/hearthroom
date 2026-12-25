@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import { basename } from "node:path";
 import { cloudflareTest, readD1Migrations } from "@cloudflare/vitest-pool-workers";
 import { type Request, Response } from "miniflare";
@@ -29,6 +30,9 @@ const serialD1 = [
   "test/game-review.test.ts",
   "test/workshop-outbox-cron.test.ts",
 ];
+
+// 房間服務跟卡片畫布共用同一份規則（stage 子模組）。公開 CI 沒有 stage 原始碼，那裡跑不了。
+const roomTests = existsSync("./stage/src/common/room-engine.ts") ? ["./rooms/vitest.config.ts"] : [];
 
 export default defineConfig({
   plugins: [
@@ -93,7 +97,10 @@ export default defineConfig({
         extends: true as const,
         test: { name: basename(file, ".test.ts"), include: [file], sequence: { groupOrder: index + 1 } },
       })),
+      ...roomTests,
     ],
+    // 房間服務有一條測試會真的重置物件，執行環境一定會把原因再往外丟一次。只能在最外層設，所以認完整的那一句
+    onUnhandledError: (error) => (error.message === "room state could not be saved" ? false : undefined),
     setupFiles: ["./test/apply-migrations.ts", "./test/no-network.ts"],
     // 私倉 Linux runner 的跨路由與排名維護整合測試曾超過 5 秒。
     ...(process.env.HEARTHROOM_PRIVATE_RELEASE_TESTS === "1" ? { testTimeout: 15_000 } : {}),

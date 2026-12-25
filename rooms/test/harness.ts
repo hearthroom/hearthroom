@@ -20,6 +20,8 @@ function socketClass(up: () => boolean, live: Set<{ close(): void }>, touched: (
     private done = false;
     constructor(url: string, protocols: string[]) {
       void (async () => {
+        // 真的 WebSocket 不會在建構途中就回報結果
+        await Promise.resolve();
         const res = up() ? await SELF.fetch(url.replace(/^ws/, "http"), { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": protocols.join(", ") } }) : null;
         if (!res?.webSocket) return this.finish(1006);
         this.ws = res.webSocket;
@@ -29,7 +31,7 @@ function socketClass(up: () => boolean, live: Set<{ close(): void }>, touched: (
         this.ws.accept(); touched(); this.onopen?.();
       })();
     }
-    private finish(code: number) { if (this.done) return; this.done = true; this.readyState = 3; live.delete(this); touched(); this.onclose?.({ code }); }
+    private finish(code: number) { if (this.done) return; this.done = true; this.readyState = 3; live.delete(this); /* 斷網時一直重撥不算有動靜 */ if (this.ws) touched(); this.onclose?.({ code }); }
     send(data: string) { touched(); this.ws!.send(data); }
     close() { try { this.ws?.close(1000); } catch { /* 已經關了 */ } this.finish(1000); }
   } satisfies RoomWebSocketClass;
@@ -38,11 +40,12 @@ function socketClass(up: () => boolean, live: Set<{ close(): void }>, touched: (
 const stops: Array<() => void> = [];
 /** 這條測試開過的房間。 */
 const used = new Set<string>();
-export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<LocalRooms, "person"> {
+export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<LocalRooms, "person"> & { /** 這個人連不連得到主站；房間服務不受影響。 */ site(name: string, up: boolean): void } {
   const codes = new Set<string>();
   const current = new Map<string, string>();
   const mutes = new Map<string, string[]>();
   const keys = new Map<string, string>();
+  const sites = new Map<string, (up: boolean) => void>();
   let last = Date.now();
   const real = performance.now.bind(performance);
   let quietFrom = real();
@@ -53,7 +56,7 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
   const person = (name: string, account: string, opts: LocalPersonOptions): LocalPerson => {
     keys.set(name, account);
     const panels: LocalPerson["panels"] = [];
-    let networkUp = true, gone = false, reconnecting = false;
+    let networkUp = true, siteUp = true, gone = false, reconnecting = false;
     const live = new Set<{ close(): void }>();
     const listeners = new Map<string, Array<(p: never) => void>>();
     const socket = createRoomSocket({
@@ -61,9 +64,20 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
       link: (code) => `https://local.test/play?room=${code}`,
       panel: (panel, memberId) => { panels.push({ panel, memberId }); return true; },
       retryMs: [3],
+      async next(code, options) {
+        if (!networkUp || !siteUp) throw roomError("NETWORK");
+        waiting += 1;
+        try {
+          const res = await SELF.fetch("http://rooms.test/dev/next", { method: "POST", body: JSON.stringify({ account, name, version: opts.version, mutes: mutes.get(account), code, options }) });
+          const body = await res.json<{ code: string; data?: Record<string, unknown> }>();
+          if (res.status !== 200) throw roomError(body.code as never, undefined, body.data);
+          codes.add(body.code); used.add(body.code);
+          return { code: body.code };
+        } finally { waiting -= 1; touched(); }
+      },
       WebSocket: socketClass(() => networkUp, live, touched),
       async enter(request, resume) {
-        if (!networkUp) throw roomError("NETWORK");
+        if (!networkUp || !siteUp) throw roomError("NETWORK");
         waiting += 1;
         try {
           const target = "create" in request ? undefined : request.join.code ?? opts.invite ?? current.get(account) ?? "AAAAAAAAAA";
@@ -76,11 +90,13 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
       },
     });
     stops.push(() => socket.stop());
+    sites.set(name, (up) => { siteUp = up; });
     const port = { ...socket, close() { reconnecting = false; socket.close(); }, open: (request: Parameters<typeof socket.open>[0], sink: Parameters<typeof socket.open>[1], admitted: () => Promise<void>) => {
       let joined: string | undefined;
       return socket.open(request, {
-        frame: (f) => { if (f.t === "end") { reconnecting = false; if (current.get(account) === joined) current.delete(account); } touched(); sink.frame(f); },
-        connection: (state) => { reconnecting = state === "reconnecting"; touched(); sink.connection(state); },
+        frame: (f) => { if (f.t === "sync") reconnecting = false; if (f.t === "end") { reconnecting = false; if (current.get(account) === joined) current.delete(account); } touched(); sink.frame(f); },
+        // 連上了還要等到整間的內容才算接好：電腦忙的時候中間會隔很久
+        connection: (state) => { reconnecting = state !== "replaced"; touched(); sink.connection(state); },
       }, async () => { joined = current.get(account); await admitted(); });
     } };
     const api = createRoomApi(port, (event, payload) => { if (!gone) for (const fn of listeners.get(event) ?? []) (fn as (p: unknown) => void)(payload); });
@@ -90,6 +106,7 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
       sdk: { room: api, on(event: RoomEventName, fn: never) { listeners.set(event, [...(listeners.get(event) ?? []), fn]); }, capabilities: () => ({ rooms: true }) } as LocalPerson["sdk"],
       panels,
       mute(others) { mutes.set(account, others.map((p) => keys.get(p.name)!)); waiting += 1; void stubOf(current.get(account)!).setMutes(account, mutes.get(account)!).finally(() => { waiting -= 1; touched(); }); },
+      takeover: (memberId) => socket.takeover(memberId),
       preview: (code) => stubOf(code).preview(account),
       disconnect() { networkUp = false; for (const ws of [...live]) ws.close(); },
       connect() { networkUp = true; touched(); },
@@ -105,6 +122,7 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
     if (evict) for (const code of codes) await evictDurableObject(stubOf(code)).catch(() => {});
   };
   return {
+    site: (name, up) => sites.get(name)!(up),
     person: (name, opts = {}) => person(name, `account-${++people}-${name}`, { ...opts }),
     settle,
     async advance(ms) {

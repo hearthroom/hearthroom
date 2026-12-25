@@ -2,7 +2,7 @@
 import { createRoomApi, roomError } from "../../stage/src/common/room";
 import { createRoomSocket } from "../../stage/src/common/room-socket";
 const socket = createRoomSocket({
-  pending: () => null, link: () => null, panel: () => false,
+  pending: () => null, link: () => null, panel: () => false, next: async () => { throw new Error("not measured"); },
   async enter(request, resume) {
     const res = await fetch("/dev/enter", { method: "POST", body: JSON.stringify({ account: "chrome", name: "chrome", resume, ..."create" in request ? { create: request.create } : { code: request.join.code } }) }).catch(() => { throw roomError("NETWORK"); });
     const body = await res.json();

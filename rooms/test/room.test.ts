@@ -39,6 +39,125 @@ it("假的、過期的、別間的入場券在門口就擋掉，不會叫醒房�
   expect(asked).toBe(0);
 });
 
+describe("續連憑證", () => {
+  const post = async <T,>(path: string, body: object) => (await SELF.fetch(`http://rooms.test/dev/${path}`, { method: "POST", body: JSON.stringify(body) })).json<T>();
+  const start = async () => {
+    const made = await post<RoomTicket>("enter", { account: "a", name: "A", create: { capacity: 3 } });
+    const dial = async (ticket: string, url = made.url) => {
+      const res = await SELF.fetch(url.replace(/^ws/, "http"), { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": `room.v1, ${ticket}` } });
+      if (!res.webSocket) return { status: res.status, frames: [] as Array<{ t: string; ticket?: string }>, ws: null, code: 0, resume: "" };
+      const at = { status: res.status, frames: [] as Array<{ t: string; ticket?: string; reason?: string }>, ws: res.webSocket, code: 0, resume: "" };
+      at.ws.addEventListener("message", (e) => { const f = JSON.parse(String(e.data)); at.frames.push(f); if (f.t === "resume") at.resume = f.ticket; });
+      at.ws.addEventListener("close", (e) => { at.code = e.code; });
+      at.ws.accept(); await wait(20);
+      return at;
+    };
+    const say = async (at: { ws: WebSocket | null }, frame: object) => { at.ws!.send(JSON.stringify(frame)); await wait(20); };
+    /** 頁面收到憑證後會說自己在前景。 */
+    const greet = async (at: { ws: WebSocket | null }) => { await say(at, { t: "hello", since: 0 }); await say(at, { t: "page", hidden: false }); };
+    const saved = () => runInDurableObject(stubOf(made.code), (_o, state) => state.storage.sql.exec<{ ticket: string }>("SELECT ticket FROM tickets").toArray().map((r) => r.ticket));
+    return { made, dial, say, greet, saved };
+  };
+
+  it("主站停掉也接得回，房間休眠過也一樣；內容一則不少", async () => {
+    const rooms = harness();
+    const [a, b] = [rooms.person("A"), rooms.person("B")];
+    const { code } = await a.sdk.room.create({ capacity: 2 });
+    await b.sdk.room.join({ code }); await rooms.settle();
+    rooms.site("B", false);
+    for (const text of ["one", "two", "three"]) {
+      b.disconnect(); await wait(20);
+      await a.sdk.room.send({ text }); await wait(20);
+      await evictDurableObject(stubOf(code));
+      b.connect(); await rooms.settle();
+      expect(b.sdk.room.connection()).toBe("online");
+    }
+    expect((await b.sdk.room.messages()).items.map((m) => m.text)).toEqual(["one", "two", "three"]);
+  });
+
+  it("用一次換一張；新的還沒收到之前，剛用的那張還能用；一個人最多留兩張", async () => {
+    const { made, dial, greet, saved } = await start();
+    const one = await dial(made.ticket); await greet(one);
+    expect(one.resume).not.toBe("");
+    // 接上了，但頁面還沒說收到新的就又斷
+    const lost = await dial(one.resume); lost.ws!.close(); await wait(20);
+    const two = await dial(one.resume);
+    expect([lost.status, two.status, (await saved()).length]).toEqual([101, 101, 2]);
+    expect(new Set([one.resume, lost.resume, two.resume]).size).toBe(3);
+    await greet(two);
+    expect(await saved()).toEqual([two.resume]);
+    for (const old of [made.ticket, one.resume, lost.resume]) expect((await dial(old)).status).toBe(404);
+  });
+
+  it("偽造的、別間的、過期的、被移出或離開的人、房間結束後，都進不去", async () => {
+    const { made, dial, greet, say } = await start();
+    const host = await dial(made.ticket); await greet(host);
+    const join = async (account: string) => { const at = await dial((await post<RoomTicket>("enter", { account, name: account, code: made.code })).ticket); await greet(at); return at; };
+    const other = await start(); const far = await other.dial(other.made.ticket);
+    const [exp, nonce, sig] = host.resume.split(".");
+    for (const bad of [far.resume, `${(parseInt(exp, 36) + 60_000).toString(36)}.${nonce}.${sig}`, `${exp}.${"0".repeat(32)}.${sig}`]) expect((await dial(bad)).status).toBe(404);
+    const [b, c] = [await join("b"), await join("c")];
+    const [, bId] = await runInDurableObject(stubOf(made.code), (_o, state) => state.storage.sql.exec<{ json: string }>("SELECT json FROM members").toArray().map((r) => JSON.parse(r.json) as { id: string; joinedAt: number }).sort((x, y) => x.joinedAt - y.joinedAt).map((m) => m.id));
+    await say(host, { t: "room", id: "x1", act: "remove", to: bId });
+    await say(c, { t: "room", id: "x2", act: "leave" });
+    expect([b.code, c.code]).toEqual([4002, 4002]);
+    expect([(await dial(b.resume)).status, (await dial(c.resume)).status]).toEqual([404, 404]);
+    await say(host, { t: "room", id: "x3", act: "end" });
+    expect((await dial(host.resume)).status).toBe(404);
+    vi.setSystemTime(Date.now() + 25 * 3_600_000);
+    expect((await dial(far.resume, other.made.url)).status).toBe(404);
+  });
+
+  it("舊視窗的憑證擠不掉新視窗；一直換的人會被擋下", async () => {
+    const { made, dial, greet } = await start();
+    const old = await dial(made.ticket); await greet(old);
+    const fresh = await dial((await post<RoomTicket>("enter", { account: "a", name: "A", code: made.code })).ticket); await greet(fresh);
+    expect([old.code, (await dial(old.resume)).status, fresh.code]).toEqual([4001, 404, 0]);
+    let at = fresh; let ok = 0;
+    for (let i = 0; i < 30; i += 1) { const next = await dial(at.resume); if (next.status !== 101) break; ok += 1; at = next; }
+    expect(ok).toBeGreaterThan(2);
+    expect(ok).toBeLessThan(20);
+  });
+});
+
+it("開關關掉：開不了新房間與下一間；原本的房間照玩、還能加入，已經開好的下一間照樣去得了", async () => {
+  const rooms = harness();
+  const [a, b, c, d] = ["A", "B", "C", "D"].map((n) => rooms.person(n));
+  const { code } = await a.sdk.room.create({ capacity: 3 });
+  const other = await c.sdk.room.create({ capacity: 3 });
+  await d.sdk.room.join({ code: other.code });
+  const { code: ready } = await c.sdk.room.next(); await rooms.settle();
+  const off = (at: string) => runInDurableObject(stubOf(at), (o) => { Object.defineProperty(o, "open", { value: false }); });
+  for (const at of [code, other.code, "DDDDDDDDDD"]) await off(at);
+  expect(await stubOf("DDDDDDDDDD").enter("DDDDDDDDDD", "1", { accountKey: "x", name: "X", avatarUrl: "" }, { create: roomCreateArgs({ capacity: 2 }) })).toEqual({ ok: false, code: "NOT_SUPPORTED" });
+  await b.sdk.room.join({ code }); await rooms.settle();
+  await expect(a.sdk.room.next()).rejects.toMatchObject({ code: "NOT_SUPPORTED" });
+  await a.sdk.room.send({ text: "still playing" }); await rooms.settle();
+  expect([a.sdk.room.info()!.next, (await b.sdk.room.messages()).items.map((m) => m.text)]).toEqual([null, ["still playing"]]);
+  expect((await d.sdk.room.next()).code).toBe(ready);
+});
+
+it("下一間用主站給的卡片版本與名字，不沿用這一間的；頁面自己從連線送的開不出來", async () => {
+  const rooms = harness();
+  const a = rooms.person("A");
+  const { code } = await a.sdk.room.create({ capacity: 2 }); await rooms.settle();
+  const made = await stubOf(code).next("7", { accountKey: "account-1-A", name: "A\u0007 renamed", avatarUrl: "" }, null);
+  expect(made.ok).toBe(true);
+  expect(await stubOf((made as { code: string }).code).preview("someone")).toMatchObject({ version: "7", host: { name: "A renamed" }, capacity: 2 });
+  expect(await stubOf(code).next("7", { accountKey: "stranger", name: "S", avatarUrl: "" }, null)).toEqual({ ok: false, code: "ROOM_UNAVAILABLE" });
+});
+
+it("計數只有事件名與結果，沒有房間、成員、帳號與憑證", async () => {
+  const code = "EEEEEEEEEE";
+  const points: unknown[] = [];
+  await runInDurableObject(stubOf(code), (o) => { (o as unknown as { env: object }).env = { ...(o as unknown as { env: object }).env, ROOM_EVENTS: { writeDataPoint: (p: unknown) => { points.push(p); } } }; });
+  const who = { accountKey: "account-secret", name: "Secret", avatarUrl: "" };
+  await stubOf(code).enter(code, "1", who, { create: roomCreateArgs({ capacity: 2 }) });
+  await stubOf(code).enter(code, "2", who, { join: { spectator: false } });
+  await stubOf(code).next("1", who, null);
+  expect(points).toEqual([["enter", "created"], ["enter", "VERSION_MISMATCH"], ["next", "NETWORK"]].map((blobs) => ({ indexes: [blobs[0]], blobs, doubles: [1] })));
+});
+
 it("看不懂或太大的內容：不算有人在動，太多就收線；太大的直接收線", async () => {
   const made = await (await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify({ account: "a", name: "A", create: { capacity: 2 } }) })).json<RoomTicket>();
   const dial = async (ticket: string) => {

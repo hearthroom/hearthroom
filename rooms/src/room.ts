@@ -7,12 +7,21 @@
 import { DurableObject } from "cloudflare:workers";
 import { ROOM_FRAME_MAX, roomError, type ClientFrame, type RoomCreateOptions, type ServerFrame } from "../../stage/src/common/room";
 import { RoomEngine, type RoomEntry, type RoomOutput, type RoomPerson, type RoomPreview, type RoomSnapshot, type RoomTrace, type RoomWrite } from "../../stage/src/common/room-engine";
-import { ROOM_CLOSE, ROOM_PROTOCOL } from "../../stage/src/common/room-socket";
+import { ROOM_CLOSE, ROOM_PROTOCOL, type ResumeFrame } from "../../stage/src/common/room-socket";
 import { signTicket } from "./ticket";
 
-export interface Env { ROOMS: DurableObjectNamespace<Room>; /** 簽入場券用；沒設就誰都連不上。 */ ROOM_TICKET_SECRET?: string }
+export interface Env {
+  ROOMS: DurableObjectNamespace<Room>;
+  /** 簽入場券用；沒設就誰都連不上。 */
+  ROOM_TICKET_SECRET?: string;
+  /** "on" 才能開新房間（含再來一局）；沒設就當關。關掉不影響進行中的房間，也還能加入。主站另有自己的開關。 */
+  ROOMS_OPEN?: string;
+  /** 計數用；沒綁就不記。只寫事件名與結果，不寫房間、成員與內容。 */
+  ROOM_EVENTS?: AnalyticsEngineDataset;
+}
 export type EnterRequest = { create: Required<RoomCreateOptions>; /** 先前幾間移出過的帳號鍵；從上一間開過來的才有。 */ barred?: string[] } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } };
 export type EnterResult = { ok: true; ticket: string; page: number } | { ok: false; code: string; data?: Record<string, unknown> };
+export type NextResult = { ok: true; code: string } | { ok: false; code: string; data?: Record<string, unknown> };
 type Attachment = { conn: string; member: string; ready: boolean; at: number };
 
 /** 入場券多久內要用掉。 */
@@ -40,6 +49,7 @@ export const ticketOf = (request: Request): string | null => {
   return request.headers.get("Upgrade") === "websocket" && protocol === ROOM_PROTOCOL && ticket ? ticket : null;
 };
 const RESERVED = /[\u0000-\u001f]/g;
+const tidy = ({ accountKey, name, avatarUrl, mutes }: RoomPerson): RoomPerson => ({ accountKey, name: name.replace(RESERVED, "").slice(0, 40), avatarUrl, mutes: mutes?.slice(0, MUTES_MAX) });
 
 export class Room extends DurableObject<Env> {
   private engine: RoomEngine | null = null;
@@ -54,14 +64,18 @@ export class Room extends DurableObject<Env> {
     this.load();
   }
 
+  private mark(event: "enter" | "next" | "resume" | "message" | "lead", outcome: string) { this.env.ROOM_EVENTS?.writeDataPoint({ indexes: [event], blobs: [event, outcome], doubles: [1] }); }
+  private get open() { return this.env.ROOMS_OPEN === "on"; }
+
   protected exec<T extends Record<string, SqlStorageValue>>(query: string, ...args: SqlStorageValue[]): T[] { return this.ctx.storage.sql.exec<T>(query, ...args).toArray(); }
 
+  /** tickets 放兩種：進房的入場券（conn 是 NULL，用了就刪），與每條連線發一張的續連憑證（conn 是發給哪一條）。 */
   private tables() {
     this.exec("CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL)");
     this.exec("CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID");
     this.exec("CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID");
     this.exec("CREATE TABLE IF NOT EXISTS log (seq INTEGER PRIMARY KEY, json TEXT NOT NULL)");
-    this.exec("CREATE TABLE IF NOT EXISTS tickets (ticket TEXT PRIMARY KEY, member TEXT NOT NULL, page INTEGER NOT NULL, expires INTEGER NOT NULL) WITHOUT ROWID");
+    this.exec("CREATE TABLE IF NOT EXISTS tickets (ticket TEXT PRIMARY KEY, member TEXT NOT NULL, page INTEGER NOT NULL, expires INTEGER NOT NULL, conn TEXT) WITHOUT ROWID");
     this.exec("CREATE TABLE IF NOT EXISTS faults (member TEXT PRIMARY KEY, count INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID");
   }
 
@@ -105,12 +119,18 @@ export class Room extends DurableObject<Env> {
 
   /** 主站驗過身分、卡片與地區之後才叫。回一次性的入場券，憑它開連線。 */
   async enter(code: string, version: string, person: RoomPerson, request: EnterRequest): Promise<EnterResult> {
+    const result = await this.admit(code, version, person, request);
+    this.mark("enter", result.ok ? "create" in request ? "created" : request.join.resume !== undefined ? "returned" : "joined" : result.code);
+    return result;
+  }
+  private async admit(code: string, version: string, person: RoomPerson, request: EnterRequest): Promise<EnterResult> {
+    if ("create" in request && !this.open) return { ok: false, code: "NOT_SUPPORTED" };
     // 要等的先做完：動到房間狀態之後、存檔之前不能讓別的事件插進來
     const ticket = await signTicket(this.env.ROOM_TICKET_SECRET, code, Date.now() + TICKET_MS);
     await this.wake();
     try {
       const now = Date.now();
-      const who = { accountKey: person.accountKey, name: person.name.replace(RESERVED, "").slice(0, 40), avatarUrl: person.avatarUrl, mutes: person.mutes?.slice(0, MUTES_MAX) };
+      const who = tidy(person);
       let memberId: string;
       let page = 1;
       let out: RoomOutput;
@@ -140,6 +160,37 @@ export class Room extends DurableObject<Env> {
     }
   }
 
+  /**
+   * 去下一間：回它的邀請碼，還沒有就開一間。主站重新驗過這個人的資格才叫；version 是現在發布的卡片版本，options 是 null 就沿用這一間的設定。
+   * 頁面自己送的不算數，所以開房一定經過主站。
+   */
+  async next(version: string, person: RoomPerson, options: unknown): Promise<NextResult> {
+    await this.wake();
+    let result: NextResult;
+    try { result = { ok: true, code: await this.onward(version, tidy(person), options) }; }
+    catch (e) {
+      const { code, data } = e instanceof Unsaved ? { code: "NETWORK", data: undefined } : e as { code?: string; data?: Record<string, unknown> };
+      // 沒做成：記憶體可能改到一半，從存下來的重建；重建不了才重啟整間
+      if (e instanceof Unsaved || typeof code !== "string") try { this.rebuild(); } catch (cause) { this.restart(cause); }
+      if (typeof code !== "string") throw e;
+      result = { ok: false, code, ...(data ? { data } : {}) };
+    }
+    this.mark("next", result.ok ? "ok" : result.code);
+    return result;
+  }
+  private async onward(version: string, person: RoomPerson, options: unknown): Promise<string> {
+    if (!this.engine) throw await this.unavailable(person.accountKey);
+    const asked = this.engine.nextToCheck(person.accountKey, Date.now());
+    // 期間擋住其他事件，跟開下一間一樣；問不到就當作進得去，讓進房那一步去判斷
+    if (asked) this.engine.nextChecked(asked, await this.ctx.blockConcurrencyWhile(() => this.stub(asked.code).entry(asked.accountKey, asked.spectator).catch(() => "open" as const)));
+    const now = Date.now();
+    const made = this.engine.next(person, version, options ?? undefined, now, this.open);
+    this.activeAt = now;
+    await this.commit(made.out);
+    if ("error" in made) throw roomError(made.error);
+    return made.code;
+  }
+
   /** 進房前的平台頁面用。進不去的一律 null。 */
   async preview(accountKey: string): Promise<RoomPreview | null> { return this.engine?.preview(accountKey) ?? null; }
 
@@ -152,14 +203,27 @@ export class Room extends DurableObject<Env> {
   async fetch(request: Request): Promise<Response> {
     const ticket = ticketOf(request);
     if (!ticket || !this.engine) return new Response(null, { status: 404 });
-    const row = this.exec<{ member: string; page: number; expires: number }>("DELETE FROM tickets WHERE ticket = ? RETURNING member, page, expires", ticket)[0];
-    if (!row || row.expires < Date.now() || this.blocked(row.member)) return new Response(null, { status: 404 });
+    // 要等的先做完：從查到憑證到存檔之間，不能讓別的事件插進來
+    const fresh = await signTicket(this.env.ROOM_TICKET_SECRET, /[^/]*$/.exec(new URL(request.url).pathname)![0], this.engine.endsAt);
     await this.wake();
+    const now = Date.now();
+    const row = this.exec<{ member: string; page: number; expires: number; conn: string | null }>("SELECT member, page, expires, conn FROM tickets WHERE ticket = ?", ticket)[0];
+    if (row?.conn === null) this.exec("DELETE FROM tickets WHERE ticket = ?", ticket);
+    const usable = !!this.engine && !!row && row.expires >= now && !this.blocked(row.member) && (row.conn === null || this.engine.resumable(row.member, row.page, now));
+    if (row?.conn !== null) this.mark("resume", usable ? "ok" : "refused");
+    if (!usable) return new Response(null, { status: 404 });
     const { 0: client, 1: server } = new WebSocketPair();
     const conn = id();
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ conn, member: row.member, ready: false, at: Date.now() } satisfies Attachment);
-    await this.apply(this.engine.attach(row.member, conn, row.page, Date.now()));
+    server.serializeAttachment({ conn, member: row.member, ready: false, at: now } satisfies Attachment);
+    const out = this.engine!.attach(row.member, conn, row.page, now);
+    const kept = !out.closes.some((c) => c.conn === conn);
+    // 剛用的這一張先留著，等頁面說收到新的才作廢：連上了卻在收到新的之前又斷，才不會兩張都沒有
+    await this.apply(out, kept ? () => {
+      this.exec("DELETE FROM tickets WHERE member = ? AND conn IS NOT NULL AND ticket <> ?", row.member, ticket);
+      this.exec("INSERT INTO tickets (ticket, member, page, expires, conn) VALUES (?, ?, ?, ?, ?)", fresh, row.member, row.page, this.engine!.endsAt, conn);
+    } : undefined);
+    if (kept) server.send(JSON.stringify({ t: "resume", ticket: fresh } satisfies ResumeFrame));
     return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": ROOM_PROTOCOL } });
   }
 
@@ -174,15 +238,14 @@ export class Room extends DurableObject<Env> {
     if (typeof message === "string" && size <= ROOM_FRAME_MAX) try { frame = JSON.parse(message); } catch { /* 看不懂 */ }
     let out: RoomOutput;
     try {
-      const asked = frame && this.engine.nextToCheck(at.conn, frame, now);
-      // 期間擋住其他事件，跟開下一間一樣；問不到就當作進得去，讓進房那一步去判斷
-      if (asked) this.engine.nextChecked(asked, await this.ctx.blockConcurrencyWhile(() => this.stub(asked.code).entry(asked.accountKey, asked.spectator).catch(() => "open" as const)));
       out = this.engine.receive(at.conn, frame, now, size);
     } catch (e) { return this.undo(ws, at, frame, new Unsaved(e)); }
     // 沒有引起任何變化或回覆的不算有人在動，才不會讓一直送垃圾的連線把房間撐著不睡
     if (out.sends.length || out.writes.length) this.activeAt = now;
     if (frame?.t === "hello" && !at.ready) ws.serializeAttachment({ ...at, ready: true });
-    try { await this.commit(out); } catch (e) { if (!(e instanceof Unsaved)) throw e; await this.undo(ws, at, frame, e); }
+    // 頁面收到新的續連憑證後才會說自己在不在前景：到這裡，用過的那一張才作廢
+    const renewed = frame?.t === "page" ? () => { this.exec("DELETE FROM tickets WHERE member = ? AND conn IS NOT NULL AND conn <> ?", at.member, at.conn); } : undefined;
+    try { await this.commit(out, renewed); } catch (e) { if (!(e instanceof Unsaved)) throw e; await this.undo(ws, at, frame, e); }
   }
 
   /**
@@ -202,7 +265,9 @@ export class Room extends DurableObject<Env> {
     } catch (e) { return this.restart(e); }
     // 只記是哪一種錯、在哪一行；錯誤訊息可能帶著玩家的內容，不記
     const { name, message, stack } = failure.reason instanceof Error ? failure.reason : { name: typeof failure.reason, message: "", stack: "" };
-    console.error(JSON.stringify({ event: this.unhealthy(at.member, now) ? "room_unhealthy" : "room_message_failed", error: name, at: (stack ?? "").replace(message, "").split("\n").filter((l) => /^\s+at /.test(l)).slice(0, 4).map((l) => l.trim()) }));
+    const event = this.unhealthy(at.member, now) ? "room_unhealthy" : "room_message_failed";
+    this.mark("message", event);
+    console.error(JSON.stringify({ event, error: name, at: (stack ?? "").replace(message, "").split("\n").filter((l) => /^\s+at /.test(l)).slice(0, 4).map((l) => l.trim()) }));
     const out = this.engine!.detach(at.conn, now);
     ws.serializeAttachment(null);
     ws.close(ROOM_CLOSE.flood, "flood");
@@ -275,6 +340,7 @@ export class Room extends DurableObject<Env> {
     if (bar && !(await this.ctx.blockConcurrencyWhile(() => this.stub(bar.code).bar(bar.accountKey, bar.by).then(() => true, () => false)))) throw new Unsaved(null, true);
     const destroyed = out.writes.find((w) => w.t === "destroy");
     if (!destroyed && (out.writes.length || also)) try { this.ctx.storage.transactionSync(() => { for (const w of out.writes) this.write(w); also?.(); }); } catch (e) { throw new Unsaved(e); }
+    if (out.leadPaused) this.mark("lead", "paused");
     const byConn = new Map(this.sockets().map(([ws, a]) => [a.conn, ws]));
     for (const { conn, frame } of out.sends) try { byConn.get(conn)?.send(JSON.stringify(frame)); } catch { /* 已經斷了，等關閉通知 */ }
     for (const { conn, reason } of out.closes) {

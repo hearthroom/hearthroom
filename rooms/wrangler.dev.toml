@@ -16,6 +16,7 @@ new_sqlite_classes = ["Room"]
 # 只給本機用；正式的要用 wrangler secret 設，不寫進檔案。
 [vars]
 ROOM_TICKET_SECRET = "local-only"
+ROOMS_OPEN = "on"
 
 [observability]
 enabled = true

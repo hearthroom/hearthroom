@@ -26,7 +26,7 @@ function person(name: string): Person {
   let mine: WebSocket | null = null;
   const self = { code: "" } as Person;
   const socket = createRoomSocket({
-    pending: () => null, link: () => null, panel: () => false,
+    pending: () => null, link: () => null, panel: () => false, next: async () => { throw new Error("not measured"); },
     WebSocket: class extends Counted { constructor(u: string, p: string[]) { super(u, p); mine = this; } } as never,
     async enter(request, resume) {
       if ((mine as Counted | null)?.muted) await new Promise(() => {});
