@@ -339,10 +339,11 @@ const title = computed(() => {
   .room-panel__confirm { flex-direction: column; }
   .room-panel__confirm .btn { width: 100%; min-height: var(--h-lg); height: auto; padding-block: var(--s-2); white-space: normal; }
 }
-/* 一句話加一顆按鈕：不讓它縮成半個螢幕寬；壓過安裝提示，免得重試按不到 */
-.room-toast { width: max-content; z-index: 100; }
+/* 停住的橫條與失敗提示都壓過安裝提示（z-index 95），不然「接手」「再試一次」按不到。
+   提示一句話加一顆按鈕，不讓它縮成半個螢幕寬 */
+.room-toast { width: max-content; z-index: 97; }
 .room-paused {
-  position: fixed; z-index: 80; left: 50%; bottom: calc(var(--s-3) + env(safe-area-inset-bottom)); transform: translateX(-50%);
+  position: fixed; z-index: 96; left: 50%; bottom: calc(var(--s-3) + env(safe-area-inset-bottom)); transform: translateX(-50%);
   width: min(560px, calc(100vw - 2 * var(--s-3))); padding: var(--s-3) var(--s-4) var(--s-4);
   display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2) var(--s-3);
   background: var(--surface); color: var(--text); border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--line), var(--shadow-md);
