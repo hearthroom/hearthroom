@@ -143,8 +143,9 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
       await recordMemberRoomParticipation(c.env.DB, { memberId: member.id, roomCode: code, cardId: card.id, cardName: card.name, roomMemberId: memberId, nickname: person.name, avatarUrl: person.avatarUrl, now: Date.now() });
     } catch { await bumpOp(c.env.DB, "room_entry", "attend", "error").catch(() => undefined); }
   };
-  const pass = (c: Ctx, code: string, made: { ticket: string; page: number }, version: string, card: RoomCard) =>
-    c.json({ code, card: card.id, ticket: made.ticket, page: made.page, version, url: `${c.env.ROOMS_ORIGIN!.replace("{site}", siteRootOf(new URL(c.req.url).hostname) ?? PRIMARY_HOST)}/r/${code}` });
+  /** card 是頁面網址上的那一個：還沒登記的草稿沒有卡號，用角色編號。 */
+  const pass = (c: Ctx, code: string, made: { ticket: string; page: number }, version: string, card: number | string) =>
+    c.json({ code, card, ticket: made.ticket, page: made.page, version, url: `${c.env.ROOMS_ORIGIN!.replace("{site}", siteRootOf(new URL(c.req.url).hostname) ?? PRIMARY_HOST)}/r/${code}` });
 
   const later = (c: Ctx, work: Promise<unknown>) => { const quiet = work.catch(() => undefined); try { c.executionCtx.waitUntil(quiet); } catch { /* 測試裡沒有 */ } };
 
@@ -179,7 +180,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
       const made = await room.enter(code, version, person, { create: b.options, text: await textRules(c) });
       if (!made.ok) throw failed(made);
       await attend(c, member, person, room, code, card);
-      return { kept: true, value: pass(c, code, made, version, card) };
+      return { kept: true, value: pass(c, code, made, version, card.id || ref) };
     });
   }));
 
@@ -227,7 +228,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     const made = await room.enter(code, card.version, person, join);
     if (!made.ok) throw failed(made);
     if (!inside) await attend(c, member, person, room, code, card.card);
-    return pass(c, code, made, card.version, card.card);
+    return pass(c, code, made, card.version, card.card.id || card.sourceRoleId || 0);
   }));
 
   routes.post("/v1/rooms/:code/next", entrance("next", async (c, member, at) => {

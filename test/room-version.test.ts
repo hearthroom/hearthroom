@@ -1704,7 +1704,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
       status: 403, body: { error: "NOT_ALLOWED", reason: "card_unavailable" },
     });
     const pureOpen = await call("author", "", { card: pureDraftId, options: {} });
-    expect(pureOpen).toMatchObject({ status: 200, body: { card: 0, ticket: "t" } });
+    expect(pureOpen).toMatchObject({ status: 200, body: { card: pureDraftId, ticket: "t" } });
     const pureCode = pureOpen.body.code as string;
     const pureRoomId = `id_of_${pureCode}`;
     expect((await call("bob", `/${pureCode}/invite`)).body).toEqual({ kind: "unavailable" });

@@ -13,7 +13,7 @@ const card = { id: 7, name: "測試卡", coverUrl: null };
 const fine: RoomCardCheck = { ok: true, card, version: "v1", extensions: [] };
 
 /** 假的房間服務與卡片：記下被叫了什麼，回什麼由測試決定。 */
-function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?: () => Promise<never>; hostPay?: boolean } = {}) {
+function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?: () => Promise<never>; captured?: typeof card; hostPay?: boolean } = {}) {
   const calls: Array<[string, ...unknown[]]> = [];
   const note = <A extends unknown[], R>(name: string, fn: (...a: A) => R) => (...a: A) => { calls.push([name, ...a]); return fn(...a); };
   const room: RoomStub = {
@@ -30,7 +30,7 @@ function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?
     rooms: () => ({ idFromName: (code) => ({ toString: () => `id-of-${code}` }), idFromString: (id) => ({ toString: () => id }), get: () => stub }),
     newCode: () => NEXT,
     cards: {
-      capture: note("capture", async () => (over.capture ? over.capture() : { version: "v2", card, hostPay: over.hostPay })),
+      capture: note("capture", async () => (over.capture ? over.capture() : { version: "v2", card: over.captured ?? card, hostPay: over.hostPay })),
       check: note("check", async () => over.check ?? fine),
       release: note("release", async () => {}),
       openAi: note("openAi", async () => true),
@@ -252,9 +252,17 @@ it("作者測試自己的草稿：網頁認得的是角色編號，重新連上�
   const { call } = setup({ check: { ok: true, card: { id: 0, name: "Draft", coverUrl: null }, sourceRoleId: roleId, version: "v1", extensions: [] } });
   expect((await call(`/${CODE}/enter`, "alice", { card: roleId })).status).toBe(200);
   expect((await call(`/${CODE}/enter`, "alice", { card: roleId.replace("a", "b") })).body).toEqual({ error: "ROOM_UNAVAILABLE" });
+  // 從邀請頁或登入回來時不知道是哪張卡，靠回來的這一個找到頁面
+  expect((await call(`/${CODE}/enter`, "alice", {})).body).toMatchObject({ card: roleId });
   // 卡號 0 不是哪一張卡
   expect((await call(`/${CODE}/enter`, "alice", { card: 0 })).status).toBe(404);
   expect((await call(`/${CODE}/invite`)).body).not.toHaveProperty("sourceRoleId");
+});
+
+it("拿還沒登記的草稿開房：回來的是他拿來開的那一個，不是 0", async () => {
+  const roleId = "0f0e0d0c-0000-4000-8000-00000000000a";
+  const { call } = setup({ captured: { id: 0, name: "Draft", coverUrl: null } });
+  expect((await call("", "alice", { card: roleId, options: { capacity: 2 } })).body).toMatchObject({ card: roleId });
 });
 
 it("邀請頁不讓搜尋引擎收", () => {
