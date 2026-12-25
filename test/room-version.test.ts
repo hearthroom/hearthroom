@@ -95,6 +95,9 @@ interface MockProviderState {
   access: "public" | "unlisted" | "private";
   restriction: "none" | "delisted" | "suspended";
   requiresReview?: boolean;
+  sourceLive?: boolean;
+  /** 模擬計費伺服器尚未上線 sourceLive 欄位的舊版回應 */
+  omitSourceLive?: boolean;
   epoch: number;
   approvedRoleId: string | null;
   approvedSet: Set<string>;
@@ -133,7 +136,10 @@ function installProviderMock(sourceRoleId: string, workId: string, state: MockPr
       const body = (await req.json()) as { items: { sourceRoleId: string; workId?: string; targetRoleId?: string }[] };
       const items = body.items.map((item) => {
         const target = item.targetRoleId || item.sourceRoleId;
-        const readable = state.restriction !== "suspended" && (
+        // 真實 Provider 若把公開封存版編號誤填到 sourceRoleId，sourceLive 會是 false；mock 比照守門
+        const wrongSourceId = item.sourceRoleId !== sourceRoleId && state.approvedSet.has(item.sourceRoleId);
+        const sourceLive = wrongSourceId ? false : (state.sourceLive ?? true);
+        const readable = sourceLive && state.restriction !== "suspended" && state.access !== "private" && (
           state.access === "unlisted"
             ? target === sourceRoleId
             : state.approvedSet.has(target)
@@ -146,22 +152,35 @@ function installProviderMock(sourceRoleId: string, workId: string, state: MockPr
           epoch: state.epoch,
           restriction: state.restriction,
           ...(state.requiresReview !== undefined ? { requiresReview: state.requiresReview } : {}),
+          ...(state.omitSourceLive ? {} : { sourceLive }),
           shareRoleId: state.access === "unlisted" ? sourceRoleId : (state.approvedRoleId ?? ""),
           approvedRoleId: state.approvedRoleId ?? "",
           targetRoleId: target,
           targetReadable: readable,
-          listed: state.access === "public" && state.restriction === "none",
+          listed: readable && state.access === "public" && state.restriction === "none",
         };
       });
       return new Response(JSON.stringify({ items }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
 
     if (url.pathname === "/open/v1/hosting/workshop/state") {
-      const requestedRole = url.searchParams.get("sourceRoleId") ?? "";
-      // 比照真實 Provider policy_owner.go:467：帶 sourceRoleId 且匿名讀私人卡會回 404；
-      // 不帶 sourceRoleId 走 workshopIds 分支時 AllowNew 預設為 false。
-      if (requestedRole && state.access === "private") {
-        return new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "Content-Type": "application/json" } });
+      const requestedRole = url.searchParams.get("sourceRoleId") || url.searchParams.get("roleId") || "";
+      // 比照真實 Provider resolve_card.go ＋ work_access.go:229-232：
+      // 匿名帶角色編號時，只有「不公開卡的原稿」或「公開卡的已核准封存版」才放行；
+      // 公開卡帶原稿編號、私人卡帶任何編號、停權或下架，都會回 404 workshop_not_found。
+      // 不帶角色編號走 workshopIds 分支時（policy_owner.go:558），AllowNew 預設為 false。
+      if (requestedRole) {
+        const sourceLive = state.sourceLive ?? true;
+        const roleReadable = sourceLive
+          && state.restriction !== "suspended"
+          && state.access !== "private"
+          && (
+            (requestedRole === sourceRoleId && state.access === "unlisted")
+            || (requestedRole !== sourceRoleId && state.approvedSet.has(requestedRole))
+          );
+        if (!roleReadable) {
+          return new Response(JSON.stringify({ error: "workshop_not_found" }), { status: 404, headers: { "Content-Type": "application/json" } });
+        }
       }
       const requestedIds = (url.searchParams.get("workshopIds") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
       const list = (requestedIds.length ? requestedIds : [...state.workshops.keys()])
@@ -1363,18 +1382,36 @@ describe("multiplayer room card version & host extension snapshot", () => {
     const e = { ...makeEnv(), ROOMS: ROOMS_SWEEP } as unknown as Env;
     const now = Date.now();
 
-    // 1) Unlisted room opens like single-player link
+    // 1) Unlisted room WITH an approved extension opens like single-player link
+    const unlistedExt: MockWorkshopSpec = {
+      workshopId: "ws-unlisted-ext-1",
+      releaseId: "rel-unlisted-ext-1",
+      version: 1,
+      name: "Unlisted Pack",
+      rating: "G",
+      kinds: ["rules"],
+      contentHash: "hash-unlisted-ext-1",
+      moderationState: "approved",
+      ownerState: "visible",
+      ruleReplace: "UNLISTED_R1",
+      mountSnippet: "UNLISTED_M1",
+    };
+    state.workshops.set(unlistedExt.workshopId, unlistedExt);
+    state.selectionsByAuth.set("Bearer alice", [unlistedExt.workshopId]);
     const rUnlisted = await captureRoomCardVersion(e, {
       roomId: "rid_unlisted_acc1",
       cardRef: String(card.id),
       viewerAllowAdult: true,
       viewerCountryRegion: "TW",
+      hostAuthorization: "Bearer alice",
       now,
     });
     expect(rUnlisted.accessMode).toBe("unlisted");
+    expect(rUnlisted.pinnedExtensions.map((x) => x.workshopId)).toEqual(["ws-unlisted-ext-1"]);
     roomSeats.set("U77ACC2233", { roomId: "rid_unlisted_acc1", version: rUnlisted.versionToken, members: new Set([aliceId]) });
 
-    // 1a) Mid-room unlisted -> public (approved & published): existing member finishes on pinned snapshot, new joiner blocked, sweep does NOT withdraw
+    // 1a) Mid-room unlisted -> public (approved & published) WITH extension:
+    //     existing member finishes on pinned snapshot (no 503 workshop_not_found!), new joiner blocked, sweep does NOT withdraw
     const approvedRoleId = crypto.randomUUID();
     state.access = "public";
     state.approvedRoleId = approvedRoleId;
@@ -1382,6 +1419,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
     state.epoch = 2;
     await env.DB.prepare("UPDATE managed_work_access SET access = 'public', epoch = 2, approved_role_id = ? WHERE work_id = ?").bind(approvedRoleId, workId).run();
     await env.DB.prepare("UPDATE cards SET status = 'approved', approved_hosted_role_id = ? WHERE id = ?").bind(approvedRoleId, card.id).run();
+    expect((await callWorker(`/v1/rooms/U77ACC2233/card`, { token: "alice", env: e })).status).toBe(200);
     expect((await callWorker(`/arkolink-api/rooms/U77ACC2233/open/v1/role/author-asset/serve?roleId=${sourceRoleId}`, { token: "alice", env: e })).status).toBe(200);
     expect(await checkRoomJoinCardEligibility(e, "rid_unlisted_acc1", { allowAdult: true, countryRegion: "TW" }, now + 1_000, "join_new")).toEqual({
       ok: false, status: 403, error: "card_private_unavailable",
@@ -1568,6 +1606,16 @@ describe("multiplayer room card version & host extension snapshot", () => {
       expectedRevisionHash: "rev-draft-001",
     });
 
+    // Mid-room takedown (sourceLive=false) on D1-registered author_only room -> immediate 410 + author cannot reopen!
+    draftState.sourceLive = false;
+    expect((await call("author", `/${draftCode}/card`)).status).toBe(410);
+    expect(told).toEqual([draftRoomId]);
+    expect(await call("author", "", { card: String(draftCard.id), options: {} })).toMatchObject({
+      status: 403, body: { error: "NOT_ALLOWED", reason: "card_unavailable" },
+    });
+    draftState.sourceLive = true;
+    told.length = 0;
+
     // Suspension of draft immediately stops author's room (410 + withdraw) and blocks author from opening new room
     draftState.restriction = "suspended";
     expect((await call("author", `/${draftCode}/card`)).status).toBe(410);
@@ -1578,6 +1626,18 @@ describe("multiplayer room card version & host extension snapshot", () => {
     told.length = 0;
     await reviewActiveRooms(entryEnv, now + 2 * 60_000);
     expect(told).toEqual([draftRoomId]);
+
+    // Open a second author_only room on D1 draft to verify periodic sweep withdraws on sourceLive=false
+    draftState.restriction = "none";
+    const authorOpen2 = await call("author", "", { card: String(draftCard.id), options: {} });
+    expect(authorOpen2.status).toBe(200);
+    const draftRoomId2 = `id_of_${authorOpen2.body.code as string}`;
+    told.length = 0;
+    draftState.sourceLive = false;
+    await reviewActiveRooms(entryEnv, now + 2 * 60_000);
+    expect(told).toEqual([draftRoomId2]);
+    draftState.sourceLive = true;
+    told.length = 0;
 
     // 3) Pure Harbor draft UUID NOT in D1 cards -> real Provider schema (accountNumId, roleName, roleBackground), author ONLY, non-author gets generic 404
     const pureDraftId = crypto.randomUUID();
@@ -1678,6 +1738,18 @@ describe("multiplayer room card version & host extension snapshot", () => {
       ok: true,
     });
 
+    // Mid-room takedown (sourceLive=false) on pure Harbor draft (card_id=0) -> immediate 410 + sweep withdraw!
+    draftState.restriction = "none";
+    told.length = 0;
+    draftState.sourceLive = false;
+    expect((await call("author", `/${pureCode}/card`)).status).toBe(410);
+    expect(told).toEqual([pureRoomId]);
+    told.length = 0;
+    await reviewActiveRooms(entryEnv, now + 2 * 60_000);
+    expect(told).toEqual([pureRoomId]);
+    draftState.sourceLive = true;
+    told.length = 0;
+
     // 4) Managed public card: roomAiOpening freezes workId & revisionHash; next() after author sets private MUST refuse (never downgrade public -> author_only);
     //    author opening a brand-new managed private room WITH an approved extension succeeds (no 503 on anonymous sourceRoleId).
     const managed = await seedManagedCard({ access: "public" });
@@ -1714,11 +1786,20 @@ describe("multiplayer room card version & host extension snapshot", () => {
       versionId: managed.v1RoleId,
       expectedRevisionHash: "rev-pub-v1",
     });
+    // Public card with distinct sourceRoleId vs pinnedRoleId stays allowed during member_read & sweep,
+    // and remains compatible when Provider hasn't rolled out sourceLive yet (undefined -> not blocked)
+    expect(await evaluateRoomCardPolicy(e, pubRow, "member_read")).toMatchObject({ allowed: true, access: "public", canStartNext: true });
+    managed.state.omitSourceLive = true;
+    expect(await evaluateRoomCardPolicy(e, pubRow, "member_read")).toMatchObject({ allowed: true, access: "public", canStartNext: true });
+    managed.state.omitSourceLive = false;
 
-    // Author sets public card to private mid-room -> calling next() from that public room MUST fail with 403 card_private_unavailable (NOT downgrade to author_only!)
+    // Author sets public card to private mid-room -> existing member continues on pinned snapshot,
+    // calling next() from that public room MUST fail with 403 card_private_unavailable (NOT downgrade to author_only!),
+    // AND subsequent mid-room takedown (sourceLive=false) MUST immediately return 410 & sweep-withdraw!
     managed.state.access = "private";
     managed.state.epoch = 2;
     await env.DB.prepare("UPDATE managed_work_access SET access = 'private', epoch = 2 WHERE work_id = ?").bind(managed.workId).run();
+    expect(await evaluateRoomCardPolicy(e, pubRow, "member_read")).toMatchObject({ allowed: true, access: "private", canStartNext: false });
     await expect(
       captureRoomCardVersion(e, {
         roomId: "rid_next_no_downgrade",
@@ -1746,6 +1827,20 @@ describe("multiplayer room card version & host extension snapshot", () => {
     });
     expect(privWithExt.accessMode).toBe("author_only");
     expect(privWithExt.pinnedExtensions.map((x) => x.workshopId)).toEqual(["ws-ext-1"]);
+
+    // Mid-room takedown (sourceLive=false) while card is author-set-private stops BOTH the existing public-turned-private room AND the author_only room!
+    managed.state.sourceLive = false;
+    expect(await evaluateRoomCardPolicy(e, pubRow, "member_read")).toEqual({
+      allowed: false, status: 410, reason: "card_version_unavailable",
+    });
+    const privRow = (await readActiveRoomCardVersion(env.DB, "rid_priv_with_ext1", now + 6_500))!;
+    expect(await evaluateRoomCardPolicy(e, privRow, "member_read")).toEqual({
+      allowed: false, status: 410, reason: "card_version_unavailable",
+    });
+    told.length = 0;
+    await reviewActiveRooms(e, now + 2 * 60_000);
+    expect(told).toContain("rid_ai_open_pub1");
+    expect(told).toContain("rid_priv_with_ext1");
     expect(v1RoleId).toBeTruthy();
   }, T);
 
