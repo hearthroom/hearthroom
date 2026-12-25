@@ -84,6 +84,21 @@ it('shows room reports to people who may read them while rooms are open or a rep
   expect(room()!.querySelector('.review-badge')!.textContent).toBe('3');
   mocks.rooms.fail = true; mocks.rooms.total = 0; setRoomsForTest(null);
 });
+it('answers a typed /review/rooms like any unknown address while rooms are closed and nothing waits', async () => {
+  const visit = async (path: string) => { await router.push(path); await new Promise(r => setTimeout(r, 30)); await nextTick(); };
+  mocks.rooms.fail = false; mocks.rooms.total = 0; setRoomsForTest(false);
+  await visit('/review/rooms');
+  await vi.waitFor(() => expect(host.textContent).toContain(i18n.global.t('notFound.back')));
+  expect(host.querySelector('.community-management')).toBeNull();
+  // 還有沒處理完的、或正在看某一件：開關關著也要能處理完
+  await visit('/review/rooms?case=g1');
+  expect(host.querySelector('.community-management')).not.toBeNull();
+  mocks.rooms.total = 1; await visit('/review/members'); await visit('/review/rooms');
+  expect(host.querySelector('.community-management')).not.toBeNull();
+  mocks.rooms.total = 0; setRoomsForTest(true); await visit('/review/members'); await visit('/review/rooms');
+  expect(host.querySelector('.community-management')).not.toBeNull();
+  mocks.rooms.fail = true; setRoomsForTest(null);
+});
 it('keeps legacy management bookmarks and all navigation in the selected language', async () => {
   await router.push('/en/review/manage?from=bookmark#pending'); await nextTick();
   expect(router.currentRoute.value.fullPath).toBe('/en/review/cases?from=bookmark#pending');

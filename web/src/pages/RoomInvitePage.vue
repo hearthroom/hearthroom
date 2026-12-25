@@ -2,7 +2,7 @@
 /**
  * 房間邀請頁（/r/:code）：朋友點連結後看到的第一頁。
  *
- * 進房前一定看得到房間須知（RoomNotes）與會用什麼名字進去。小手機放不下時縮的是封面，須知不縮。
+ * 進房前一定看得到會用什麼名字進去。小手機放不下時縮的是封面，文字與按鈕不縮。
  * 進不去的原因只在資格上說清楚（成人內容、地區、這張卡沒有開放），房間那一側一律同一句，不說是哪一種。
  * 看不到內容的三種畫面都不寫卡名、封面與房裡有誰。
  */
@@ -12,7 +12,6 @@ import { RouterLink } from "vue-router";
 import AdultGate from "@/components/AdultGate.vue";
 import RegionUnavailable from "@/components/RegionUnavailable.vue";
 import RoomExtensions from "@/components/room/RoomExtensions.vue";
-import RoomNotes from "@/components/room/RoomNotes.vue";
 import { hueFrom } from "@/lib/format";
 import { useRoomsMessages } from "@/lib/games-messages";
 import { pageTitle } from "@/lib/i18n";
@@ -34,7 +33,7 @@ const loading = ref(false);
 const entering = ref(false);
 const enterFailed = ref(false);
 let generation = 0;
-// 桌寵會壓到須知；進房前一定要看得到的字不能被擋
+// 桌寵會壓到加入的按鈕
 onMounted(() => { pageAway.value++; });
 onBeforeUnmount(() => { pageAway.value--; });
 
@@ -55,8 +54,6 @@ const open = computed(() => invite.value?.kind === "open" ? invite.value : null)
 const extensions = computed(() => open.value?.extensions ?? []);
 /** 不能用的擴充。全房要用同一組，所以有一個就不能加入，連觀戰也是。 */
 const blocked = computed(() => extensions.value.filter((x) => x.usable === false));
-/** 只差沒開成人內容：自己確認完就能進，不用麻煩房主。 */
-const onlyAdult = computed(() => blocked.value.length > 0 && blocked.value.every((x) => x.reason === "adult_content"));
 const blockedNames = computed(() => new Intl.ListFormat(locale.value, { type: "conjunction" }).format(blocked.value.map((x) => t("rooms.extensions.quoted", { name: x.name }))));
 const heading = computed(() => !ready.value ? "" : open.value ? t("rooms.page.title", { host: open.value.hostName, card: open.value.cardName }) : invite.value?.kind === "unavailable" ? t("rooms.page.goneTitle") : invite.value?.kind === "card_closed" ? t("rooms.page.closedTitle") : invite.value?.kind === "restricted" ? t("rooms.restricted.title") : "");
 watch([heading, ready], () => { if (ready.value && heading.value) document.title = pageTitle(heading.value); });
@@ -107,11 +104,9 @@ async function enter(spectator: boolean) {
         <p>{{ open.seatsLeft > 0 ? $t("rooms.page.people", { n: open.memberCount, seats: open.seatsLeft }) : $t(open.canSpectate ? "rooms.page.fullWatch" : "rooms.page.full") }}</p>
         <p v-if="!blocked.length && (open.seatsLeft > 0 || open.canSpectate)" class="room-invite__self">{{ $t("rooms.page.as", { name: open.self.name }) }}</p>
         <RoomExtensions :items="extensions" />
-        <p v-if="blocked.length" class="notice" role="status" data-testid="room-ext-blocked">{{ $t(onlyAdult ? "rooms.extensions.adult" : "rooms.extensions.blocked", { names: blockedNames, host: open.hostName }, blocked.length) }}</p>
-        <RoomNotes v-else class="room-invite__notes" :retention-hours="open.retentionHours" />
+        <p v-if="blocked.length" class="notice" role="status" data-testid="room-ext-blocked">{{ $t("rooms.extensions.blocked", { names: blockedNames, host: open.hostName }, blocked.length) }}</p>
         <p v-if="enterFailed" class="notice notice--error" role="alert">{{ $t("rooms.page.joinFailed") }}</p>
-        <AdultGate v-if="onlyAdult" class="room-invite__adult" @enabled="load" />
-        <div v-else-if="blocked.length" class="room-invite__actions"><RouterLink class="btn btn--primary btn--lg" :to="lp('/')">{{ $t("notFound.back") }}</RouterLink></div>
+        <div v-if="blocked.length" class="room-invite__actions"><RouterLink class="btn btn--primary btn--lg" :to="lp('/')">{{ $t("notFound.back") }}</RouterLink></div>
         <div v-else class="room-invite__actions">
           <button v-if="open.canSpectate" type="button" class="btn btn--lg" :class="{ 'btn--primary': open.seatsLeft <= 0 }" :disabled="entering" data-testid="room-watch" @click="enter(true)">{{ $t("rooms.page.watch") }}</button>
           <button v-if="open.seatsLeft > 0" type="button" class="btn btn--primary btn--lg" :disabled="entering" data-testid="room-join" @click="enter(false)">{{ $t("rooms.page.join") }}</button>
@@ -124,8 +119,7 @@ async function enter(spectator: boolean) {
       <h1 class="room-invite__title">{{ heading }}</h1>
       <p v-if="invite.kind === 'restricted'" class="muted">{{ $t("rooms.restricted.body", { time: dateTime(invite.until) }) }}</p>
       <p v-else class="muted">{{ $t(invite.kind === "card_closed" ? "rooms.page.closedBody" : "rooms.page.goneBody") }}</p>
-      <RouterLink v-if="invite.kind === 'unavailable' && invite.card" class="btn btn--primary btn--lg" :to="lp(`/cards/${encodeURIComponent(String(invite.card.id))}`)">{{ $t("rooms.page.goneCard", { card: invite.card.name }) }}</RouterLink>
-      <RouterLink v-else class="btn btn--primary btn--lg" :to="lp('/')">{{ $t("notFound.back") }}</RouterLink>
+      <RouterLink class="btn btn--primary btn--lg" :to="lp('/')">{{ $t("notFound.back") }}</RouterLink>
     </div>
   </div>
 </template>
@@ -142,7 +136,6 @@ async function enter(spectator: boolean) {
 .room-invite__card { max-width: 920px; margin: var(--s-6) auto; display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); min-height: 460px; overflow: hidden; background: var(--surface); border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--line), var(--shadow-sm); }
 .room-invite__cover { background: var(--surface-2) center / cover no-repeat; }
 .room-invite__body { display: flex; flex-direction: column; justify-content: center; gap: var(--s-3); padding: var(--s-6) var(--s-5); line-height: 1.5; }
-.room-invite__adult { width: 100%; margin: 0; padding: var(--s-4); }
 .room-invite__self { font-size: 14px; color: var(--text-2); }
 .room-invite__faces { display: flex; align-items: center; }
 .room-invite__faces img, .room-invite__faces span { width: 36px; height: 36px; margin-inline-end: -8px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 2px var(--surface); }

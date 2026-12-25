@@ -17,7 +17,7 @@ export type Engine = "phaser" | "three" | "godot" | "dom" | "none";
 /** 篩選列的順序：一般卡也用得到的介面與功能庫在前（任務 2026-12-24-component-library-entry 的設計稿）。 */
 export const COMPONENT_KINDS: readonly ComponentKind[] = ["ui", "library", "core", "engine-adapter", "template", "asset-pack"];
 export const ENGINES: readonly Engine[] = ["phaser", "three", "godot", "dom", "none"];
-export type ComponentCapability = "contexts" | "cardTools" | "saves" | "archive" | "shared";
+export type ComponentCapability = "contexts" | "cardTools" | "saves" | "archive" | "shared" | "rooms";
 
 /** 平台源：官方源與社群源 */
 export type PlatformSource = "official" | "community";

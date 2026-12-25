@@ -27,7 +27,6 @@ export interface RoomPanelInfo {
   locked: boolean;
   presence: "everyone" | "lead";
   leadPaused: boolean;
-  leadSlipped: readonly string[];
   /** 這張卡不能再玩了，平台到這個時間結束房間；平常是 null。這段時間照常玩，但沒有人進得來。 */
   closingAt: number | null;
 }
@@ -41,8 +40,6 @@ export interface RoomPanelState {
   hasSaves: boolean;
   info: RoomPanelInfo;
   members: readonly RoomPanelMember[];
-  /** 房間結束後幾小時刪掉聊天；還不知道就不寫時數。 */
-  retentionHours?: number | null;
   /** 現任主控者。停住時是空著的，或是還沒回來的那一位。 */
   leadId: string | null;
 }
@@ -56,12 +53,10 @@ export interface RoomPanelHost {
   setLocked(on: boolean): Promise<unknown>;
   remove(memberId: string): Promise<unknown>;
   end(): Promise<unknown>;
-  takeover(memberId: string): Promise<unknown>;
 }
 
-/** 全員離線幾分鐘、開房最多幾小時就結束（D-20261225-11）。 */
-export const ROOM_IDLE_MINUTES = 30;
-export const ROOM_MAX_HOURS = 24;
+/** 房間結束後聊天留幾小時供檢舉；跟房間服務的 ROOM_KEEP_MS 同一個數字，隱私頁照它寫。 */
+export const ROOM_KEEP_HOURS = 24;
 
 /** 玩家在房間裡點了某一句話才打開面板時，帶著那句話。 */
 export interface RoomAnchor { seq: number; text: string }
@@ -70,36 +65,6 @@ export const roomErrorCode = (err: unknown): string => {
   const code = (err as { code?: unknown } | null)?.code;
   return typeof code === "string" ? code : "";
 };
-
-// ---- 遊戲停住時誰能接手（規則在 room-engine 的 takeover；這裡只決定畫什麼，准不准由房間說了算）----
-
-export interface TakeoverChoices {
-  /** 能選哪些別人；不能選就是空的。剛停住的排後面。 */
-  others: readonly RoomPanelMember[];
-  /** 自己能不能按「由我接手」。 */
-  self: boolean;
-  /** 先請大家等房主選。 */
-  waitForHost: boolean;
-}
-
-/**
- * 只要坐在位子上就一直看得到「由我接手」，不等房主離線：房主把頁面切到背景時，名單上仍是在線，
- * 照名單藏掉按鈕整房會卡住。房主其實在場時房間回 NOT_ALLOWED。
- * 在線狀態不公開時不說房主在不在，也不能選別人。
- */
-export function takeoverChoices({ info, members, leadId }: RoomPanelState): TakeoverChoices {
-  const me = members.find((m) => m.id === info.self);
-  const open = info.presence === "everyone" || leadId === info.self;
-  const manages = info.host === info.self || leadId === info.self;
-  const slipped = (m: RoomPanelMember) => Number(info.leadSlipped.includes(m.id));
-  return {
-    self: !!me && !me.spectator,
-    others: manages && open
-      ? members.filter((m) => m.id !== info.self && !m.spectator && m.presence === "online").sort((a, b) => slipped(a) - slipped(b))
-      : [],
-    waitForHost: !manages && open && members.find((m) => m.id === info.host)?.presence === "online",
-  };
-}
 
 // ---- 檢舉 ----
 
@@ -248,12 +213,11 @@ export type RoomInvite =
       memberCount: number;
       seatsLeft: number;
       canSpectate: boolean;
-      retentionHours?: number | null;
       /** 沒有就不提。有一個不能用就不能加入：全房要用同一組。 */
       extensions?: readonly RoomExtension[];
       self: { name: string; avatarUrl: string };
     }
-  | { kind: "unavailable"; card?: { id: string | number; name: string } | null }
+  | { kind: "unavailable" }
   | { kind: "adult" }
   | { kind: "region" }
   | { kind: "card_closed" }

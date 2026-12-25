@@ -25,14 +25,20 @@ tag = "v1"
 new_sqlite_classes = ["Room"]
 
 # 能不能開新房間（含再來一局）。改了要重新部署這個 Worker 才生效；進行中的房間照常玩完。
-# 平常要開關用主站的功能開關，這個是主站以外的第二道。
+# 平常要開關用主站的功能開關：它關著時主站不發入場券，這裡開著也沒有人開得了房。這個是出事時主站以外的第二道。
 [vars]
-ROOMS_OPEN = "off"
+ROOMS_OPEN = "on"
 
 # 只記事件名與結果：進房、續連、再來一局、房間出錯。
 [[analytics_engine_datasets]]
 binding = "ROOM_EVENTS"
 dataset = "hearthroom_rooms"
+
+# 房間的異常次數交給主站的告警。主站要先上線有這個入口的版本，不然這個 Worker 部署會失敗。
+[[services]]
+binding = "SITE_TELEMETRY"
+service = "hearthroom"
+entrypoint = "RoomTelemetryEntrypoint"
 
 # 同一張憑證（入場券或續連憑證）一分鐘最多連幾次，在叫醒房間之前就擋。namespace_id 跟同帳號其他 Worker 不能撞號。
 [[ratelimits]]

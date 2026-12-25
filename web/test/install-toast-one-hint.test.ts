@@ -17,7 +17,7 @@ const deferred = ref(false);
 const shown = () => !!root.querySelector(".install:not([class*=leave])");
 beforeEach(() => {
   deferred.value = false;
-  installPrompt.visible = false; tourState.step = null; newcomerTour.day = 0; newcomerPrompt.showing = false; petSpeaking.value = false;
+  installPrompt.visible = false; installPrompt.inRoom = false; tourState.step = null; newcomerTour.day = 0; newcomerPrompt.showing = false; petSpeaking.value = false;
   root = document.createElement("div"); document.body.append(root);
   app = createApp({ render: () => h(InstallToast, { defer: deferred.value }) }).use(i18n); app.mount(root);
 });
@@ -42,6 +42,16 @@ it("waits while a tour or the newcomer card is on screen", async () => {
   expect(shown()).toBe(false);
   tourState.step = null; newcomerPrompt.showing = true; await nextTick();
   expect(shown()).toBe(false);
+});
+
+it("stays away while the player is in a room and comes back after, without counting as dismissed", async () => {
+  installPrompt.visible = true; await nextTick();
+  expect(document.querySelector(".install")).not.toBeNull();
+  installPrompt.inRoom = true; await nextTick();
+  expect(installPrompt.onScreen).toBe(false);
+  expect(installPrompt.visible).toBe(true);
+  installPrompt.inRoom = false; await nextTick();
+  expect(installPrompt.onScreen).toBe(true);
 });
 
 it("waits for the pet to finish talking, then stays put", async () => {

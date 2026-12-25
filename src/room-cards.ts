@@ -4,7 +4,7 @@ import type { CardRow } from "./cards";
 import type { ProviderId } from "./providers";
 import type { RoomCard, RoomCards, RoomNamespace } from "./room-entry";
 import {
-  captureRoomCardVersion, checkRoomJoinCardEligibility, previewHostRoomExtensions, readActiveRoomCardVersion, releaseRoomCardVersion, setRoomMembershipGateway,
+  captureRoomCardVersion, checkRoomJoinCardEligibility, readActiveRoomCardVersion, releaseRoomCardVersion, setRoomMembershipGateway,
 } from "./room-version";
 import { HttpError, pickLocale, type Env } from "./types";
 
@@ -41,13 +41,12 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
     async check(c, roomId, viewer, joining) {
       const found = await checkRoomJoinCardEligibility(c.env, roomId, viewer, Date.now(), joining ? "join_new" : "member_read");
       if (found.ok) return { ok: true, card: shown(c, found.card, found.room.card_id), version: found.room.version_token, extensions: found.extensions };
+      // 擴充的分級跟卡片一樣對待：看不到的人連擴充的名字與房裡的人都看不到
+      const kept = (reason: string) => found.error === "extension_unusable" && found.extensions?.some((x) => x.reason === reason);
+      if (kept("region_unavailable")) return { ok: false, reason: "region" };
+      if (kept("adult_content")) return { ok: false, reason: "adult" };
       if (found.error === "extension_unusable" && found.card) return { ok: false, reason: "extensions", card: shown(c, found.card), extensions: found.extensions ?? [] };
       return { ok: false, reason: found.error === "adult_content" ? "adult" : found.error === "region_unavailable" ? "region" : found.error === "card_private_unavailable" ? "closed" : "gone" };
-    },
-    async extensions(c, ref, viewer) {
-      try {
-        return (await previewHostRoomExtensions(c.env, { cardRef: ref, hostAuthorization: viewer.authorization || undefined, viewerAllowAdult: viewer.allowAdult, viewerCountryRegion: viewer.countryRegion })).extensions;
-      } catch (e) { throw refusedCard(e); }
     },
     async release(c, roomId) { await releaseRoomCardVersion(c.env, roomId); },
   };

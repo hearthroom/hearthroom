@@ -11,7 +11,7 @@ import { ApiError } from "./api";
 import { communityRequest } from "./community";
 import { roomsDecided, roomsOpen, roomsPending } from "./features";
 import type { RoomPass } from "./room-invite";
-import type { RoomExtension, RoomPanelHost, RoomPanelInfo, RoomPanelMember, RoomPanelName, RoomPanelState } from "./rooms";
+import type { RoomPanelHost, RoomPanelInfo, RoomPanelMember, RoomPanelName, RoomPanelState } from "./rooms";
 
 // ---- 舞台那一側的型別（上游 common/room.ts、room-socket.ts），只寫這裡用得到的 ----
 export type RoomFrame =
@@ -31,8 +31,12 @@ export interface RoomPort {
   link(code: string): string | null;
   panel(panel: RoomPanelName, memberId: string | null): boolean;
   stalled(on: boolean): void;
+  /** 要不要跟卡片說這裡能開房；殼開始前才問。 */
+  offered?(): boolean;
+  /** 重新載入平常的這一頁。 */
+  goSolo?(): void;
 }
-type PlatformFrame = { t: "takeover"; to: string } | { t: "room"; act: "end" } | { t: "room"; act: "remove"; to: string } | { t: "room"; act: "update"; set: { locked: boolean } };
+type PlatformFrame = { t: "room"; act: "end" } | { t: "room"; act: "remove"; to: string } | { t: "room"; act: "update"; set: { locked: boolean } };
 export interface RoomSocket extends RoomPort { hidden(hidden: boolean): void; stop(): void; ask(frame: PlatformFrame): Promise<void> }
 export interface RoomSocketDeps {
   pending: RoomPort["pending"]; link: RoomPort["link"]; panel: RoomPort["panel"];
@@ -42,8 +46,8 @@ export interface RoomSocketDeps {
 /** 畫布現在裝著哪一份內容；沒有 workshopHash＝說不準。 */
 export interface LoadedPage { workshopHash?: string; assetVersion?: number }
 
-/** 房間結束後保留聊天供檢舉的時數；跟房間服務的 ROOM_KEEP_MS 同一個數字。 */
-const KEEP_HOURS = 24;
+/** 舞台幫忙改網址：它為了返回鍵多墊的幾格瀏覽紀錄先收掉，改好再墊回來。直接改只改得到最上面一格，重新整理會退回底下的舊網址。 */
+export type Readdress = (change: () => void | Promise<void>) => Promise<void>;
 
 /** 房間要的那一版卡片（GET /v1/rooms/:code/card），只有房裡的人讀得到。 */
 export interface RoomCard { cardNumber: string; roleId: string; version: string; name: string }
@@ -60,7 +64,6 @@ export function roomCodeOf(raw: unknown): string | null {
 /** 平台面板露出來的方法（RoomPanels.vue）。 */
 export interface RoomPanelsRef {
   open(panel: RoomPanelName, memberId?: string | null): boolean;
-  confirmStart(retentionHours?: number | null, extensions?: readonly RoomExtension[]): Promise<boolean>;
   showRestricted(until: number): void;
   showWithdrawn(): void;
 }
@@ -74,10 +77,10 @@ export interface PlayRoomPage {
   token(): Promise<string | null>;
   /** 邀請連結。 */
   link(code: string): string;
-  /** 把網址換成在這間房裡（或不在任何一間），不重新載入。 */
-  mark(code: string | null): void;
-  /** 整頁載入這間房的版本。 */
-  load(code: string): void;
+  /** 把網址換成在這間房裡（或不在任何一間），不重新載入。先記下這一格瀏覽紀錄選的存檔，回傳真正去改的那一步。 */
+  mark(code: string | null): () => Promise<void>;
+  /** 整頁載入這間房的版本；null 是平常的頁面。 */
+  load(code: string | null): void;
 }
 
 const KNOWN = new Set(["NOT_SUPPORTED", "INVALID_ARGS", "RATE_LIMITED", "NETWORK", "CONFLICT", "ROOM_UNAVAILABLE", "ROOM_FULL", "VERSION_MISMATCH", "NOT_ALLOWED"]);
@@ -88,6 +91,7 @@ export interface RoomGate { open(): boolean | null; decided(): Promise<boolean> 
 
 export function createPlayRoom(gate: RoomGate) {
   let page: PlayRoomPage | null = null;
+  let readdress: Readdress = async (change) => change();
   let socket: RoomSocket | null = null;
   /** 這一頁屬於哪一間房。 */
   let bound: string | null = null;
@@ -100,6 +104,8 @@ export function createPlayRoom(gate: RoomGate) {
   /** 已經確定進得去下一間，正在離開原本那一間：它的結束不算離開房間。 */
   let moving = false;
   let skew = 0;
+  /** 房間開出來的下一間。 */
+  const onwards = new Set<string>();
   /** 這一次進房拿到的；重連拿的不算，它可能在換房間的途中才回來。 */
   let lastPass: RoomPass | null = null;
 
@@ -126,11 +132,15 @@ export function createPlayRoom(gate: RoomGate) {
     }
   }
 
+  /** 改網址或換掉這一頁；輪到時已經不在這一頁就算了。 */
+  const address = (at: PlayRoomPage, change: () => void | Promise<void>) => { void readdress(() => page === at ? change() : undefined).catch(() => {}); };
+  /** 整頁換掉：不會回來了，所以不結束，舞台也就不再墊紀錄。 */
+  const load = (at: PlayRoomPage, code: string | null) => address(at, () => { at.load(code); return new Promise(() => {}); });
   const bind = (code: string | null) => {
     if (bound === code) return;
     bound = code;
     invited = false;
-    page?.mark(code);
+    if (page) address(page, page.mark(code));
   };
 
   /** 房間說的事照樣交給卡片，同時留一份給平台面板。 */
@@ -148,7 +158,7 @@ export function createPlayRoom(gate: RoomGate) {
             skew = frame.now - Date.now();
             const { code } = frame.info;
             // 房間裡還不能存檔，不請玩家存
-            state.value = { code, url: page?.link(code) ?? null, cardName: page?.cardName ?? "", hasSaves: false, retentionHours: KEEP_HOURS, info: frame.info, members: frame.members, leadId: frame.lead.id };
+            state.value = { code, url: page?.link(code) ?? null, cardName: page?.cardName ?? "", hasSaves: false, info: frame.info, members: frame.members, leadId: frame.lead.id };
           } else if (frame.t === "room") set({ info: frame.info, members: frame.members });
           else if (frame.t === "lead") set({ leadId: frame.lead.id });
           else if (frame.t === "end") {
@@ -164,9 +174,10 @@ export function createPlayRoom(gate: RoomGate) {
     };
   }
 
-  function connect(create: (deps: RoomSocketDeps) => RoomSocket, roleId: string, loaded: () => LoadedPage): RoomPort | null {
+  function connect(create: (deps: RoomSocketDeps) => RoomSocket, roleId: string, loaded: () => LoadedPage, around: Readdress = async (change) => change()): RoomPort | null {
     if (!page || page.roleId !== roleId || gate.open() === false) return null;
     const at = page;
+    readdress = around;
     const line = create({
       pending: () => (bound ? invited ? "invite" : "rejoin" : null),
       link: (code) => at.link(code),
@@ -183,7 +194,11 @@ export function createPlayRoom(gate: RoomGate) {
         if (!code) throw failure("ROOM_UNAVAILABLE");
         try {
           const pass = await call<RoomPass>(`/rooms/${code}/enter`, { card: at.number, spectator: request.join.spectator, ...(resume === undefined ? {} : { resume }) });
-          if (resume === undefined) lastPass = pass;
+          if (resume === undefined) {
+            lastPass = pass;
+            // 平常載入的這一頁有玩家自己的對話：去卡片指定的別間一定整頁重載，開過房、版本一樣也不例外
+            if (!at.room && code !== bound && !onwards.has(code)) version = null;
+          }
           return pass;
         } catch (err) {
           // 這一頁在等的那一間已經沒有了；斷線重連的由連線那一層說結束
@@ -191,21 +206,21 @@ export function createPlayRoom(gate: RoomGate) {
           throw err;
         }
       },
-      next: (code, options) => call<{ code: string }>(`/rooms/${code}/next`, { options }),
+      next: async (code, options) => { const made = await call<{ code: string }>(`/rooms/${code}/next`, { options }); onwards.add(made.code); return made; },
     });
     socket?.stop();
     socket = line;
     line.hidden(document.hidden);
     return {
       pending: line.pending, link: line.link, panel: line.panel, post: line.post, next: line.next, stalled: line.stalled,
+      // 還沒問到答案就先當沒有：寧可這次不出現，也不讓沒開放的人看到按了沒用的按鈕
+      offered: () => gate.open() === true,
+      goSolo: () => load(at, null),
       async open(request, sink, admitted) {
-        // 開卡時還沒問到的，到要用的這一刻才等
         if (!(await gate.decided())) throw failure("NOT_SUPPORTED");
         wanted.value = true;
-        if ("create" in request) {
-          const { extensions } = await call<{ extensions: RoomExtension[] }>(`/rooms/extensions?card=${encodeURIComponent(at.number)}`);
-          if (!(await (await panel()).confirmStart(KEEP_HOURS, extensions))) throw failure("UNAUTHORIZED");
-        }
+        // 沒有面板就邀不了人：載不下來時不開一間沒人進得來的房
+        if ("create" in request) await panel();
         const mine = (opens += 1);
         let left = false;
         try {
@@ -215,7 +230,7 @@ export function createPlayRoom(gate: RoomGate) {
             left = true;
             const pass = lastPass!;
             if (pass.version !== version) {
-              at.load(pass.code);
+              load(at, pass.code);
               // 這一頁要換掉了，不再往下連
               await new Promise(() => {});
             }
@@ -242,7 +257,6 @@ export function createPlayRoom(gate: RoomGate) {
     setLocked: (on: boolean) => ask({ t: "room", act: "update", set: { locked: on } }),
     remove: (memberId: string) => ask({ t: "room", act: "remove", to: memberId }),
     end: () => ask({ t: "room", act: "end" }),
-    takeover: (memberId: string) => ask({ t: "takeover", to: memberId }),
   };
 
   return {

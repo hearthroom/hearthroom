@@ -198,9 +198,9 @@ describe("card event APIs", () => {
 });
 
 describe("room APIs", () => {
-  it("is nowhere while the gate is off, including the list of extensions a room would use", async () => {
+  it("is nowhere while the gate is off", async () => {
     const nowhere = await call("/v1/moderation/workshop-appeals", OUTSIDER);
-    for (const path of ["/v1/rooms/extensions?card=1", "/v1/rooms/K7WM2QHX4T/card", "/v1/rooms/K7WM2QHX4T/invite"]) {
+    for (const path of ["/v1/rooms/K7WM2QHX4T/card", "/v1/rooms/K7WM2QHX4T/invite"]) {
       const got = await call(path, OUTSIDER);
       expect([got.status, got.json]).toEqual([nowhere.status, nowhere.json]);
     }

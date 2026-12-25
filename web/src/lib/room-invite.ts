@@ -8,9 +8,12 @@ export interface RoomPass { code: string; card: number; ticket: string; page: nu
 export const enterRoom = (code: string, options: { spectator: boolean; resume?: number }, token: string) =>
   communityRequest<RoomPass>(`/rooms/${encodeURIComponent(code)}/enter`, token, "POST", options);
 
+/** 進房前的資料；已經在房裡的人也讀得到。 */
+export const roomInvite = (code: string, token: string) => communityRequest<RoomInvite>(`/rooms/${encodeURIComponent(code)}/invite`, token);
+
 export function roomInviteSource(deps: { token(): Promise<string | null>; go(pass: RoomPass): Promise<unknown> }): RoomInviteSource {
   return {
-    load: (code, token) => communityRequest<RoomInvite>(`/rooms/${encodeURIComponent(code)}/invite`, token),
+    load: roomInvite,
     async enter(code, options) {
       const token = await deps.token();
       if (!token) throw new Error("session required");

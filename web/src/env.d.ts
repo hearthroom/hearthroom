@@ -65,7 +65,7 @@ declare module "moonstage/stage" {
     /** 卡片內容（介紹、作者資產、擴充）改向這裡要；null＝跟其他請求一樣（lib/play-room.ts）。 */
     cardContentBase?(): string | null;
     /** 聯機房間：給這張卡一條通往房間的線；沒開放回 null（lib/play-room.ts）。 */
-    rooms?: { connect(roleId: string, page: () => import("@/lib/play-room").LoadedPage): import("@/lib/play-room").RoomPort | null };
+    rooms?: { connect(roleId: string, page: () => import("@/lib/play-room").LoadedPage, readdress: import("@/lib/play-room").Readdress): import("@/lib/play-room").RoomPort | null };
   }
   export interface StageI18n {
     getLocaleMessage(locale: string): Record<string, unknown>;

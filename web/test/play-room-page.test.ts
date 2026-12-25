@@ -45,10 +45,10 @@ async function mount(path: string, signedIn = true) {
   await settle();
 }
 /** 舞台真的去要一條線；回傳連線那一層拿到的東西。 */
-const line = () => {
+const line = (readdress?: (change: () => void | Promise<void>) => Promise<void>) => {
   let deps: any;
   const port = playRoom.connect((given) => { deps = given; return { ...given, hidden() {}, stop() {}, post() {}, close() {}, stalled() {}, ask: async () => {}, next: async () => ({ code: "" }),
-    async open(request: any, sink: any, admitted: any) { await deps.enter(request); await admitted(); tell = sink.frame; } } as any; }, "role-now", () => ({ workshopHash: "h", assetVersion: 1 }));
+    async open(request: any, sink: any, admitted: any) { await deps.enter(request); await admitted(); tell = sink.frame; } } as any; }, "role-now", () => ({ workshopHash: "h", assetVersion: 1 }), readdress);
   return port;
 };
 let tell: (frame: any) => void = () => {};
@@ -68,6 +68,15 @@ it.each([true, false, null])("平常的遊玩頁照舊，不讀房間也不等�
   await mount("/play/7");
   expect([mocks.stage.mock.calls.length, mocks.resolve.mock.calls.length, mocks.room.mock.calls.length]).toEqual([1, 1, 0]);
   expect([playRoom.contentBase(), playRoom.inRoom(), line() === null]).toEqual([null, false, open === false]);
+  // 還沒問到答案也不跟卡片說能開房
+  if (open !== false) expect(line()!.offered!()).toBe(open === true);
+});
+
+it.each([true, false])("房間關著時，帶著房間的網址照常開卡；網址留著，之後重新整理還回得去（登入：%s）", async (signedIn) => {
+  setRoomsForTest(false);
+  await mount(`/play/7?room=${CODE}`, signedIn);
+  expect([mocks.room.mock.calls.length, mocks.resolve.mock.calls.length, mocks.stage.mock.calls.length]).toEqual([0, 1, 1]);
+  expect([playRoom.contentBase(), playRoom.inRoom(), router.currentRoute.value.fullPath]).toEqual([null, false, `/play/7?room=${CODE}`]);
 });
 
 it("從房間連結進來：載房間那一版，不查上次的存檔；重新整理會說是回來", async () => {
@@ -101,7 +110,7 @@ it("格式不對的碼當沒有；房間以外的模式不理它", async () => {
 it("開房後網址記著房間，房間結束就拿掉；兩次舞台都不重掛", async () => {
   await mount("/play/7");
   vi.stubGlobal("fetch", async (input: any) => new Response(JSON.stringify(String(input).includes("/extensions") ? { extensions: [] } : { code: CODE, url: "wss://x", ticket: "t", page: 1, version: "v1", card: "7" }), { headers: { "Content-Type": "application/json" } }));
-  playRoom.setPanels({ open: () => true, confirmStart: async () => true, showRestricted() {}, showWithdrawn() {} });
+  playRoom.setPanels({ open: () => true, showRestricted() {}, showWithdrawn() {} });
   await line()!.open({ create: {} }, { frame() {}, connection() {} } as any, async () => {});
   await settle();
   expect(router.currentRoute.value.fullPath).toBe(`/play/7?room=${CODE}`);
@@ -109,4 +118,16 @@ it("開房後網址記著房間，房間結束就拿掉；兩次舞台都不重�
   await settle();
   expect(router.currentRoute.value.fullPath).toBe("/play/7");
   expect([mocks.stage.mock.calls.length, mocks.resolve.mock.calls.length, mocks.room.mock.calls.length]).toEqual([1, 1, 0]);
+});
+
+it("改網址時已經退回底下那一格紀錄，後來選的存檔照樣跟著走", async () => {
+  await mount("/play/7");
+  vi.stubGlobal("fetch", async (input: any) => new Response(JSON.stringify(String(input).includes("/extensions") ? { extensions: [] } : { code: CODE, url: "wss://x", ticket: "t", page: 1, version: "v1", card: "7" }), { headers: { "Content-Type": "application/json" } }));
+  playRoom.setPanels({ open: () => true, showRestricted() {}, showWithdrawn() {} });
+  const archive = { player: 1, provider: "arkolink", path: "/play/7", conversationId: "picked" };
+  window.history.replaceState({ playArchive: archive }, "");
+  const replace = vi.spyOn(router, "replace");
+  await line(async (change) => { window.history.replaceState({}, ""); await change(); })!.open({ create: {} }, { frame() {}, connection() {} } as any, async () => {});
+  await settle();
+  expect(replace.mock.calls.map(([to]) => (to as any).state)).toEqual([{ playArchive: { ...archive, path: `/play/7?room=${CODE}` }, roomInvite: null }]);
 });

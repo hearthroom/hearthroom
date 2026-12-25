@@ -5,7 +5,7 @@ import { encodeGitPath, githubCommit, githubSource, SHA256 } from "./game-github
 
 const ENGINES = ["phaser", "three", "godot", "dom", "none"] as const;
 const KINDS = ["core", "engine-adapter", "ui", "template", "asset-pack", "library"] as const;
-const CAPABILITIES = ["contexts", "cardTools", "saves", "archive", "shared"] as const;
+const CAPABILITIES = ["contexts", "cardTools", "saves", "archive", "shared", "rooms"] as const;
 export type Engine = typeof ENGINES[number];
 export const isGameEngine = (value: unknown): value is Engine => ENGINES.includes(value as Engine);
 export const isComponentKind = (value: unknown): value is typeof KINDS[number] => KINDS.includes(value as typeof KINDS[number]);

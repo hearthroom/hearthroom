@@ -31,6 +31,10 @@ describe("projectComponentIndex", () => {
       provides: { commands: [], events: [], contexts: [], tools: [], variables: null }, saveVersion: 1, agentGuide: "AGENTS.md" };
     expect(isComponentManifest(manifest)).toBe(true);
     expect(isComponentManifest({ ...manifest, entry: undefined })).toBe(false);
+    const needs = (...capabilities: string[]) => ({ ...manifest, requires: { ...manifest.requires, capabilities } });
+    expect(isComponentManifest(needs("rooms"))).toBe(true);
+    expect(isComponentManifest(needs("rooms", "saves"))).toBe(true);
+    expect(isComponentManifest(needs("network"))).toBe(false);
   });
 
   it("still rejects the whole file for every other problem, including one on the skipped entry", () => {
