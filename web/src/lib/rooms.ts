@@ -97,7 +97,7 @@ export function takeoverChoices({ info, members, leadId }: RoomPanelState): Take
 
 // ---- 檢舉 ----
 
-export const ROOM_REPORT_REASONS = ["spam", "abuse", "sexual", "privacy", "minor", "other"] as const;
+export const ROOM_REPORT_REASONS = ["abuse", "spam", "other"] as const;
 export type RoomReportReason = (typeof ROOM_REPORT_REASONS)[number];
 export const ROOM_REPORT_NOTE_MAX = 300;
 
@@ -115,8 +115,6 @@ export interface RoomReportOldest { id: string; reason: RoomReportReason; create
 
 export type RoomReportOutcome =
   | { kind: "received" }
-  /** 案件已在處理，這次的內容沒有另外存下來。 */
-  | { kind: "in_progress" }
   | { kind: "limit"; oldest: RoomReportOldest | null }
   /** 還沒說過話、沒有保留的內容。 */
   | { kind: "nothing" }
@@ -162,7 +160,8 @@ export async function submitRoomReport(target: RoomReportTarget, input: RoomRepo
       operationId,
       ...(input.replaceReportId ? { replaceReportId: input.replaceReportId } : {}),
     });
-    return { kind: result.stored ? "received" : "in_progress" };
+    // 沒有存下來就不能說收到了
+    return result.stored ? { kind: "received" } : { kind: "failed", reason: "retry" };
   } catch (err) {
     return reportFailure(err);
   }

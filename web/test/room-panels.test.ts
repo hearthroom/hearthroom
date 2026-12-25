@@ -242,12 +242,17 @@ describe("檢舉", () => {
     await click("report-block");
     expect(text()).toContain("封鎖米糰？");
   });
-  it("案件已在處理：不說收到了", async () => {
+  it("原因只有三種，順序固定", async () => {
+    await openReport();
+    expect([...document.querySelectorAll<HTMLInputElement>("input[name=room-report-reason]")].map((i) => i.value)).toEqual(["abuse", "spam", "other"]);
+    expect([...document.querySelectorAll(".report__reason")].map((l) => l.textContent!.trim())).toEqual(["辱罵或騷擾", "廣告或洗版", "其他"]);
+  });
+  it("伺服器說沒有存下來：不說收到了，留在表單可以再送", async () => {
     replies[POST] = { body: { stored: false } };
     await openReport();
-    await pick("minor");
+    await pick("abuse");
     await click("report-send");
-    expect(text()).toContain("這次的內容沒有另外存下來");
+    expect(text()).toContain("這次沒有送出");
     expect(text()).not.toContain("收到了");
   });
   it("「其他」要寫說明才能送", async () => {
@@ -363,10 +368,10 @@ describe("我的投訴", () => {
     expect(text()).toContain("狼人殺");
     await click("recent-open");
     await click([...document.querySelectorAll<HTMLElement>(".room-row")].find((r) => r.textContent!.includes("米糰"))!);
-    await pick("privacy");
+    await pick("spam");
     await click("report-send");
     const sent = requests.find((r) => r.method === "POST")!.body;
-    expect(sent).toMatchObject({ reportTarget: "rpt_x", reason: "privacy" });
+    expect(sent).toMatchObject({ reportTarget: "rpt_x", reason: "spam" });
     expect(sent.targetMemberId).toBeUndefined();
     expect(byId("report-block")).toBeNull();
   });

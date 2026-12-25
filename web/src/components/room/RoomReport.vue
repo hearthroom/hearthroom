@@ -1,7 +1,7 @@
 <script setup lang="ts">
 /**
  * 檢舉一個一起玩的人：表單與送出後的各種結果。放在 PresetSheet 裡用，標題跟著結果換（v-model:title）。
- * 「已收到」與「案件已在處理、這次沒有另外存」是兩件事，不能都說收到了（D-20261225-17）。
+ * 沒有存下來就不能說收到了（D-20261225-17）。原因只有三種（owner 12-25）：房間裡只有文字，會吵的就是罵人與廣告。
  */
 import { computed, nextTick, ref, watch, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
@@ -31,7 +31,6 @@ const actions = ref<HTMLElement | null>(null);
 watchEffect(() => {
   const kind = settled.value?.kind;
   title.value = kind === "received" ? t("rooms.report.receivedTitle")
-    : kind === "in_progress" ? t("rooms.report.progressTitle")
     : kind === "limit" ? t("rooms.report.limitTitle", { name: name.value })
     : kind === "nothing" || kind === "ai" ? t("rooms.report.nothingTitle")
     : kind === "closed" ? t("rooms.report.closedTitle")
@@ -56,7 +55,6 @@ async function send(replaceReportId?: string) {
   <template v-if="settled">
     <div role="status">
       <p v-if="settled.kind === 'received'" class="muted">{{ $t("rooms.report.receivedBody") }}</p>
-      <p v-else-if="settled.kind === 'in_progress'" class="muted">{{ $t("rooms.report.progressBody") }}</p>
       <p v-else-if="settled.kind === 'limit'" class="muted">{{ settled.oldest ? $t("rooms.report.limitBody") : $t("rooms.report.limitOnly") }}</p>
       <p v-else-if="settled.kind === 'nothing'" class="muted">{{ $t("rooms.report.nothingBody", { name }) }}</p>
       <p v-else-if="settled.kind === 'ai'" class="muted">{{ $t("rooms.report.aiBody") }}</p>
