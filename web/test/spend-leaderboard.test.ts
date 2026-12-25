@@ -67,14 +67,35 @@ it('closes with Escape after a disabled control leaves focus on the body and ret
  expect(document.querySelector('.spend-sheet')).toBeNull();expect(host.inert).toBe(false);expect(document.activeElement).toBe(opener);
 });
 
-it('keeps the compact excluded status short and preserves the complete author reason inside the board',async()=>{
+it('keeps the compact excluded status short and preserves the complete reason inside the board',async()=>{
  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
- mocks.board.mockResolvedValue({list:[],self:null,selfState:'author',total:0,nextOffset:null});
+ mocks.board.mockResolvedValue({list:[],self:null,selfState:'test',total:0,nextOffset:null});
  const host=document.createElement('div');document.body.append(host);
  app=createApp(CardSpendLeaderboard,{cardId:'fixture'});app.use(i18n);app.mount(host);await flush();
  expect(host.querySelector('.spend-mobile__mine')?.textContent).toBe(i18n.global.t('spendBoard.excluded'));
  host.querySelector<HTMLButtonElement>('.spend-mobile button')!.click();await flush();
- expect(document.querySelector('.spend-mine>div')?.textContent).toContain(i18n.global.t('spendBoard.author'));
+ expect(document.querySelector('.spend-mine>div')?.textContent).toContain(i18n.global.t('spendBoard.test'));
+});
+it('says the author\'s own spend is unavailable, not unranked, when only that figure is missing',async()=>{
+ vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
+ const list=[{rank:1,credits:'500',anonymous:true,isSelf:false}],t=i18n.global.t;
+ const spent=(points:string)=>t('spendBoard.authorSpent',{amount:t('spendBoard.pointsAmount',{points})});
+ for(const [selfState,authorCredits,line,footer] of [
+  ['author',undefined,t('spendBoard.authorUnavailable'),t('spendBoard.authorUnavailable')],
+  ['author','0',spent('0'),t('spendBoard.author')],
+  ['unranked',undefined,t('spendBoard.shortUnranked'),t('spendBoard.shortUnranked')],
+ ] as const){
+  mocks.board.mockResolvedValue({list,self:null,selfState,total:1,nextOffset:null,...(authorCredits===undefined?{}:{authorCredits})});
+  const host=document.createElement('div');document.body.append(host);
+  app=createApp(CardSpendLeaderboard,{cardId:'fixture'});app.use(i18n);app.mount(host);await flush();
+  expect(host.querySelector('.spend-mobile__mine')?.textContent).toBe(line);
+  expect(host.querySelector('.spend-summary__mine')?.textContent).toBe(line);
+  expect(host.querySelectorAll('.spend-summary .spend-list>li')).toHaveLength(1);
+  host.querySelector<HTMLButtonElement>('.spend-mobile button')!.click();await flush();
+  expect(document.querySelector('.spend-mine>div p')?.textContent?.trim()).toBe(footer);
+  expect(document.querySelectorAll('.spend-sheet .spend-list>li')).toHaveLength(1);
+  app.unmount();document.body.innerHTML='';
+ }
 });
 it('shows the author their own spend beside the board without a rank',async()=>{
  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
@@ -90,6 +111,20 @@ it('shows the author their own spend beside the board without a rank',async()=>{
  expect(mine.querySelector('p')?.textContent).toBe(i18n.global.t('spendBoard.author'));
  expect(mine.querySelector('span')?.textContent).toContain(formatCredits('1234',i18n.global.locale.value));
  expect(document.querySelectorAll('.spend-sheet .spend-list>li')).toHaveLength(1);
+});
+it('keeps the figure already shown when a later page arrives without it',async()=>{
+ vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
+ for(const [selfState,field,shown] of [['author','authorCredits','.spend-summary__mine'],['unranked','viewerCredits','.spend-summary__live']] as const){
+  const page=(rank:number,extra:object)=>({list:[{rank,credits:'500',anonymous:true,isSelf:false}],self:null,selfState,total:2,nextOffset:rank===1?1:null,...extra});
+  mocks.board.mockImplementation(async(_id:string,_token:unknown,offset=0)=>offset?page(2,{}):page(1,{[field]:'1234'}));
+  const host=document.createElement('div');document.body.append(host);
+  app=createApp(CardSpendLeaderboard,{cardId:'fixture'});app.use(i18n);app.mount(host);await flush();
+  host.querySelector<HTMLButtonElement>('.spend-mobile button')!.click();await flush();
+  document.querySelector<HTMLButtonElement>('.spend-more')!.click();await flush();
+  expect(document.querySelectorAll('.spend-sheet .spend-list>li')).toHaveLength(2);
+  expect(host.querySelector(shown)?.textContent).toContain(formatCredits('1234',i18n.global.locale.value));
+  app.unmount();document.body.innerHTML='';
+ }
 });
 it('keeps the rank on the saved board while the footer shows the viewer\'s live spend',async()=>{
  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
