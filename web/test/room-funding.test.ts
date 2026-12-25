@@ -75,6 +75,13 @@ it("自己停下來後說一次用了多少；重新整理後不再說", async (
   expect(told).toEqual([]);
 });
 
+it("停的時候還有一則在寫：寫完的新數字標成更新，不是又停了一次", async () => {
+  reply = () => ({ body: paying(1, true) });
+  await start();
+  await changed(ended(2)); await changed(ended(3, { spent: 230 })); await changed(ended(4, { spent: 230 }));
+  expect(told).toEqual([{ kind: "ended", roomId: "r1", reason: "stopped", spent: 214 }, { kind: "recounted", spent: 230 }]);
+});
+
 it("有隱藏行動的卡：停的時候只說停了，房間結束後才說用了多少", async () => {
   reply = () => ({ body: paying(1, true) });
   await start();

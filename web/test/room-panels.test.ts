@@ -735,10 +735,14 @@ describe("AI 積分", () => {
 
   it("明細從結束的提示進去，只列自己付的", async () => {
     const { push } = await start(mineNow());
-    replies["GET /room-funding/spending"] = () => ({ body: { total: 50, payers: [{ memberId: "kai", isSelf: true, charged: 20 }, { memberId: "yu", isSelf: false, charged: 30 }], items: [{ memberId: "kai", kind: "reply", at: "2026-12-25T12:31:00Z", credits: 20 }, { memberId: "yu", kind: "retry", at: "2026-12-25T12:33:00Z", credits: 30 }], nextCursor: null } });
+    replies["GET /room-funding/spending"] = () => ({ body: { total: 50, payers: [{ memberId: "kai", isSelf: true, charged: 25 }, { memberId: "yu", isSelf: false, charged: 30 }], items: [{ memberId: "kai", kind: "reply", at: "2026-12-25T12:31:00Z", credits: 20 }, { memberId: "yu", kind: "retry", at: "2026-12-25T12:33:00Z", credits: 30 }], nextCursor: null } });
     await push({ ...none, revision: 3, mine: { ...mineNow().mine, status: "ended", endReason: "room_ended", spent: 20 } });
+    // 最後一則寫完，數字多了：同一條提示直接換數字
+    await push({ ...none, revision: 4, mine: { ...mineNow().mine, status: "ended", endReason: "room_ended", spent: 25 } });
+    expect(text()).toContain("你在這個房間用了 25 積分");
+    expect(text()).not.toContain("用了 20 積分");
     await click(button("查看明細"));
-    expect(byId("spending-sum")!.textContent).toContain("20 積分");
+    expect(byId("spending-sum")!.textContent).toContain("25 積分");
     expect(text()).toContain("AI 回覆");
     expect(text()).not.toContain("AI 重說");
   });

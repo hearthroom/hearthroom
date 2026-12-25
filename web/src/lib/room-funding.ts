@@ -76,7 +76,9 @@ export const FUNDING_GONE: ReadonlySet<string> = new Set(["room_funding_unavaila
 export type FundingEvent =
   | { kind: "started"; payer: FundingPayer }
   /** 自己的支付停了；或停的時候還不能說花費，現在能說了。 */
-  | { kind: "ended"; roomId: string; reason: string; spent: number | null };
+  | { kind: "ended"; roomId: string; reason: string; spent: number | null }
+  /** 停的時候還有一則在寫，寫完後數字多了。 */
+  | { kind: "recounted"; spent: number };
 
 const NOT_READY_TRIES = 5, NOT_READY_MS = 1_000, LAST_MS = 3_000, LAST_TRIES = 20, RETRY_MS = [3_000, 10_000, 30_000];
 
@@ -108,6 +110,7 @@ export function useRoomFunding(deps: {
     // 換上限時舊的那次也會結束，不是停下來
     if (was && mine?.status === "ended" && mine.endReason !== "renewed" && (was.status !== "ended" || (was.spent === null && mine.spent !== null)))
       deps.told({ kind: "ended", roomId: room, reason: mine.endReason ?? "", spent: mine.spent });
+    else if (was?.status === "ended" && mine?.paymentId === was.paymentId && mine.spent !== null && mine.spent !== was.spent) deps.told({ kind: "recounted", spent: mine.spent });
     if (payer || !next.available) dropped.value = false;
     else if (last) dropped.value = !last.isSelf || mine?.endReason === "time_limit";
   }

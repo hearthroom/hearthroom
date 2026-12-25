@@ -228,6 +228,7 @@ watch([payer, canPay], ([now, can]) => {
   if (stack.value.some((v) => v.name === "payment" || (v.name === "pay" && v.limit !== undefined)) ? !now?.isSelf : view.value?.name === "pay" && !can) void closeAll();
 });
 
+let endedToast: typeof toast.value = null;
 function toldFunding(event: FundingEvent) {
   if (event.kind === "started") {
     const name = nameOf(event.payer.memberId);
@@ -235,8 +236,10 @@ function toldFunding(event: FundingEvent) {
     else if (name) toast.value = { message: t("rooms.pay.started", { name }) };
     return;
   }
+  // 結束的提示還開著就換數字；已經收掉就不再跳一次，明細裡看得到最新的
+  if (event.kind === "recounted") { if (toast.value && toast.value === endedToast) endedToast.message = t("rooms.pay.ended", { n: whole(event.spent) }); return; }
   const { roomId, reason, spent } = event;
-  if (spent) toast.value = { message: t("rooms.pay.ended", { n: whole(spent) }), label: t("rooms.pay.detail"), act: () => { toast.value = null; void show([{ name: "spending", roomId, total: spent }]); } };
+  if (spent) { toast.value = { message: t("rooms.pay.ended", { n: whole(spent) }), label: t("rooms.pay.detail"), act: () => { toast.value = null; void show([{ name: "spending", roomId, total: money.value?.mine?.spent ?? spent }]); } }; endedToast = toast.value; }
   else if (reason === "stopped") toast.value = { message: t("rooms.pay.stopped") };
   else if (reason === "time_limit") toast.value = { message: t("rooms.pay.timeUp") };
   else if (reason === "other_room") toast.value = { message: t("rooms.pay.otherRoom") };
