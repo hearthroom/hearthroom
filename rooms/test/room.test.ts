@@ -1,7 +1,7 @@
 /** 房間服務跑跟本機假房間同一套一致性測試：真的 Durable Object、真的資料表、真的 WebSocket。 */
 import { env, runDurableObjectAlarm, runInDurableObject, SELF, evictDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createRoomApi, roomError, type RoomEventName } from "../../stage/src/common/room";
+import { createRoomApi, roomCreateArgs, roomError, type RoomEventName } from "../../stage/src/common/room";
 import { createRoomSocket, type RoomTicket } from "../../stage/src/common/room-socket";
 import type { LocalPerson, LocalPersonOptions } from "../../stage/src/common/room-local";
 import { roomConformance, type RoomHarness } from "../../stage/src/common/__tests__/room-conformance";
@@ -74,10 +74,13 @@ function harness(evict = false): RoomHarness {
       },
     });
     stops.push(() => socket.stop());
-    const port = { ...socket, open: (request: Parameters<typeof socket.open>[0], sink: Parameters<typeof socket.open>[1]) => socket.open(request, {
-      frame: (f) => { if (f.t === "end") current.delete(account); touched(); sink.frame(f); },
-      connection: (state) => { reconnecting = state === "reconnecting"; touched(); sink.connection(state); },
-    }) };
+    const port = { ...socket, open: (request: Parameters<typeof socket.open>[0], sink: Parameters<typeof socket.open>[1], admitted: () => Promise<void>) => {
+      let joined: string | undefined;
+      return socket.open(request, {
+        frame: (f) => { if (f.t === "end") { reconnecting = false; if (current.get(account) === joined) current.delete(account); } touched(); sink.frame(f); },
+        connection: (state) => { reconnecting = state === "reconnecting"; touched(); sink.connection(state); },
+      }, async () => { joined = current.get(account); await admitted(); });
+    } };
     const api = createRoomApi(port, (event, payload) => { if (!gone) for (const fn of listeners.get(event) ?? []) (fn as (p: unknown) => void)(payload); });
     busy.push(() => networkUp && reconnecting && !gone);
     return {
@@ -135,4 +138,15 @@ it("入場券只能用一次；沒有入場券連不上", async () => {
   ok.webSocket!.accept();
   expect((await dial(made.ticket)).status).toBe(404);
   ok.webSocket!.close();
+});
+
+it("存不進去就整間重建：沒存成的內容不會留在記憶體裡，重建後還能用", async () => {
+  const code = "CCCCCCCCCC";
+  const who = { accountKey: "a", name: "A", avatarUrl: "" };
+  const enter = () => stubOf(code).enter(code, "1", who, { join: { spectator: false } });
+  expect((await stubOf(code).enter(code, "1", who, { create: roomCreateArgs({ capacity: 2 }) })).ok).toBe(true);
+  await runInDurableObject(stubOf(code), (o) => { (o as unknown as { write(): void }).write = () => { throw new Error("disk full"); }; });
+  await expect(stubOf(code).enter(code, "1", { ...who, accountKey: "b", name: "B" }, { join: { spectator: false } })).rejects.toThrow();
+  expect((await enter()).ok).toBe(true);
+  expect((await stubOf(code).preview("a"))!.people.map((p) => p.name)).toEqual(["A"]);
 });

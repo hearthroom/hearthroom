@@ -63,6 +63,9 @@ export class Room extends DurableObject<Env> {
     this.stale = true;
   }
 
+  /** 還開著嗎：上一間要把人帶過來之前先問。 */
+  async alive(): Promise<boolean> { return !!this.engine; }
+
   /** 每個入口先叫：醒來後的第一件事是對帳。 */
   private async wake(): Promise<void> {
     if (!this.stale || !this.engine) return;
@@ -137,7 +140,11 @@ export class Room extends DurableObject<Env> {
     let frame: ClientFrame;
     try { frame = JSON.parse(message); } catch { return; }
     this.activeAt = Date.now();
-    const out = this.engine.receive(at.conn, frame, this.activeAt);
+    const next = frame?.t === "next" ? this.engine.nextCode() : null;
+    // 期間擋住其他事件，跟開下一間一樣；問不到就當作還在，讓進房那一步去判斷
+    if (next && !(await this.ctx.blockConcurrencyWhile(() => this.stub(next).alive().catch(() => true)))) this.engine.forgetNext();
+    let out: RoomOutput;
+    try { out = this.engine.receive(at.conn, frame, this.activeAt); } catch (e) { return this.restart(e); }
     if (frame?.t === "hello" && !at.ready) ws.serializeAttachment({ ...at, ready: true });
     await this.apply(out);
   }
@@ -164,12 +171,15 @@ export class Room extends DurableObject<Env> {
   /** 最後一次聽到這條連線；還沒 ping 過的從連上那一刻算。 */
   protected heardAt(ws: WebSocket, at: Attachment): number { return this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? at.at; }
 
+  private stub(code: string) { return this.env.ROOMS.get(this.env.ROOMS.idFromName(code)); }
+  /** 記憶體裡的可能跟存下來的不一樣了：丟掉重建，頁面會自己接回來。 */
+  private restart(cause: unknown): never { this.ctx.abort("room state could not be saved"); throw cause; }
   /**
    * 開下一間：先開好才記下來。期間擋住這一間的其他事件，送出的順序才不會亂。
    * 開不成就重置這一間：還沒寫進去的不算，頁面自己接回來，按的人看到網路錯誤可以再按；多開的空房間會自己過期。
    */
   private async spawn({ code, version, person, options }: NonNullable<RoomOutput["spawn"]>): Promise<void> {
-    const made = await this.ctx.blockConcurrencyWhile(() => this.env.ROOMS.get(this.env.ROOMS.idFromName(code)).enter(code, version, person, { create: options }).catch(() => null));
+    const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, person, { create: options }).catch(() => null));
     if (!made?.ok) this.ctx.abort("next room could not be opened");
   }
 
@@ -177,14 +187,20 @@ export class Room extends DurableObject<Env> {
   private async apply(out: RoomOutput, also?: () => void): Promise<void> {
     if (out.spawn) await this.spawn(out.spawn);
     const destroyed = out.writes.some((w) => w.t === "destroy");
-    if (!destroyed && (out.writes.length || also)) this.ctx.storage.transactionSync(() => { for (const w of out.writes) this.write(w); also?.(); });
+    if (!destroyed && (out.writes.length || also)) try { this.ctx.storage.transactionSync(() => { for (const w of out.writes) this.write(w); also?.(); }); } catch (e) { this.restart(e); }
     const byConn = new Map(this.sockets().map(([ws, a]) => [a.conn, ws]));
     for (const { conn, frame } of out.sends) try { byConn.get(conn)?.send(JSON.stringify(frame)); } catch { /* 已經斷了，等關閉通知 */ }
-    for (const { conn, reason } of out.closes) byConn.get(conn)?.close(ROOM_CLOSE[reason], reason);
+    for (const { conn, reason } of out.closes) {
+      const ws = byConn.get(conn);
+      // 先拿掉附帶的資料：對方遲遲不回應關閉時，醒來重建也不會把它當成有效的連線
+      ws?.serializeAttachment(null);
+      ws?.close(ROOM_CLOSE[reason], reason);
+    }
     if (destroyed) {
       this.engine = null;
-      await this.ctx.storage.deleteAlarm();
+      // 先刪內容：停在兩步之間的話，剩下的鬧鐘叫醒一間空房間，沒有影響
       await this.ctx.storage.deleteAll();
+      await this.ctx.storage.deleteAlarm();
       return;
     }
     if (out.alarmAt === null) return;
@@ -201,6 +217,6 @@ export class Room extends DurableObject<Env> {
     else if (w.t === "entry") this.exec("INSERT INTO entries (key, json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET json = excluded.json", w.entry.key, JSON.stringify(w.entry));
     else if (w.t === "entry.remove") this.exec("DELETE FROM entries WHERE key = ?", w.key);
     else if (w.t === "message") this.exec("INSERT INTO log (seq, json) VALUES (?, ?)", w.message.seq, JSON.stringify(w.message));
-    else if (w.t === "log.trim") this.exec("DELETE FROM log WHERE seq <= ?", w.upTo);
+    else if (w.t === "message.remove") this.exec("DELETE FROM log WHERE seq = ?", w.seq);
   }
 }
