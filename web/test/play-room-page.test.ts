@@ -68,6 +68,15 @@ it.each([true, false, null])("平常的遊玩頁照舊，不讀房間也不等�
   await mount("/play/7");
   expect([mocks.stage.mock.calls.length, mocks.resolve.mock.calls.length, mocks.room.mock.calls.length]).toEqual([1, 1, 0]);
   expect([playRoom.contentBase(), playRoom.inRoom(), line() === null]).toEqual([null, false, open === false]);
+  // 還沒問到答案也不跟卡片說能開房
+  if (open !== false) expect(line()!.offered!()).toBe(open === true);
+});
+
+it.each([true, false])("房間關著時，帶著房間的網址照常開卡；網址留著，之後重新整理還回得去（登入：%s）", async (signedIn) => {
+  setRoomsForTest(false);
+  await mount(`/play/7?room=${CODE}`, signedIn);
+  expect([mocks.room.mock.calls.length, mocks.resolve.mock.calls.length, mocks.stage.mock.calls.length]).toEqual([0, 1, 1]);
+  expect([playRoom.contentBase(), playRoom.inRoom(), router.currentRoute.value.fullPath]).toEqual([null, false, `/play/7?room=${CODE}`]);
 });
 
 it("從房間連結進來：載房間那一版，不查上次的存檔；重新整理會說是回來", async () => {

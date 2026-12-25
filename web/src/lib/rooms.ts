@@ -253,7 +253,7 @@ export type RoomInvite =
       extensions?: readonly RoomExtension[];
       self: { name: string; avatarUrl: string };
     }
-  | { kind: "unavailable"; card?: { id: string | number; name: string } | null }
+  | { kind: "unavailable" }
   | { kind: "adult" }
   | { kind: "region" }
   | { kind: "card_closed" }

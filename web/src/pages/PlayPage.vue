@@ -366,11 +366,14 @@ onMounted(() => {
       const returnTo = route.fullPath;
       const plain = sameProvider && route.query.mode !== "source" && typeof route.query.review !== "string" && typeof route.query.resume !== "string";
       roomCode = plain && provider === DEFAULT_PROVIDER ? roomCodeOf(route.query.room) : null;
-      const publicPlay = !roomCode && plain;
+      let publicPlay = !roomCode && plain;
       // A library anchor starts a fresh document too. Restore the saved session
       // before asking for credentials; otherwise accessToken() can refresh an
       // empty in-memory session while App's restore is still in flight.
       if (!publicPlay && !session.me && !session.ready) await session.restore();
+      if (stale()) return;
+      // 房間關著：照常開卡，網址留著，之後重新整理還回得去
+      if (roomCode && !(await roomsDecided())) { roomCode = null; publicPlay = plain; }
       if (stale()) return;
       if (roomCode && !session.me) { toInvite(roomCode); return; }
       const profileReady = session.ensureProfile();
@@ -477,9 +480,6 @@ onMounted(() => {
       }
       if (plain && provider === DEFAULT_PROVIDER) {
         const at = room as Awaited<ReturnType<typeof fetchRoomCard>> | null;
-        // 從房間連結進來的一定要等到答案；平常玩卡不為這件事多等
-        if (at) await roomsDecided();
-        if (stale()) return;
         playRoom.enterPage({
           roleId: resolved.roleId, number: resolved.number, cardName: at?.name || displayName(resolved.card?.name ?? "", locale.value),
           room: at && roomCode ? { code: roomCode, version: at.version, invited: window.history.state?.roomInvite === roomCode } : null,

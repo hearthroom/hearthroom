@@ -1779,10 +1779,8 @@ export async function handleRoomApiProxy(
         },
       });
     }
-    const stripped = new URL(request.url);
-    stripped.pathname = `${API_PROXY_PREFIX}${normPath}`;
-    stripped.search = `?roleId=${encodeURIComponent(room.pinned_role_id)}`;
-    return forward(new Request(stripped.toString(), request));
+    // 開房時沒有開場網頁，之後才加的不算這一間的
+    return noStoreJson({ error: "not_found" }, 404, isHead);
   }
 
   if (normPath.startsWith("/open/v1/role/author-asset/")) {

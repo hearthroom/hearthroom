@@ -15,7 +15,7 @@ import {
   setRoomMembershipGateway,
   sweepExpiredRoomCardVersions,
 } from "../src/room-version";
-import { bindRoomMembership } from "../src/room-cards";
+import { bindRoomMembership, roomCards } from "../src/room-cards";
 import { ADULT_CONSENT_VERSION } from "../shared/adult-consent";
 import type { Env } from "../src/types";
 import { identities, resetDb, role, roomsGate } from "./helpers";
@@ -491,6 +491,21 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect(roomApiProxyBase("../etc/pwd")).toBeNull();
   }, T);
 
+  it("開房時沒有開場網頁：作者之後才加的，這間房讀不到", async () => {
+    const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard();
+    const base = state.baseAssets.get(v1RoleId) as Record<string, unknown>;
+    for (const key of ["openingPage", "openingPageBytes", "openingPageUrl", "openingMode"]) delete base[key];
+    state.openings.clear();
+    installProviderMock(sourceRoleId, workId, state);
+    const e = makeEnv(), now = Date.now();
+    const { versionToken } = await captureRoomCardVersion(e, { roomId: "rid_no_opening", cardRef: String(card.id), viewerAllowAdult: true, viewerCountryRegion: "TW", expectedVersion: v1RoleId, now });
+    roomSeats.set("NPENAAAA22", { roomId: "rid_no_opening", version: versionToken, members: new Set([aliceId]) });
+    state.openings.set(v1RoleId, "<html>added later</html>");
+    const res = await callWorker(`/arkolink-api/rooms/NPENAAAA22/open/v1/role/author-asset/opening?roleId=${v1RoleId}`, { token: "alice", env: e });
+    expect(res.status).toBe(404);
+    expect(await res.text()).not.toContain("added later");
+  }, T);
+
   it("keeps an open room on v1 after author publishes v2; latecomer & reload stay v1; next room gets v2", async () => {
     const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard();
     installProviderMock(sourceRoleId, workId, state);
@@ -798,6 +813,12 @@ describe("multiplayer room card version & host extension snapshot", () => {
       error: "extension_unusable",
       blockedExtensions: [{ id: adultExt.workshopId, name: "暗影人物包", reason: "region_unavailable" }],
     });
+
+    // 邀請頁那一層：擴充的分級跟卡片一樣處理，擴充的名字與卡片都不往外帶
+    const cards = roomCards(() => "zh-Hant");
+    const asked = (viewer: { allowAdult: boolean; countryRegion: string }) => cards.check({ env: e } as never, "rid_ext_gate1", { ...viewer, authorization: "" }, true);
+    expect(await asked({ allowAdult: false, countryRegion: "TW" })).toEqual({ ok: false, reason: "adult" });
+    expect(await asked({ allowAdult: true, countryRegion: "CN" })).toEqual({ ok: false, reason: "region" });
 
     // Eligible joiner (TW + adult enabled) -> allowed with full extensions list
     const twJoiner = await checkRoomJoinCardEligibility(e, "rid_ext_gate1", { allowAdult: true, countryRegion: "TW" }, now + 1000);

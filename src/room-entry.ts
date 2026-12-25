@@ -185,11 +185,13 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
       const mute = await readActiveRoomMute(c.env.DB, member.id, Date.now());
       if (mute.muted) return c.json({ kind: "restricted", until: mute.until });
     }
+    // 進不去的（沒有這間、鎖了、被移出）先擋：回答一律相同，不說房間在不在、是哪張卡
+    const preview = await room.preview(member.id);
+    if (!preview) return c.json({ kind: "unavailable" });
     const card = await deps.cards.check(c, id.toString(), await viewerOf(c), !inside);
     // 過了這一關，回應才能帶卡名與房裡的人
     if (!card.ok && card.reason !== "extensions") return c.json({ kind: ({ gone: "unavailable", closed: "card_closed", adult: "adult", region: "region" } as const)[card.reason] });
-    const [preview, self] = await Promise.all([room.preview(member.id), roomFace(c.env, member.id, id.toString())]);
-    if (!preview) return c.json({ kind: "unavailable", card: { id: card.card.id, name: card.card.name } });
+    const self = await roomFace(c.env, member.id, id.toString());
     return c.json({
       kind: "open", cardName: card.card.name, coverUrl: card.card.coverUrl, hostName: preview.host.name, members: preview.people, memberCount: preview.people.length,
       seatsLeft: preview.full ? 0 : Math.max(inside ? 0 : 1, preview.capacity - preview.people.length), canSpectate: preview.spectatable, extensions: card.extensions, self,
@@ -207,7 +209,8 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     const person = await personOf(c, member, id.toString());
     const join = { text: await textRules(c), join: { spectator: b.spectator === true, resume: b.resume as number | undefined } };
     if (!card.ok) {
-      if (card.reason !== "gone") throw refuse("NOT_ALLOWED");
+      // 進不去的房間不說是卡片的問題，跟沒有這間一樣
+      if (card.reason !== "gone") throw refuse(await room.preview(member.id) ? "NOT_ALLOWED" : "ROOM_UNAVAILABLE");
       // 這一間結束了，原本的成員可能還有開好的下一間：由房間回答。沒有這個版本，進不去任何房間
       const asked = await room.enter(code, "", person, join);
       throw refuse("ROOM_UNAVAILABLE", !asked.ok && asked.code === "ROOM_UNAVAILABLE" ? asked.data : undefined);
@@ -229,9 +232,12 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     const asked = await room.next(person, options, null);
     if (!asked.ok) throw failed(asked);
     if (asked.code) return c.json({ code: asked.code });
-    return opening(c, at, { sameAs: id.toString() }, await viewerOf(c), {}, async (fresh, roomId, version) => {
-      const made = await room.next({ ...person, ...await roomFace(c.env, member.id, roomId) }, options, { code: fresh, version });
+    return opening(c, at, { sameAs: id.toString() }, await viewerOf(c), {}, async (fresh, roomId, version, card) => {
+      const host = { ...person, ...await roomFace(c.env, member.id, roomId) };
+      const made = await room.next(host, options, { code: fresh, version });
       if (!made.ok || !made.code) throw made.ok ? refuse("NETWORK") : failed(made);
+      // 開的時候房主就在名單上了，之後他自己進房不算第一次
+      if (made.code === fresh) await attend(c, member, host, at.get(at.idFromName(fresh)), fresh, card);
       // 等存卡片的時候別人先開好了：跟著去那一間，剛存的放掉
       return { kept: made.code === fresh, value: c.json({ code: made.code }) };
     });

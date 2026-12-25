@@ -103,17 +103,26 @@ describe("房間的主站入口", () => {
 
   it("邀請頁：看不到內容的幾種都不帶卡名與房裡的人", async () => {
     for (const [reason, kind] of [["gone", "unavailable"], ["adult", "adult"], ["region", "region"], ["closed", "card_closed"]] as const) {
-      const { call, names } = setup({ check: { ok: false, reason } });
-      expect((await call(`/${CODE}/invite`)).body).toEqual({ kind });
-      expect(names()).not.toContain("preview");
+      expect((await setup({ check: { ok: false, reason } }).call(`/${CODE}/invite`)).body).toEqual({ kind });
     }
     expect((await setup().call("/nope/invite")).body).toEqual({ kind: "unavailable" });
-    expect((await setup({ room: { preview: async () => null } }).call(`/${CODE}/invite`)).body).toEqual({ kind: "unavailable", card: { id: 7, name: "測試卡" } });
+  });
+
+  it("鎖了、被移出或沒有這間：不管是哪張卡，邀請頁與進房的回答都一樣", async () => {
+    const shut = { preview: async () => null, enter: async () => ({ ok: false as const, code: "ROOM_UNAVAILABLE" }) };
+    for (const check of [fine, ...(["gone", "adult", "region", "closed"] as const).map((reason) => ({ ok: false as const, reason })), { ok: false as const, reason: "extensions" as const, card, extensions: [] }]) {
+      const { call, names } = setup({ check, room: shut });
+      expect(await call(`/${CODE}/invite`)).toMatchObject({ status: 200, body: { kind: "unavailable" } });
+      expect((await call(`/${CODE}/invite`)).body).toEqual({ kind: "unavailable" });
+      expect(names()).not.toContain("check");
+      const entered = await call(`/${CODE}/enter`, "alice", {});
+      expect([entered.status, entered.body]).toEqual([404, { error: "ROOM_UNAVAILABLE" }]);
+    }
   });
 
   it("邀請頁：進得去的給房主、成員與空位；有不能用的擴充照樣說是哪一個", async () => {
     expect((await setup().call(`/${CODE}/invite`)).body).toMatchObject({ kind: "open", cardName: "測試卡", hostName: "Host", memberCount: 1, seatsLeft: 3, canSpectate: true, extensions: [] });
-    const extensions = [{ id: "e1", name: "擴充", usable: false, reason: "adult_content" }];
+    const extensions = [{ id: "e1", name: "擴充", usable: false, reason: "extension_unavailable" }];
     expect((await setup({ check: { ok: false, reason: "extensions", card, extensions } }).call(`/${CODE}/invite`)).body).toMatchObject({ kind: "open", extensions });
     const full = { version: "v1", host: { name: "Host", avatarUrl: "" }, people: Array(4).fill({ name: "x", avatarUrl: "" }), capacity: 4, full: true, spectatable: false };
     expect((await setup({ room: { preview: async () => full } }).call(`/${CODE}/invite`)).body).toMatchObject({ seatsLeft: 0, canSpectate: false });
@@ -162,12 +171,17 @@ describe("房間的主站入口", () => {
     expect(known.names()).toEqual(["next"]);
     const fresh = setup();
     expect((await fresh.call(`/${CODE}/next`, "alice", { options: { capacity: 2 } })).body).toEqual({ code: NEXT });
-    expect(fresh.names()).toEqual(["next", "capture", "next"]);
+    expect(fresh.names().filter((n) => n !== "membership")).toEqual(["next", "capture", "next"]);
+    // 房主開的時候就在新的那間了，離開後要能檢舉、也要能被檢舉
+    const came = () => env.DB.prepare("SELECT room_code, card_id FROM member_recent_rooms WHERE member_id = ?").bind(alice).all().then((r) => r.results);
+    expect(await came()).toEqual([{ room_code: NEXT, card_id: 7 }]);
+    await env.DB.prepare("DELETE FROM member_recent_rooms").run();
     expect(fresh.calls[1][2]).toMatchObject({ roomId: `id-of-${NEXT}`, card: { sameAs: `id-of-${CODE}` } });
     expect(fresh.calls[2].slice(2)).toEqual([{ capacity: 2 }, { code: NEXT, version: "v2" }]);
     const raced = setup({ room: { next: async (_p, _o, opening) => ({ ok: true, code: opening ? CODE : null }) } });
     expect((await raced.call(`/${CODE}/next`, "alice", {})).body).toEqual({ code: CODE });
     expect(raced.names()).toEqual(["next", "capture", "next", "release"]);
+    expect(await came()).toEqual([]);
     const denied = setup({ room: { next: async () => ({ ok: false, code: "NOT_ALLOWED" }) } });
     expect((await denied.call(`/${CODE}/next`, "alice", {})).body).toEqual({ error: "NOT_ALLOWED" });
     expect(denied.names()).toEqual(["next"]);

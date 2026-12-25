@@ -31,6 +31,8 @@ export interface RoomPort {
   link(code: string): string | null;
   panel(panel: RoomPanelName, memberId: string | null): boolean;
   stalled(on: boolean): void;
+  /** 要不要跟卡片說這裡能開房；殼開始前才問。 */
+  offered?(): boolean;
 }
 type PlatformFrame = { t: "takeover"; to: string } | { t: "room"; act: "end" } | { t: "room"; act: "remove"; to: string } | { t: "room"; act: "update"; set: { locked: boolean } };
 export interface RoomSocket extends RoomPort { hidden(hidden: boolean): void; stop(): void; ask(frame: PlatformFrame): Promise<void> }
@@ -198,8 +200,9 @@ export function createPlayRoom(gate: RoomGate) {
     line.hidden(document.hidden);
     return {
       pending: line.pending, link: line.link, panel: line.panel, post: line.post, next: line.next, stalled: line.stalled,
+      // 還沒問到答案就先當沒有：寧可這次不出現，也不讓沒開放的人看到按了沒用的按鈕
+      offered: () => gate.open() === true,
       async open(request, sink, admitted) {
-        // 開卡時還沒問到的，到要用的這一刻才等
         if (!(await gate.decided())) throw failure("NOT_SUPPORTED");
         wanted.value = true;
         if ("create" in request) {

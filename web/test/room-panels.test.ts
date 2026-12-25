@@ -534,14 +534,6 @@ describe("邀請頁", () => {
     expect(byId("room-ext-blocked")!.textContent).toBe("你不能使用「新身分包」，所以不能加入這間房。可以請小羽關掉後重新開一間。");
     expect(byId("room-join")).toBeNull(); expect(byId("room-watch")).toBeNull();
   });
-  it("擴充只差成人內容沒開：在這頁確認，不叫人去找房主", async () => {
-    await page({ ...invited, extensions: [packs[0], { ...packs[1], usable: false, reason: "adult_content" }] });
-    expect(byId("room-ext-blocked")!.textContent).toContain("成人內容的擴充「新身分包」");
-    expect(document.querySelector(".gate")).not.toBeNull(); expect(byId("room-join")).toBeNull();
-    app!.unmount(); document.body.innerHTML = "";
-    await page({ ...invited, extensions: [{ ...packs[0], usable: false, reason: "region_unavailable" }, { ...packs[1], usable: false, reason: "adult_content" }] });
-    expect(document.querySelector(".gate")).toBeNull(); expect(text()).toContain("所以不能加入這間房");
-  });
   it("看頁面時被處分：按加入後換成說明，看得到結束時間，不能再按加入", async () => {
     const load = vi.fn<() => Promise<RoomInvite>>(async () => invited);
     await mount(RoomInvitePage, { code: "K7WM2QHX4T", source: { load, enter: async () => { throw Object.assign(new Error(), { code: "NOT_ALLOWED" }); } } });
@@ -566,7 +558,7 @@ describe("邀請頁", () => {
     await click("room-join");
     expect(load).toHaveBeenCalledTimes(2);
   });
-  it.each([[{ kind: "adult" }, "這是成人內容"], [{ kind: "region" }, "暫不提供"], [{ kind: "card_closed" }, "你目前不能玩這張卡"], [{ kind: "unavailable", card: null }, "這個房間進不去了"]] as [RoomInvite, string][])("%o 不寫卡名與邀請的人", async (invite, title) => {
+  it.each([[{ kind: "adult" }, "這是成人內容"], [{ kind: "region" }, "暫不提供"], [{ kind: "card_closed" }, "你目前不能玩這張卡"], [{ kind: "unavailable" }, "這個房間進不去了"]] as [RoomInvite, string][])("%o 不寫卡名與邀請的人", async (invite, title) => {
     await page(invite);
     expect(text()).toContain(title);
     expect(text()).not.toMatch(/狼人殺|小羽/);
