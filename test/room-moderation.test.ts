@@ -290,13 +290,14 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       roomBridge: makeBridge(bobId, false),
       now: Date.now(),
     });
-    // Reviewer opening Case B sees targetMuteHistory reflecting the prior 1h sanction!
+    // Reviewer opening Case B sees targetMuteHistory.count === 0 because Case A's 1h mute was cleared on appeal!
     const detailB = await (await call(`/v1/moderation/room-reports/${repB.groupId}`, { token: "rev1" })).json() as {
       targetMuteHistory: { count: number; lastDuration: string | null; lastAt: number | null; lastUntil: number | null };
     };
-    expect(detailB.targetMuteHistory.count).toBe(1);
-    expect(detailB.targetMuteHistory.lastDuration).toBe("1h");
-    expect(typeof detailB.targetMuteHistory.lastAt).toBe("number");
+    expect(detailB.targetMuteHistory).toEqual({ count: 0, lastDuration: null, lastAt: null, lastUntil: null });
+    const clearedRow = await env.DB.prepare("SELECT cleared_at FROM room_mute_history WHERE member_id = ?")
+      .bind(bobId).first<{ cleared_at: number | null }>();
+    expect(clearedRow?.cleared_at).not.toBeNull();
 
     // Simulate a transient DB failure during evidence purge in the close batch -> entire close rolls back!
     await env.DB.prepare(`
@@ -343,7 +344,7 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     expect(closedB.status).toBe(200);
     expect(await closedB.json()).toMatchObject({ result: "upheld", disposition: "room_mute_3d", evidencePurged: true });
 
-    // Confirm verbatim evidence is GONE immediately on close and targetMuteHistory now shows count=2, lastDuration='3d'!
+    // Confirm verbatim evidence is GONE immediately on close and targetMuteHistory now shows count=1, lastDuration='3d' (prior cleared 1h mute is excluded)!
     const evBAfter = await env.DB.prepare("SELECT messages_json, purged_at FROM room_report_evidence WHERE report_id = ?")
       .bind(repB.id).first<{ messages_json: string | null; purged_at: number | null }>();
     expect(evBAfter?.messages_json).toBeNull();
@@ -356,7 +357,7 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     };
     expect(mgrDetail.evidencePurged).toBe(true);
     expect(mgrDetail.internalNote).toBe("Repeated harassment; 3-day room mute.");
-    expect(mgrDetail.targetMuteHistory).toMatchObject({ count: 2, lastDuration: "3d" });
+    expect(mgrDetail.targetMuteHistory).toMatchObject({ count: 1, lastDuration: "3d" });
     expect(mgrDetail.reports[0].evidencePurged).toBe(true);
     expect(mgrDetail.reports[0].evidence).toBeNull();
 
@@ -611,6 +612,37 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       method: "DELETE", token: "manager",
       body: { reason: "Appeal approved by manager", operationId: unmuteOp },
     })).json()).toMatchObject({ muted: false, replay: true });
+
+    // Regression: clearing a newer active mute MUST preserve older already-expired mutes in targetMuteHistory!
+    const oldStart = now - 7 * 86_400_000;
+    const oldUntil = oldStart + 3_600_000; // already expired 7 days ago
+    await env.DB.prepare(
+      "INSERT INTO room_mute_history (id, member_id, duration, until, reason, by_member_id, created_at) VALUES (?, ?, '1h', ?, 'Old completed mute', ?, ?)",
+    ).bind(crypto.randomUUID(), bobId, oldUntil, mgrId, oldStart).run();
+    const newActive = await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
+      method: "PUT", token: "manager",
+      body: { duration: "3d", reason: "Mistaken mute", operationId: crypto.randomUUID() },
+    });
+    expect(newActive.status).toBe(200);
+    // Before unmuting the active 3d mute, history has both the expired 1h and active 3d (count=2, lastDuration='3d')
+    const beforeClear = await (await call(`/v1/moderation/room-reports/${rep.groupId}`, { token: "rev1" })).json() as {
+      targetMuteHistory: { count: number; lastDuration: string | null; lastUntil: number | null };
+    };
+    expect(beforeClear.targetMuteHistory).toMatchObject({ count: 2, lastDuration: "3d" });
+    // Clear the active 3d mute -> expired 1h mute MUST remain intact (count=1, lastDuration='1h')!
+    expect((await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
+      method: "DELETE", token: "manager",
+      body: { reason: "Clear mistaken 3d mute only", operationId: crypto.randomUUID() },
+    })).status).toBe(200);
+    const afterClear = await (await call(`/v1/moderation/room-reports/${rep.groupId}`, { token: "rev1" })).json() as {
+      targetMuteHistory: { count: number; lastDuration: string | null; lastUntil: number | null };
+    };
+    expect(afterClear.targetMuteHistory).toEqual({
+      count: 1,
+      lastDuration: "1h",
+      lastAt: oldStart,
+      lastUntil: oldUntil,
+    });
   });
 
   it("uses indexed access (zero full-table SCAN and zero TEMP B-TREE) on exact moderation queue, detail, mute history, and purge D1 queries", async () => {
@@ -677,12 +709,12 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       ],
       [
         "targetMuteHistoryCount",
-        "EXPLAIN QUERY PLAN SELECT COUNT(*) AS n FROM room_mute_history WHERE member_id = ?",
+        "EXPLAIN QUERY PLAN SELECT COUNT(*) AS n FROM room_mute_history WHERE member_id = ? AND cleared_at IS NULL",
         ["m1"],
       ],
       [
         "targetMuteHistoryLatest",
-        "EXPLAIN QUERY PLAN SELECT duration, created_at, until FROM room_mute_history WHERE member_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
+        "EXPLAIN QUERY PLAN SELECT duration, created_at, until FROM room_mute_history WHERE member_id = ? AND cleared_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1",
         ["m1"],
       ],
     ] as const;

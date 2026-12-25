@@ -19,7 +19,7 @@ import { HttpError } from "./types";
  *   - Placing any room-mute sanction via `closeRoomReportGroup` on an active reviewer also requires
  *     manager/owner/communityAdmin.
  *   - `setRoomMute` and `clearRoomMute` use compare-and-swap on `(until, created_at)` so concurrent
- *     upgrades (e.g. 7d -> perm) can never be clobbered by a stale unmute.
+ *     upgrades (e.g. 1h -> 7d) can never be clobbered by a stale unmute.
  * - Restricted R-rated room cases (snapshot OR live `cards.rating = 'R'`) require
  *   `age_verified_at IS NOT NULL AND country_region IS NOT 'CN'`.
  * - Every detail read appends an `evidence_viewed` row to `audit_log` (ZERO verbatim chat text)
@@ -123,10 +123,10 @@ export async function readTargetMuteHistory(
   memberId: string,
 ): Promise<TargetMuteHistorySummary> {
   const [countRow, latestRow] = await Promise.all([
-    db.prepare("SELECT COUNT(*) AS n FROM room_mute_history WHERE member_id = ?")
+    db.prepare("SELECT COUNT(*) AS n FROM room_mute_history WHERE member_id = ? AND cleared_at IS NULL")
       .bind(memberId)
       .first<{ n: number }>(),
-    db.prepare("SELECT duration, created_at, until FROM room_mute_history WHERE member_id = ? ORDER BY created_at DESC, id DESC LIMIT 1")
+    db.prepare("SELECT duration, created_at, until FROM room_mute_history WHERE member_id = ? AND cleared_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1")
       .bind(memberId)
       .first<{ duration: RoomMuteDuration; created_at: number; until: number }>(),
   ]);
@@ -928,8 +928,10 @@ export async function setRoomMute(
 
 /**
  * Direct room-unmute (manager / owner / communityAdmin ONLY).
- * Uses compare-and-swap on `(until, created_at)` so a concurrent upgrade (e.g. 7d -> perm)
- * causes `409 moderation_conflict` instead of deleting the new permanent mute!
+ * Uses compare-and-swap on `(until, created_at)` so a concurrent upgrade (e.g. 1h -> 7d)
+ * causes `409 moderation_conflict` instead of deleting the new longer mute!
+ * Also marks the cleared mute row(s) in `room_mute_history` with `cleared_at` so reversed
+ * sanctions no longer count toward prior sanction history.
  */
 export async function clearRoomMute(
   db: D1Database,
@@ -959,7 +961,7 @@ export async function clearRoomMute(
   const before = await db
     .prepare("SELECT until, reason, created_at FROM room_mutes WHERE member_id = ?")
     .bind(input.memberId)
-    .first<{ until: number | null; reason: string; created_at: number }>();
+    .first<{ until: number; reason: string; created_at: number }>();
   if (!before) {
     await bumpOp(db, "room_moderation", "unmute", "success").catch(() => undefined);
     return { muted: false };
@@ -967,12 +969,15 @@ export async function clearRoomMute(
 
   await assertNotRecusedForMember(db, input.actorId, input.memberId);
 
+  const auditId = crypto.randomUUID();
+  const MINE = "EXISTS (SELECT 1 FROM audit_log WHERE id = ?)";
   let results: D1Result[];
   try {
     results = await db.batch([
-      db.prepare("DELETE FROM room_mutes WHERE member_id = ?1 AND until IS ?2 AND created_at = ?3")
+      db.prepare("DELETE FROM room_mutes WHERE member_id = ?1 AND until = ?2 AND created_at = ?3")
         .bind(input.memberId, before.until, before.created_at),
       auditStmtIfChanged(db, {
+        id: auditId,
         subjectKind: "room_mute",
         subjectId: input.memberId,
         actorMemberId: input.actorId,
@@ -984,6 +989,12 @@ export async function clearRoomMute(
         operationId: input.operationId,
         now: input.now,
       }),
+      db.prepare(`
+        UPDATE room_mute_history
+        SET cleared_at = ?1
+        WHERE member_id = ?2 AND cleared_at IS NULL AND (created_at = ?3 OR until > ?1)
+          AND ${MINE}
+      `).bind(input.now, input.memberId, before.created_at, auditId),
     ]);
   } catch (err) {
     if (/UNIQUE constraint/.test(String(err))) {

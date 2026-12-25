@@ -63,12 +63,12 @@ async function mutate<T>(run:()=>Promise<T>):Promise<T>{try{return await run();}
 
 // 只有分享活動的設定路由（五語介紹、橫幅上傳）超過 16 KB，上限在 campaign-routes.ts 自己設；聯機檢舉與房間禁言由 room-moderation-routes.ts 自帶 JSON 16 KB 上限與標頭。
 const moderationBodyLimit=bodyLimit({maxSize:16000});
-moderationRoutes.use('/v1/moderation/*',(c,next)=>/^\/v1\/moderation\/(campaigns(?:\/|$)|room-reports(?:\/|$)|members\/[^/]+\/room-mute$)/.test(c.req.path)?next():moderationBodyLimit(c,next));
+moderationRoutes.use('/v1/moderation/*',(c,next)=>/^\/v1\/moderation\/(campaigns(?:\/|$)|room-reports(?:\/|$)|room-text-rules$|members\/[^/]+\/room-mute$)/.test(c.req.path)?next():moderationBodyLimit(c,next));
 moderationRoutes.use('/v1/moderation/*',async(c,next)=>{
  c.header('Cache-Control','private, no-store');
  await next();
  // 留言審核、分享活動、工坊、投訴、聯機檢舉與新制提案各有自己的計數。
- if(/^\/v1\/moderation\/(comment|settings$|members\/[^/]+\/(?:comment|room)-mute$|campaign|workshop|card-reports|room-reports(?:\/|$)|proposals(?:\/|$))/.test(c.req.path))return;
+ if(/^\/v1\/moderation\/(comment|settings$|members\/[^/]+\/(?:comment|room)-mute$|campaign|workshop|card-reports|room-reports(?:\/|$)|room-text-rules$|proposals(?:\/|$))/.test(c.req.path))return;
  const op=c.req.path.endsWith('/vote')?'vote':c.req.path.endsWith('/resolve')?'resolve':c.req.path.endsWith('/tags')?'tags':c.req.path.endsWith('/fandom')?'fandom':c.req.path.endsWith('/compensation')?'compensation':c.req.path.endsWith('/staff')?'staff':c.req.method==='POST'&&c.req.path.endsWith('/packs')?'packs':c.req.method==='POST'?'propose':'read';
  const outcome=c.res.status<400?'success':c.res.status<500?'denied':'error';
  try{await c.env.DB.prepare('INSERT INTO moderation_metrics VALUES(?,?,1) ON CONFLICT(operation,outcome) DO UPDATE SET value=value+1').bind(op,outcome).run();}catch{console.warn('Moderation request metric unavailable');}

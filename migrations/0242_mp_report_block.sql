@@ -146,7 +146,8 @@ CREATE TABLE room_mutes (
  created_at INTEGER NOT NULL
 );
 
--- Durable room-mute history so human reviewers see prior sanction count and last duration.
+-- Durable room-mute history so human reviewers see prior sanction count and last duration
+-- (sanctions reversed/cleared via unmute set `cleared_at` and are excluded from active history).
 CREATE TABLE room_mute_history (
  id TEXT PRIMARY KEY,
  member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
@@ -155,9 +156,10 @@ CREATE TABLE room_mute_history (
  reason TEXT NOT NULL,
  by_member_id TEXT NOT NULL,
  group_id TEXT,
- created_at INTEGER NOT NULL
+ created_at INTEGER NOT NULL,
+ cleared_at INTEGER
 );
-CREATE INDEX room_mute_history_member ON room_mute_history(member_id, created_at DESC, id DESC);
+CREATE INDEX room_mute_history_member ON room_mute_history(member_id, created_at DESC, id DESC) WHERE cleared_at IS NULL;
 
 CREATE TRIGGER qa_room_mute_history_insert BEFORE INSERT ON room_mute_history
  WHEN (SELECT account_class FROM members WHERE id = NEW.member_id)

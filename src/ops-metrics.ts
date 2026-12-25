@@ -49,6 +49,13 @@ const METRICS = {
     operations: ["queue", "view", "claim", "close", "mute", "unmute"],
     outcomes: ["success", "denied", "conflict", "error"],
   },
+  room_text_rules: {
+    name: "hearthroom_room_text_rules_total",
+    help: "Multiplayer room pre-delivery text rule snapshots, settings updates, and block categories.",
+    label: "operation",
+    operations: ["snapshot", "settings", "words", "link", "repeat", "invisible", "rate_limited"],
+    outcomes: ["success", "unchanged", "blocked", "degraded", "error"],
+  },
   moderation_proposal: {
     name:"hearthroom_moderation_proposals_total",help:"Moderation proposals, decisions and issuer reconciliation.",
     label:"operation",operations:["propose","approve","reject","withdraw","make_private","delete","restore"],

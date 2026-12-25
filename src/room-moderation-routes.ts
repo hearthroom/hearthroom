@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { conflictOnDuplicate } from "./comment-moderation";
 import { memberByHandle } from "./members";
 import { operationOf } from "./moderation";
 import { bumpOp } from "./ops-metrics";
@@ -14,6 +15,11 @@ import {
   setRoomMute,
   type RoomReportResult,
 } from "./room-moderation";
+import {
+  DEFAULT_ROOM_TEXT_RULES_ADMIN_SETTINGS,
+  readRoomTextRulesSnapshot,
+  writeRoomTextRulesSettings,
+} from "./room-text-rules";
 import { communityAdmin, humanOnly, staff } from "./staff";
 import { HttpError, type Env } from "./types";
 
@@ -25,7 +31,7 @@ type Ctx = Context<{ Bindings: Env }>;
  */
 export const roomModerationRoutes = new Hono<{ Bindings: Env }>();
 
-for (const path of ["/v1/moderation/room-reports", "/v1/moderation/room-reports/*", "/v1/moderation/members/:handle/room-mute"]) {
+for (const path of ["/v1/moderation/room-reports", "/v1/moderation/room-reports/*", "/v1/moderation/members/:handle/room-mute", "/v1/moderation/room-text-rules"]) {
   roomModerationRoutes.use(path, async (c, next) => {
     c.header("Cache-Control", "private, no-store");
     await next();
@@ -222,5 +228,60 @@ roomModerationRoutes.delete("/v1/moderation/members/:handle/room-mute", async (c
     throw err;
   } finally {
     if (outcome !== "success") await bumpOp(c.env.DB, "room_moderation", "unmute", outcome).catch(() => undefined);
+  }
+});
+
+roomModerationRoutes.get("/v1/moderation/room-text-rules", async (c) => {
+  const s = await staff(c);
+  humanOnly(s.agent);
+  const [snapRes, canEdit] = await Promise.all([
+    readRoomTextRulesSnapshot(c.env.DB),
+    communityAdmin(c),
+  ]);
+  return c.json({
+    settings: snapRes.settings,
+    defaults: DEFAULT_ROOM_TEXT_RULES_ADMIN_SETTINGS,
+    version: snapRes.version,
+    digest: snapRes.snapshot?.digest ?? null,
+    activeWordCount: snapRes.snapshot?.rules.words.length ?? 0,
+    excludedWordCount: snapRes.settings.roomTextExcludedKeywords.length,
+    canEdit,
+  });
+});
+
+roomModerationRoutes.put("/v1/moderation/room-text-rules", async (c) => {
+  let ok = false;
+  try {
+    const s = await staff(c);
+    humanOnly(s.agent);
+    if (!(await communityAdmin(c))) throw new HttpError(403, "community_admin_required");
+    const b = await jsonBody(c);
+    const patch = b.settings;
+    if (typeof patch !== "object" || patch === null || Array.isArray(patch)) {
+      throw new HttpError(400, "invalid_arguments");
+    }
+    const operationId = operationOf(b.operationId);
+    await conflictOnDuplicate(() =>
+      writeRoomTextRulesSettings(
+        c.env.DB,
+        patch as Record<string, unknown>,
+        { memberId: s.member.id, kind: "human" },
+        operationId,
+        Date.now(),
+      ),
+    );
+    const snapRes = await readRoomTextRulesSnapshot(c.env.DB);
+    ok = true;
+    return c.json({
+      settings: snapRes.settings,
+      defaults: DEFAULT_ROOM_TEXT_RULES_ADMIN_SETTINGS,
+      version: snapRes.version,
+      digest: snapRes.snapshot?.digest ?? null,
+      activeWordCount: snapRes.snapshot?.rules.words.length ?? 0,
+      excludedWordCount: snapRes.settings.roomTextExcludedKeywords.length,
+      canEdit: true,
+    });
+  } finally {
+    if (!ok) await bumpOp(c.env.DB, "room_text_rules", "settings", "error").catch(() => undefined);
   }
 });
