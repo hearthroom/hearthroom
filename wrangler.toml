@@ -251,3 +251,10 @@ bucket_name = "hearthroom-avatars"
 [[r2_buckets]]
 binding = "EVIDENCE"
 bucket_name = "hearthroom-campaign-evidence"
+
+# 聯機房間鎖定的卡片與擴充快照（src/room-version.ts）。私有 bucket：內含不公開卡與私人卡的完整內容，
+# 只經房間代理（/arkolink-api/rooms/:code/... 與 /v1/rooms/:code/card）給當下在房成員讀。
+# 絕不能加公開路由、自訂網域或開 r2.dev。部署前要先建好這個 bucket（由 mp-cloudflare-setup 線建立）。
+[[r2_buckets]]
+binding = "ROOM_SNAPSHOTS"
+bucket_name = "hearthroom-room-snapshots"
