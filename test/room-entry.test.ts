@@ -69,7 +69,7 @@ describe("房間的主站入口", () => {
 
   it("沒登入進不來；服務沒設好就說不能用；回應都不快取", async () => {
     const { call, names } = setup();
-    for (const [path, body] of [["", { card: "7", options: {} }], [`/${CODE}/invite`, undefined], [`/${CODE}/enter`, {}], [`/${CODE}/next`, {}]] as const) {
+    for (const [path, body] of [["", { card: "7", options: {} }], [`/${CODE}/invite`, undefined], [`/${CODE}/enter`, {}], [`/${CODE}/next`, {}], [`/${CODE}/ai`, {}]] as const) {
       const out = await call(path, "", body);
       expect([out.status, out.headers.get("Cache-Control")]).toEqual([401, "private, no-store"]);
       expect((await call(path, "alice", body, { ROOMS_ORIGIN: undefined })).body).toEqual({ error: "NOT_SUPPORTED" });

@@ -26,14 +26,14 @@ const info = (code: string) => ({ code, self: "a", host: "a", locked: false, pre
 const sync = (code: string): RoomFrame => ({ t: "sync", now: Date.now() + 5_000, info: info(code), members: [], lead: { id: "a" } }) as unknown as RoomFrame;
 
 /** 跟真的一樣的順序：先要入場券，再離開原本那間（舊的收到結束），才接上新的。 */
-function rig(over: Partial<PlayRoomPage> = {}, loaded: LoadedPage = { workshopHash: "h", assetVersion: 3 }, gate: boolean | null = true, readdress?: Readdress) {
+function rig(over: Partial<PlayRoomPage> = {}, loaded: LoadedPage = { workshopHash: "h", assetVersion: 3 }, gate: boolean | null = true, readdress?: Readdress, ai = true) {
   let deps!: RoomSocketDeps;
   let now: RoomSink | null = null;
   const dial = vi.fn(async () => {});
   const socket = { hidden: vi.fn(), stop: vi.fn(), ask: vi.fn(async () => {}), post: vi.fn(), close: vi.fn(), stalled: vi.fn() };
   const page = { roleId: "role", number: "7", cardName: "狼人殺", room: null, token: async () => "tok", link: (code: string) => `https://site.test/r/${code}`, mark: vi.fn(() => async () => {}), load: vi.fn(), ...over };
   const panels = { open: vi.fn(() => true), showRestricted: vi.fn(), showWithdrawn: vi.fn() };
-  const room = createPlayRoom({ open: () => gate, decided: async () => gate === true });
+  const room = createPlayRoom({ open: () => gate, decided: async () => gate === true, ai: () => ai });
   room.enterPage(page);
   room.setPanels(panels);
   const port = room.connect((given) => { deps = given; return { ...socket, pending: deps.pending, link: deps.link, panel: deps.panel, next: (options) => deps.next(CODE, options),
@@ -50,7 +50,7 @@ describe("AI 積分", () => {
   it("支付通知留給平台面板，不往卡片送；重新連上換一個新的物件，換到別間就不留舊的", async () => {
     const { room, open, tell, seen, port } = rig();
     await open(create);
-    expect(port!.ai!()).toBe(true);
+    expect([port!.ai!(), rig(undefined, undefined, true, undefined, false).port!.ai!()]).toEqual([true, false]);
     tell(sync(CODE));
     expect(room.host.state!.funding).toBe(null);
     tell({ t: "pay", roomId: "f".repeat(64), revision: 3 });

@@ -9,19 +9,20 @@ import { upsertCard } from "../src/cards";
 import { GAME_API, carriesGameFields, featureOn, scrubGameFields } from "../src/feature-gates";
 import worker from "../src/index";
 import { upstream } from "../src/upstream";
-import { appAdmins, bearer, eventsGate, gamesGate, makeMember, makeReviewer, resetDb, restoreUpstream, role, whoAmI } from "./helpers";
+import { appAdmins, bearer, eventsGate, gamesGate, makeMember, makeReviewer, resetDb, restoreUpstream, role, roomsGate, whoAmI } from "./helpers";
+import type { Env } from "../src/types";
 
 const MEMBER = 5101;
 const OUTSIDER = 5102;
 const REVIEWER = 5103;
 let host = 0;
 
-async function call(path: string, user?: number, method = "GET") {
+async function call(path: string, user?: number, method = "GET", more: Partial<Env> = {}) {
   whoAmI(user ?? null);
   const ctx = createExecutionContext();
   const headers: Record<string, string> = { ...(user ? bearer(String(user)) : {}), ...(method === "GET" ? {} : { "Content-Type": "application/json" }) };
   const response = await worker.fetch(new Request(`https://gate-${host}.test${path}`, { method, headers, body: method === "GET" ? undefined : "{}" }),
-    { ...env, PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS: "180" }, ctx);
+    { ...env, PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS: "180", ...more }, ctx);
   const text = await response.text();
   await waitOnExecutionContext(ctx);
   return { status: response.status, text, json: (() => { try { return JSON.parse(text); } catch { return null; } })(),
@@ -98,6 +99,15 @@ describe("/v1/me/features", () => {
     const member = await call("/v1/me/features", MEMBER);
     expect(member.json).toEqual({ games: true });
     expect(member.cache).toBe("private, no-store");
+  });
+
+  it("offers shared room AI only where rooms are open and the billing server is connected", async () => {
+    const billed = { ROOM_BILLING_URL: "https://billing.test", ROOM_BILLING_SECRET: "k" };
+    expect((await call("/v1/me/features", MEMBER, "GET", billed)).json).toEqual({ games: true });
+    await roomsGate("on");
+    expect((await call("/v1/me/features", MEMBER)).json).toEqual({ games: true, rooms: true });
+    expect((await call("/v1/me/features", MEMBER, "GET", { ROOM_BILLING_URL: "https://billing.test" })).json).toEqual({ games: true, rooms: true });
+    expect((await call("/v1/me/features", MEMBER, "GET", billed)).json).toEqual({ games: true, rooms: true, roomAi: true });
   });
 });
 

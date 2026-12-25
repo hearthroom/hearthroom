@@ -73,7 +73,9 @@ const closeAll = () => show([]);
 function open(panel: RoomPanelName, memberId?: string | null, anchor?: RoomAnchor): boolean {
   const now = state.value;
   if (!now) return false;
-  if (panel !== "member") { void show([{ name: panel }]); return true; }
+  if (panel === "invite" || panel === "members") { void show([{ name: panel }]); return true; }
+  // 舞台認得、這一版還沒有的面板：說做不到，不開一張空的
+  if (panel !== "member") return false;
   const who = now.members.find((m) => m.id === memberId);
   if (!who) return false;
   if (who.id === now.info.self) void show([{ name: "members" }]);

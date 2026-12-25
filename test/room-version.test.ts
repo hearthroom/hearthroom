@@ -8,8 +8,10 @@ import {
   checkRoomJoinCardEligibility,
   evaluateRoomCardPolicy,
   listActiveRoomIdsByCard,
+  readActiveRoomCardVersion,
   releaseRoomCardVersion,
   roomApiProxyBase,
+  roomDeclaresHostPay,
   ROOM_SNAPSHOT_MAX_BYTES,
   setRoomMembershipGateway,
   sweepExpiredRoomCardVersions,
@@ -399,6 +401,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
           roleWelcome: "Welcome to v1",
           roleDetailDesc: "SECRET_AUTHOR_PROMPT",
           jailbreak: "SECRET_JAILBREAK",
+          roomFunding: { modes: ["host"] },
         }],
       ]),
       baseAssets: new Map([
@@ -564,6 +567,9 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect(bobCard.extensions).toEqual([]);
     expect((bobCard.roleDetail as Record<string, unknown>).roleName).toBe("Wolf v1");
     expect((bobCard.roleDetail as Record<string, unknown>).roleDetailDesc).toBeUndefined();
+    // 房間共同 AI 的宣告跟著鎖住的那一版走：存快照時、房裡的人讀卡片時、補開局時都在；新的一版沒有就沒有
+    expect((bobCard.roleDetail as Record<string, unknown>).roomFunding).toEqual({ modes: ["host"] });
+    expect([r1.hostPay, await roomDeclaresHostPay(e, (await readActiveRoomCardVersion(env.DB, "rid_room_0001", now))!)]).toEqual([true, true]);
 
     const bobAssetRes = await callWorker(`/arkolink-api/rooms/RM23AAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "bob", env: e });
     expect(bobAssetRes.status).toBe(200);
@@ -594,6 +600,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
     });
     expect(r2.pinnedRoleId).toBe(v2RoleId);
     expect(r2.versionToken).toBe(v2RoleId);
+    expect(r2.hostPay).toBe(false);
     roomSeats.set("RM23BBBB33", { roomId: "rid_room_0003", version: r2.versionToken, members: new Set([aliceId]) });
     const nextAssetRes = await callWorker(`/arkolink-api/rooms/RM23BBBB33/open/v1/role/author-asset/serve?roleId=${v2RoleId}`, { token: "alice", env: e });
     expect(nextAssetRes.status).toBe(200);

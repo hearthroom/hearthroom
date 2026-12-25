@@ -9,6 +9,8 @@ import { readActiveRoomCardVersion, roomDeclaresHostPay } from "./room-version";
 import type { Env } from "./types";
 
 const OPEN_MS = 5_000;
+/** 這個站接了計費伺服器沒有。 */
+export const roomAiReady = (env: Pick<Env, "ROOM_BILLING_URL" | "ROOM_BILLING_SECRET">): boolean => !!(env.ROOM_BILLING_URL && env.ROOM_BILLING_SECRET);
 
 /**
  * declared：剛存好卡片時已經知道這張卡有沒有宣告；補開的不知道，從快照讀。

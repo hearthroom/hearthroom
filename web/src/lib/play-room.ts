@@ -9,7 +9,7 @@ import { shallowRef } from "vue";
 import { ROOM_CODE_RE, roomApiProxyBase } from "../../../shared/room-proxy";
 import { ApiError } from "./api";
 import { communityRequest } from "./community";
-import { roomsDecided, roomsOpen, roomsPending } from "./features";
+import { roomAiOpen, roomsDecided, roomsOpen, roomsPending } from "./features";
 import type { RoomPass } from "./room-invite";
 import type { RoomPanelHost, RoomPanelInfo, RoomPanelMember, RoomPanelName, RoomPanelState } from "./rooms";
 
@@ -91,7 +91,7 @@ const KNOWN = new Set(["NOT_SUPPORTED", "INVALID_ARGS", "RATE_LIMITED", "NETWORK
 const failure = (code: string, data?: Record<string, unknown>) => Object.assign(new Error(code), { code }, data ? { data } : {});
 
 /** 聯機房間對這個人開不開：null＝還沒問到。 */
-export interface RoomGate { open(): boolean | null; decided(): Promise<boolean> }
+export interface RoomGate { open(): boolean | null; decided(): Promise<boolean>; /** 這個站接了房間共同 AI。 */ ai(): boolean }
 
 export function createPlayRoom(gate: RoomGate) {
   let page: PlayRoomPage | null = null;
@@ -221,7 +221,7 @@ export function createPlayRoom(gate: RoomGate) {
       pending: line.pending, link: line.link, panel: line.panel, post: line.post, next: line.next, stalled: line.stalled,
       // 還沒問到答案就先當沒有：寧可這次不出現，也不讓沒開放的人看到按了沒用的按鈕
       offered: () => gate.open() === true,
-      ai: () => true,
+      ai: () => gate.ai(),
       goSolo: () => load(at, null),
       async open(request, sink, admitted) {
         if (!(await gate.decided())) throw failure("NOT_SUPPORTED");
@@ -305,4 +305,4 @@ export function createPlayRoom(gate: RoomGate) {
 }
 
 /** 舞台一份文件只裝一次，所以這裡也只有一份；換卡時由遊玩頁換掉裡面的那一頁。 */
-export const playRoom = createPlayRoom({ open: () => (roomsPending.value ? null : roomsOpen.value), decided: roomsDecided });
+export const playRoom = createPlayRoom({ open: () => (roomsPending.value ? null : roomsOpen.value), decided: roomsDecided, ai: () => roomAiOpen.value });

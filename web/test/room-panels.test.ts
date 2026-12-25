@@ -225,6 +225,8 @@ describe("卡片不能再玩，房間要結束了", () => {
   it("倒數時沒有人進得來：不給連結，也不給重新開放或鎖房；房主還是能提早結束", async () => {
     const { host } = fakeHost({ ...closing("yu") });
     const panels = await mount(RoomPanels, { host });
+    // 舞台認得、這一版還沒有的面板：說做不到，不開一張空的
+    expect(panels.value.open("payment")).toBe(false);
     panels.value.open("invite"); await flush();
     expect(byId("room-link")).toBeNull();
     expect(byId("room-unlock")).toBeNull();
