@@ -197,21 +197,39 @@ async function assertReviewerCanAccessGroup(
   return isRestricted;
 }
 
-/** Unified recusal check for direct room-mute/unmute: forbids acting on self or any target with an open/conflicted room report. */
+/**
+ * Unified recusal check for direct room-mute/unmute: forbids acting on self, any target with an
+ * open OR closed room report where the actor was involved (participant/reporter/target/same room),
+ * any member who reported the actor, or any member who shared a recent room with the actor.
+ */
 async function assertNotRecusedForMember(db: D1Database, actorId: string, targetMemberId: string): Promise<void> {
   if (actorId === targetMemberId) throw new HttpError(403, "moderation_self_review");
-  const conflict = await db.prepare(`
-    SELECT 1 FROM room_report_groups g
-    WHERE g.target_member_id = ?1 AND g.closed_at IS NULL
-      AND (
-        EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?2)
-        OR EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?2)
-        OR EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?2)
-        OR EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?2 AND mr.room_code = g.room_code)
-      )
-    LIMIT 1
-  `).bind(targetMemberId, actorId).first();
-  if (conflict) throw new HttpError(403, "moderation_self_review");
+  const [groupConflict, reverseConflict, sharedRoom] = await Promise.all([
+    db.prepare(`
+      SELECT 1 FROM room_report_groups g
+      WHERE g.target_member_id = ?1
+        AND (
+          EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?2)
+          OR EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?2)
+          OR EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?2)
+          OR EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?2 AND mr.room_code = g.room_code)
+        )
+      LIMIT 1
+    `).bind(targetMemberId, actorId).first(),
+    db.prepare(`
+      SELECT 1 FROM room_report_groups g
+      WHERE g.target_member_id = ?2
+        AND EXISTS (SELECT 1 FROM room_reports r WHERE r.group_id = g.id AND r.reporter_member_id = ?1)
+      LIMIT 1
+    `).bind(targetMemberId, actorId).first(),
+    db.prepare(`
+      SELECT 1 FROM member_recent_rooms a
+      JOIN member_recent_rooms b ON b.room_code = a.room_code
+      WHERE a.member_id = ?2 AND b.member_id = ?1
+      LIMIT 1
+    `).bind(targetMemberId, actorId).first(),
+  ]);
+  if (groupConflict || reverseConflict || sharedRoom) throw new HttpError(403, "moderation_self_review");
 }
 
 export async function listRoomReportQueue(
@@ -811,7 +829,6 @@ export async function clearRoomMute(
 ) {
   const elevated = await resolveElevatedPrivilege(db, input.actorId, input.checkCommunityAdmin);
   if (!elevated) throw new HttpError(403, "moderation_forbidden");
-  await assertNotRecusedForMember(db, input.actorId, input.memberId);
 
   const prior = await findAuditByOperation(db, input.actorId, input.operationId);
   if (prior) {
@@ -822,6 +839,8 @@ export async function clearRoomMute(
     throw new HttpError(409, "moderation_conflict");
   }
 
+  // Read mute state BEFORE recusal check: if there is no mute to clear, return the identical
+  // `{ muted: false }` response regardless of whether any report exists (zero probing oracle!).
   const before = await db
     .prepare("SELECT until, reason, created_at FROM room_mutes WHERE member_id = ?")
     .bind(input.memberId)
@@ -830,6 +849,8 @@ export async function clearRoomMute(
     await bumpOp(db, "room_moderation", "unmute", "success").catch(() => undefined);
     return { muted: false };
   }
+
+  await assertNotRecusedForMember(db, input.actorId, input.memberId);
 
   let results: D1Result[];
   try {

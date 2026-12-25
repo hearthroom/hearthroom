@@ -57,7 +57,7 @@ export function createRoomReportRoutes(getRoomBridge?: (env: Env) => RoomReportB
         roomBridge: bridgeOf(c),
         now: Date.now(),
       });
-      return c.json(result, result.replay || result.deduplicated ? 200 : 201);
+      return c.json(result, result.replay || result.deduplicated || !result.stored ? 200 : 201);
     } catch (err) {
       if (err instanceof HttpError && err.message === "room_report_snippet_limit") {
         return c.json({

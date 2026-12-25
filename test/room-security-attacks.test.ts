@@ -1,11 +1,13 @@
 import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  blockMemberByHandle,
   blockRoomMember,
   listBlocks,
   purgeMemberMultiplayerData,
   unblockMemberById,
 } from "../src/member-blocks";
+import { opsMetrics } from "../src/ops-metrics";
 import {
   clearRoomMute,
   closeRoomReportGroup,
@@ -107,27 +109,42 @@ describe("room report/block/moderation security attacks (cross-family permission
     expect(dupAnchor.deduplicated).toBe(true);
     expect(dupAnchor.id).toBe(first.id);
 
-    // 20 distinct urgent dialogues: caps stored DB rows at 8 (default roomReportEvidenceLimit),
-    // accepts remaining 12 as overflowCounted without creating extra evidence/audit rows!
-    for (let i = 1; i < 20; i++) {
+    // 32 distinct urgent dialogues:
+    // - 1..8 stored full (<= 64 KB)
+    // - 9..30 stored compact (<= 4 KB, compactCapped: true)
+    // - 31..32 NOT stored -> explicit status="not_stored_case_open", stored=false, extraUrgentCount=2!
+    for (let i = 1; i < 32; i++) {
       const res = await submitRoomReport(env.DB, {
         roomCode: "ROOMAAA1", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
         reason: "minor", operationId: op(),
         roomBridge: makeBridge(bob, [{ seq: 2, at: 2 + i, speakerRole: "target", asLead: false, text: `distinct threat #${i}` }]),
         now: Date.now() + i,
       });
-      if (i >= 8) expect(res.overflowCounted).toBe(true);
+      if (i < 8) {
+        expect(res.status).toBe("received");
+        expect(res.stored).toBe(true);
+        expect(res.compactCapped).toBeUndefined();
+      } else if (i < 30) {
+        expect(res.status).toBe("received");
+        expect(res.stored).toBe(true);
+        expect(res.compactCapped).toBe(true);
+      } else {
+        expect(res.id).toBeNull();
+        expect(res.status).toBe("not_stored_case_open");
+        expect(res.stored).toBe(false);
+        expect(res.overflowCounted).toBe(true);
+      }
     }
     const evCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM room_report_evidence").first<{ n: number }>();
     const auditCount = await env.DB.prepare("SELECT COUNT(*) AS n FROM audit_log WHERE subject_kind='room_report'").first<{ n: number }>();
-    expect(evCount?.n).toBe(8);
-    expect(auditCount?.n).toBe(8);
+    expect(evCount?.n).toBe(30);
+    expect(auditCount?.n).toBe(32);
 
     // Detail paginates reports and surfaces extraUrgentCount
     const page1 = await getRoomReportDetail(env.DB, { groupId: first.groupId, actorId: rev1, offset: 0, limit: 3, now: Date.now() });
     expect(page1.reports).toHaveLength(3);
     expect(page1.reportsHasNext).toBe(true);
-    expect(page1.extraUrgentCount).toBe(12);
+    expect(page1.extraUrgentCount).toBe(2);
   });
 
   it("B: participant snapshot JOIN uses member_recent_rooms_room covering index with bounded rows_read (NOT 3001 full scan)", async () => {
@@ -428,5 +445,356 @@ describe("room report/block/moderation security attacks (cross-family permission
     expect(unblocked.blocked).toBe(false);
     expect(unblocked.handle).toBeUndefined();
     expect((await listBlocks(env.DB, alice)).items).toHaveLength(0);
+  });
+
+  it("R2-1: dismissed low-severity report by another reporter NEVER swallows victim's urgent minor report or leaks other's report ID", async () => {
+    const carol = await makeMember(71009);
+    const msgs = [
+      { seq: 2, at: 2, speakerRole: "target" as const, asLead: false, text: "grooming text" },
+      { seq: 3, at: 3, speakerRole: "target" as const, asLead: false, text: "more text" },
+    ];
+    // Friend files benign 'spam' report and it gets dismissed
+    const friendRep = await submitRoomReport(env.DB, {
+      roomCode: "ROOMSWL1", reporterId: carol, targetMemberId: "m_bob", anchorSeq: null,
+      reason: "spam", operationId: op(), roomBridge: makeBridge(bob, msgs), now: Date.now(),
+    });
+    await closeRoomReportGroup(env.DB, {
+      groupId: friendRep.groupId, actorId: rev1, result: "dismissed", disposition: "none",
+      internalNote: "not spam", revision: 1, operationId: op(), now: Date.now() + 100,
+    });
+
+    // Victim reports EXACT SAME segment as 'minor' -> MUST open a brand-new open case & queue Discord alert!
+    const victimRep = await submitRoomReport(env.DB, {
+      roomCode: "ROOMSWL1", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
+      reason: "minor", note: "urgent", operationId: op(), roomBridge: makeBridge(bob, msgs), now: Date.now() + 200,
+    });
+    expect(victimRep.deduplicated).toBeUndefined();
+    expect(victimRep.stored).toBe(true);
+    expect(victimRep.id).not.toBe(friendRep.id);
+    expect(victimRep.groupId).not.toBe(friendRep.groupId);
+    const openGroups = await env.DB.prepare("SELECT COUNT(*) AS n FROM room_report_groups WHERE closed_at IS NULL").first<{ n: number }>();
+    const alerts = await env.DB.prepare("SELECT COUNT(*) AS n FROM room_report_alerts WHERE group_id = ?").bind(victimRep.groupId).first<{ n: number }>();
+    expect(openGroups?.n).toBe(1);
+    expect(alerts?.n).toBe(1);
+
+    // Same reporter escalating their OWN dismissed 'spam' to 'minor' ALSO opens a new case!
+    const selfEsc = await submitRoomReport(env.DB, {
+      roomCode: "ROOMSWL2", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
+      reason: "spam", operationId: op(), roomBridge: makeBridge(bob, msgs), now: Date.now() + 300,
+    });
+    await closeRoomReportGroup(env.DB, {
+      groupId: selfEsc.groupId, actorId: rev1, result: "dismissed", disposition: "none",
+      internalNote: "not spam", revision: 1, operationId: op(), now: Date.now() + 400,
+    });
+    const escalated = await submitRoomReport(env.DB, {
+      roomCode: "ROOMSWL2", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
+      reason: "minor", operationId: op(), roomBridge: makeBridge(bob, msgs), now: Date.now() + 500,
+    });
+    expect(escalated.deduplicated).toBeUndefined();
+    expect(escalated.groupId).not.toBe(selfEsc.groupId);
+  });
+
+  it("R2-2: 9th..30th urgent snippets store compact <=4KB; 31st returns not_stored_case_open idempotently, bumps revision, and opens new group on concurrent close race", async () => {
+    let groupId = "";
+    for (let i = 0; i < 30; i++) {
+      const r = await submitRoomReport(env.DB, {
+        roomCode: "ROOMCAP2", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
+        reason: "minor", operationId: op(),
+        roomBridge: makeBridge(bob, [
+          { seq: 1, at: 1, speakerRole: "reporter", asLead: false, text: "a".repeat(1800) },
+          { seq: 2, at: 2 + i, speakerRole: "target", asLead: false, text: `SEVERE-${i}-` + "b".repeat(1200) },
+          { seq: 3, at: 3, speakerRole: "other_1", asLead: false, text: "c".repeat(1800) },
+        ]),
+        now: Date.now() + i,
+      });
+      groupId = r.groupId;
+      expect(r.status).toBe("received");
+      expect(r.stored).toBe(true);
+      if (i >= 8) {
+        expect(r.compactCapped).toBe(true);
+        const ev = await env.DB.prepare("SELECT messages_json FROM room_report_evidence WHERE report_id = ?").bind(r.id).first<{ messages_json: string }>();
+        expect(new TextEncoder().encode(ev!.messages_json).byteLength).toBeLessThanOrEqual(4096);
+        expect(ev!.messages_json).toContain(`SEVERE-${i}-`);
+      }
+    }
+
+    // 31st distinct urgent snapshot: NEVER claims "received", bumps revision, idempotent on same operationId!
+    const revBefore = (await env.DB.prepare("SELECT revision FROM room_report_groups WHERE id = ?").bind(groupId).first<{ revision: number }>())!.revision;
+    const overflowOp = op();
+    const o1 = await submitRoomReport(env.DB, {
+      roomCode: "ROOMCAP2", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
+      reason: "minor", operationId: overflowOp,
+      roomBridge: makeBridge(bob, [{ seq: 2, at: 99, speakerRole: "target", asLead: false, text: "OVERFLOW-31" }]),
+      now: Date.now() + 50,
+    });
+    expect(o1).toMatchObject({ id: null, groupId, status: "not_stored_case_open", stored: false, overflowCounted: true });
+    const revAfter = (await env.DB.prepare("SELECT revision, extra_urgent_count FROM room_report_groups WHERE id = ?").bind(groupId).first<{ revision: number; extra_urgent_count: number }>())!;
+    expect(revAfter.revision).toBe(revBefore + 1);
+    expect(revAfter.extra_urgent_count).toBe(1);
+
+    // Same operationId retry MUST replay WITHOUT incrementing extra_urgent_count or revision again!
+    const o2 = await submitRoomReport(env.DB, {
+      roomCode: "ROOMCAP2", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
+      reason: "minor", operationId: overflowOp,
+      roomBridge: makeBridge(bob, [{ seq: 2, at: 99, speakerRole: "target", asLead: false, text: "OVERFLOW-31" }]),
+      now: Date.now() + 51,
+    });
+    expect(o2).toMatchObject({ id: null, groupId, status: "not_stored_case_open", stored: false, replay: true });
+    const revRetry = (await env.DB.prepare("SELECT revision, extra_urgent_count FROM room_report_groups WHERE id = ?").bind(groupId).first<{ revision: number; extra_urgent_count: number }>())!;
+    expect(revRetry.extra_urgent_count).toBe(1);
+    expect(revRetry.revision).toBe(revAfter.revision);
+
+    // Concurrent close right before overflow batch runs -> falls through and opens a BRAND NEW group storing the evidence!
+    let racedClose = false;
+    const racingDb = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop === "batch") {
+          return async (stmts: D1PreparedStatement[]) => {
+            if (!racedClose) {
+              racedClose = true;
+              const cur = (await env.DB.prepare("SELECT revision FROM room_report_groups WHERE id = ?").bind(groupId).first<{ revision: number }>())!.revision;
+              await closeRoomReportGroup(env.DB, {
+                groupId, actorId: rev1, result: "dismissed", disposition: "none",
+                internalNote: "concurrent close", revision: cur, operationId: op(), now: Date.now() + 60,
+              });
+            }
+            return target.batch(stmts);
+          };
+        }
+        const v = Reflect.get(target, prop);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    }) as D1Database;
+
+    const afterRace = await submitRoomReport(racingDb, {
+      roomCode: "ROOMCAP2", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
+      reason: "minor", operationId: op(),
+      roomBridge: makeBridge(bob, [{ seq: 2, at: 100, speakerRole: "target", asLead: false, text: "SEVERE-AFTER-RACE" }]),
+      now: Date.now() + 61,
+    });
+    expect(racedClose).toBe(true);
+    expect(afterRace.status).toBe("received");
+    expect(afterRace.stored).toBe(true);
+    expect(afterRace.groupId).not.toBe(groupId);
+    const savedRace = await env.DB.prepare("SELECT messages_json FROM room_report_evidence WHERE report_id = ?").bind(afterRace.id).first<{ messages_json: string }>();
+    expect(savedRace?.messages_json).toContain("SEVERE-AFTER-RACE");
+  });
+
+  it("R2-3 & R2-4: overdue SLA alert fires immediately past due_at, and unreviewable open case (all reviewers recused) emits alert", async () => {
+    const now = Date.now();
+    const rep = await submitRoomReport(env.DB, {
+      roomCode: "ROOMALR1", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
+      reason: "minor", operationId: op(), roomBridge: makeBridge(bob), now,
+    });
+    // All 3 reviewers (rev1, rev2, mgr) participated in ROOMALR1 -> all recused!
+    for (const r of [rev1, rev2, mgr]) {
+      await recordMemberRoomParticipation(env.DB, { memberId: r, roomCode: "ROOMALR1", now, endedAt: now });
+    }
+
+    // 1 day later (>12h minor SLA, well before 28d expiry): BOTH overdueOpenAlerts AND unreviewableOpenAlerts fire!
+    const sweep = await purgeExpiredRoomReportData(env.DB, now + 86_400_000);
+    expect(sweep.overdueOpenAlerts).toBe(1);
+    expect(sweep.unreviewableOpenAlerts).toBe(1);
+    expect(sweep.evidencePurged).toBe(0);
+    expect((await listRoomReportQueue(env.DB, rev1, { tab: "open", now })).items).toHaveLength(0);
+    expect((await listRoomReportQueue(env.DB, rev2, { tab: "open", now })).items).toHaveLength(0);
+    expect((await listRoomReportQueue(env.DB, mgr, { tab: "open", now })).items).toHaveLength(0);
+
+    const metrics = await opsMetrics(env.DB);
+    expect(metrics).toContain('hearthroom_room_reports_total{operation="overdue_open",outcome="alerted"} 1');
+    expect(metrics).toContain('hearthroom_room_reports_total{operation="unreviewable_open",outcome="alerted"} 1');
+    expect(rep.groupId).toBeTruthy();
+  });
+
+  it("R2-5: manager direct-mute recusal persists after case dismissal & across recent shared rooms; clearRoomMute has zero probing oracle", async () => {
+    const carol = await makeMember(71009);
+    const now = Date.now();
+    await recordMemberRoomParticipation(env.DB, { memberId: mgr, roomCode: "ROOMMGR1", now });
+    const rep = await submitRoomReport(env.DB, {
+      roomCode: "ROOMMGR1", reporterId: mgr, targetMemberId: "m_bob", anchorSeq: 2,
+      reason: "abuse", operationId: op(), roomBridge: makeBridge(bob), now,
+    });
+
+    // Probing unmute on reported-but-unmuted bob vs untouched carol MUST return identical `{ muted: false }`!
+    const probeReported = await clearRoomMute(env.DB, { memberId: bob, reason: "probe", actorId: mgr, operationId: op(), now: now + 1 });
+    const probeUntouched = await clearRoomMute(env.DB, { memberId: carol, reason: "probe", actorId: mgr, operationId: op(), now: now + 2 });
+    expect(probeReported).toEqual({ muted: false });
+    expect(probeUntouched).toEqual({ muted: false });
+
+    // Dismiss the case -> manager is STILL recused from directly muting bob!
+    await closeRoomReportGroup(env.DB, {
+      groupId: rep.groupId, actorId: rev1, result: "dismissed", disposition: "none",
+      internalNote: "dismissed", revision: 1, operationId: op(), now: now + 3,
+    });
+    await expect(setRoomMute(env.DB, {
+      memberId: bob, days: null, reason: "retaliation", actorId: mgr, operationId: op(), now: now + 4,
+    })).rejects.toMatchObject({ status: 403, message: "moderation_self_review" });
+
+    // Shared recent room (even with NO report at all) ALSO recuses manager from directly muting carol!
+    await recordMemberRoomParticipation(env.DB, { memberId: mgr, roomCode: "ROOMSHR1", now: now + 5 });
+    await recordMemberRoomParticipation(env.DB, { memberId: carol, roomCode: "ROOMSHR1", now: now + 5 });
+    await expect(setRoomMute(env.DB, {
+      memberId: carol, days: 7, reason: "shared room", actorId: mgr, operationId: op(), now: now + 6,
+    })).rejects.toMatchObject({ status: 403, message: "moderation_self_review" });
+  });
+
+  it("R2-6: failed D1 writes do NOT consume 10m rate limit, and replaceReportId shares retry + lock retention + error metric", async () => {
+    let rel = 0;
+    const br = makeBridge(bob, undefined, { lockId: "LOCK-R2", onRelease: () => { rel += 1; } });
+    const failingDb = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop === "batch") return async () => { throw new Error("D1 down"); };
+        const v = Reflect.get(target, prop);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    }) as D1Database;
+
+    const retryOp = op();
+    for (let i = 0; i < 3; i++) {
+      await expect(submitRoomReport(failingDb, {
+        roomCode: "ROOMRL01", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
+        reason: "abuse", operationId: retryOp, roomBridge: br, now: Date.now(),
+      })).rejects.toMatchObject({ status: 503, message: "room_report_storage_failed" });
+    }
+    expect(rel).toBe(0);
+
+    // D1 recovers -> 4th attempt MUST succeed (NOT 429 rate-limited!) and release lock!
+    const recovered = await submitRoomReport(env.DB, {
+      roomCode: "ROOMRL01", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
+      reason: "abuse", operationId: retryOp, roomBridge: br, now: Date.now(),
+    });
+    expect(recovered.status).toBe("received");
+    expect(recovered.stored).toBe(true);
+    expect(rel).toBe(1);
+
+    // replaceReportId failure shares exact same 1-short-retry, keeps DO lock, logs replace error metric, and doesn't burn replace quota!
+    let replaceCalls = 0;
+    let replaceRel = 0;
+    const replaceFailingDb = new Proxy(env.DB, {
+      get(target, prop) {
+        if (prop === "batch") return async () => { replaceCalls += 1; throw new Error("D1 down"); };
+        const v = Reflect.get(target, prop);
+        return typeof v === "function" ? v.bind(target) : v;
+      },
+    }) as D1Database;
+    await expect(submitRoomReport(replaceFailingDb, {
+      roomCode: "ROOMRL01", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
+      reason: "abuse", replaceReportId: recovered.id, operationId: op(),
+      roomBridge: makeBridge(bob, [{ seq: 2, at: 9, speakerRole: "target", asLead: false, text: "replacement" }], {
+        lockId: "LOCK-REP", onRelease: () => { replaceRel += 1; },
+      }),
+      now: Date.now(),
+    })).rejects.toMatchObject({ status: 503, message: "room_report_storage_failed" });
+    expect(replaceCalls).toBe(2);
+    expect(replaceRel).toBe(0);
+    const repErr = await env.DB.prepare("SELECT value FROM ops_metrics WHERE metric='room_reports' AND operation='replace' AND outcome='error'")
+      .first<{ value: number }>();
+    expect(repErr?.value).toBeGreaterThanOrEqual(1);
+  });
+
+  it("R2-small: zero profile<->room blockId correlation, no-target evidence rejected, and post-closure operationId replay returns 200", async () => {
+    // Small 1: Profile block + room block NEVER share or expose blockId across surfaces
+    const bobHandle = (await env.DB.prepare("SELECT handle FROM members WHERE id = ?").bind(bob).first<{ handle: string }>())!.handle;
+    const br = { resolveMemberAccount: async () => bob, setMutes: async () => {} };
+    const prof1 = await blockMemberByHandle(env.DB, { blockerMemberId: alice, handle: bobHandle, now: 1 });
+    expect(prof1.blockId).toBeUndefined();
+    const room1 = await blockRoomMember(env.DB, {
+      blockerMemberId: alice, roomCode: "ROOMBLK1", targetMemberId: "m_x", nickname: "Masked", now: 2, roomBridge: br,
+    });
+    expect(room1.alreadyBlocked).toBe(false);
+    const matchedInList = (await listBlocks(env.DB, alice)).items.find((i) => i.id === room1.blockId);
+    expect(matchedInList).toBeUndefined(); // Cannot map room blockId to profile handle!
+
+    // Reverse direction: room block first, then profile block probe -> profile returns NO blockId and alreadyBlocked: false!
+    await env.DB.prepare("DELETE FROM member_blocks WHERE blocker_member_id = ?").bind(alice).run();
+    const room2 = await blockRoomMember(env.DB, {
+      blockerMemberId: alice, roomCode: "ROOMBLK1", targetMemberId: "m_x", nickname: "Masked", now: 3, roomBridge: br,
+    });
+    const profProbe = await blockMemberByHandle(env.DB, { blockerMemberId: alice, handle: bobHandle, now: 4 });
+    expect(profProbe.blockId).toBeUndefined();
+    expect(profProbe.alreadyBlocked).toBe(false);
+    expect(profProbe.blockId).not.toBe(room2.blockId);
+
+    // Small 2: Evidence with ZERO non-AI target messages is rejected (400 room_report_no_target_message)
+    await expect(submitRoomReport(env.DB, {
+      roomCode: "ROOMNOTG", reporterId: alice, targetMemberId: "m_bob", anchorSeq: null,
+      reason: "minor", operationId: op(),
+      roomBridge: makeBridge(bob, [
+        { seq: 1, at: 1, speakerRole: "reporter", asLead: false, text: "only me" },
+        { seq: 2, at: 2, speakerRole: "ai", asLead: false, fromAi: true, text: "only ai" },
+      ]),
+      now: Date.now(),
+    })).rejects.toMatchObject({ status: 400, message: "room_report_no_target_message" });
+
+    // Small 3: Post-closure operationId replay (where note was purged to '') returns original result (NOT 409!)
+    const replayOp = op();
+    const orig = await submitRoomReport(env.DB, {
+      roomCode: "ROOMRPL1", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
+      reason: "abuse", note: "pasted quote", operationId: replayOp, roomBridge: makeBridge(bob), now: Date.now(),
+    });
+    await closeRoomReportGroup(env.DB, {
+      groupId: orig.groupId, actorId: rev1, result: "dismissed", disposition: "none",
+      internalNote: "cleared", revision: 1, operationId: op(), now: Date.now() + 100,
+    });
+    const replayed = await submitRoomReport(env.DB, {
+      roomCode: "ROOMRPL1", reporterId: alice, targetMemberId: "m_bob", anchorSeq: 2,
+      reason: "abuse", note: "pasted quote", operationId: replayOp, roomBridge: makeBridge(bob), now: Date.now() + 200,
+    });
+    expect(replayed).toMatchObject({ id: orig.id, groupId: orig.groupId, status: "received", stored: true, replay: true });
+  });
+
+  it("R2-explain: all new & updated Round 2 D1 queries use indexed SEARCH with bounded rows_read", async () => {
+    const plans: Array<[string, string, unknown[]]> = [
+      [
+        "closedHashSameReporter",
+        "EXPLAIN QUERY PLAN SELECT id, group_id, reason, created_at FROM room_reports WHERE room_code = ? AND target_member_id = ? AND reporter_member_id = ? AND evidence_hash = ? AND closed_at IS NOT NULL AND (? = 0 OR reason = 'minor') LIMIT 1",
+        ["ROOM1", "m_t", "m_r", "deadbeef", 1],
+      ],
+      [
+        "overdueOpenAlerts",
+        "EXPLAIN QUERY PLAN SELECT COUNT(*) AS n FROM room_report_groups WHERE closed_at IS NULL AND due_at <= ?",
+        [Date.now()],
+      ],
+      [
+        "unreviewableOpenAlerts",
+        "EXPLAIN QUERY PLAN SELECT COUNT(*) AS n FROM room_report_groups g WHERE g.closed_at IS NULL AND g.target_account_class = 'normal' AND NOT EXISTS (SELECT 1 FROM reviewers rv JOIN members rm ON rm.id = rv.member_id WHERE rv.revoked_at IS NULL AND rm.account_class = g.target_account_class AND rv.member_id <> g.target_member_id AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = rv.member_id) AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = rv.member_id AND mr.room_code = g.room_code))",
+        [],
+      ],
+      [
+        "managerRecusalClosedAndOpen",
+        "EXPLAIN QUERY PLAN SELECT 1 FROM room_report_groups g WHERE g.target_member_id = ?1 AND EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?2) LIMIT 1",
+        ["m_t", "m_a"],
+      ],
+      [
+        "managerRecusalReverse",
+        "EXPLAIN QUERY PLAN SELECT 1 FROM room_report_groups g WHERE g.target_member_id = ?2 AND EXISTS (SELECT 1 FROM room_reports r WHERE r.group_id = g.id AND r.reporter_member_id = ?1) LIMIT 1",
+        ["m_t", "m_a"],
+      ],
+      [
+        "managerRecusalSharedRecentRoom",
+        "EXPLAIN QUERY PLAN SELECT 1 FROM member_recent_rooms a JOIN member_recent_rooms b ON b.room_code = a.room_code WHERE a.member_id = ?2 AND b.member_id = ?1 LIMIT 1",
+        ["m_t", "m_a"],
+      ],
+    ];
+
+    for (const [name, sql, binds] of plans) {
+      const { results } = await env.DB.prepare(sql).bind(...binds).all<{ detail: string }>();
+      const plan = results.map((r) => r.detail).join(" | ");
+      expect(plan, `${name}: ${plan}`).toContain("INDEX");
+      expect(plan, `${name}: ${plan}`).not.toContain("TEMP B-TREE");
+      expect(plan, `${name}: ${plan}`).not.toMatch(/\bSCAN\s+(room_reports|member_recent_rooms)\b/);
+    }
+
+    // Actual rows_read verification on 500 seeded member_recent_rooms rows for shared-room recusal check:
+    await env.DB.batch(
+      Array.from({ length: 500 }, (_, i) =>
+        env.DB.prepare("INSERT INTO member_recent_rooms(member_id,room_code,joined_at,report_until) VALUES(?,?,1,9e15)")
+          .bind(alice, "RSH" + (100000 + i)),
+      ),
+    );
+    const sharedRes = await env.DB.prepare(
+      "SELECT 1 FROM member_recent_rooms a JOIN member_recent_rooms b ON b.room_code = a.room_code WHERE a.member_id = ?2 AND b.member_id = ?1 LIMIT 1",
+    ).bind(bob, mgr).all();
+    expect(sharedRes.meta.rows_read).toBeLessThanOrEqual(5);
   });
 });

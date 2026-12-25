@@ -61,17 +61,17 @@ describe("member blocks API & D1 semantics (Phase 1)", () => {
     expect(selfRes.status).toBe(400);
     expect(selfRes.headers.get("Cache-Control")).toBe("private, no-store");
 
-    // Block bob
+    // Block bob (profile blocks NEVER return blockId so profile <-> room paths cannot correlate!)
     const first = await call("/v1/me/blocks", { method: "POST", token: "alice", body: { handle: bobHandle } });
     expect(first.status).toBe(201);
     const firstBody = await first.json() as { blocked: boolean; alreadyBlocked: boolean; blockId?: string; handle: string };
-    expect(firstBody).toMatchObject({ blocked: true, alreadyBlocked: false, handle: bobHandle });
-    expect(typeof firstBody.blockId).toBe("string");
+    expect(firstBody).toEqual({ blocked: true, alreadyBlocked: false, handle: bobHandle });
+    expect(firstBody.blockId).toBeUndefined();
 
-    // Idempotent repeat block -> 200 alreadyBlocked: true
+    // Idempotent repeat block -> 200 alreadyBlocked: true (still no blockId)
     const repeat = await call("/v1/me/blocks", { method: "POST", token: "alice", body: { handle: bobHandle } });
     expect(repeat.status).toBe(200);
-    expect(await repeat.json()).toMatchObject({ blocked: true, alreadyBlocked: true, handle: bobHandle, blockId: firstBody.blockId });
+    expect(await repeat.json()).toEqual({ blocked: true, alreadyBlocked: true, handle: bobHandle });
 
     // List returns ONLY public handle/displayName/avatarUrl/createdAt — NEVER internal member UUID
     const listRes = await call("/v1/me/blocks", { token: "alice" });

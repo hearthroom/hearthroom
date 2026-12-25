@@ -314,16 +314,26 @@ export async function blockMemberById(
   const target = await resolveTargetForBlocker(db, callerClass, { id: input.targetMemberId });
 
   const existing = await db
-    .prepare("SELECT block_id FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ?")
+    .prepare("SELECT block_id, source FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ?")
     .bind(input.blockerMemberId, target.id)
-    .first<{ block_id: string }>();
+    .first<{ block_id: string; source: "profile" | "room" }>();
   if (existing) {
     const roomSynced = await syncRoomMutes(db, input.blockerMemberId, input.roomCode, input.roomBridge);
+    // Cross-surface privacy boundary: NEVER reuse a blockId or leak alreadyBlocked across profile <-> room
+    // paths so neither path can correlate an anonymous room participant to a site handle!
+    if (source === "room") {
+      const sameSurface = existing.source === "room";
+      return {
+        blocked: true,
+        alreadyBlocked: sameSurface,
+        blockId: sameSurface ? existing.block_id : crypto.randomUUID(),
+        ...(roomSynced !== undefined ? { roomSynced } : {}),
+      };
+    }
     return {
       blocked: true,
-      alreadyBlocked: true,
-      blockId: existing.block_id,
-      ...(source === "profile" ? { handle: target.handle } : {}),
+      alreadyBlocked: existing.source === "profile",
+      handle: target.handle,
       ...(roomSynced !== undefined ? { roomSynced } : {}),
     };
   }
@@ -352,16 +362,24 @@ export async function blockMemberById(
 
   if (!insertRes?.meta.changes) {
     const raced = await db
-      .prepare("SELECT block_id FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ?")
+      .prepare("SELECT block_id, source FROM member_blocks WHERE blocker_member_id = ? AND blocked_member_id = ?")
       .bind(input.blockerMemberId, target.id)
-      .first<{ block_id: string }>();
+      .first<{ block_id: string; source: "profile" | "room" }>();
     if (raced) {
       const roomSynced = await syncRoomMutes(db, input.blockerMemberId, input.roomCode, input.roomBridge);
+      if (source === "room") {
+        const sameSurface = raced.source === "room";
+        return {
+          blocked: true,
+          alreadyBlocked: sameSurface,
+          blockId: sameSurface ? raced.block_id : crypto.randomUUID(),
+          ...(roomSynced !== undefined ? { roomSynced } : {}),
+        };
+      }
       return {
         blocked: true,
-        alreadyBlocked: true,
-        blockId: raced.block_id,
-        ...(source === "profile" ? { handle: target.handle } : {}),
+        alreadyBlocked: raced.source === "profile",
+        handle: target.handle,
         ...(roomSynced !== undefined ? { roomSynced } : {}),
       };
     }
@@ -372,8 +390,7 @@ export async function blockMemberById(
   return {
     blocked: true,
     alreadyBlocked: false,
-    blockId,
-    ...(source === "profile" ? { handle: target.handle } : {}),
+    ...(source === "room" ? { blockId } : { handle: target.handle }),
     ...(roomSynced !== undefined ? { roomSynced } : {}),
   };
 }

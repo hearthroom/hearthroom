@@ -434,7 +434,13 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
     await env.DB.prepare("UPDATE room_report_groups SET closed_at = ?, result = 'dismissed' WHERE id = ?").bind(now - 600, rep.groupId).run();
     await env.DB.prepare("UPDATE room_report_evidence SET expires_at = ? WHERE report_id = ?").bind(now - 500, rep.id).run();
     const purged = await purgeExpiredRoomReportData(env.DB, now);
-    expect(purged).toEqual({ evidencePurged: 1, expiringOpenAlerts: 0, recentRoomsDeleted: 1 });
+    expect(purged).toEqual({
+      evidencePurged: 1,
+      expiringOpenAlerts: 0,
+      overdueOpenAlerts: 0,
+      unreviewableOpenAlerts: 0,
+      recentRoomsDeleted: 1,
+    });
 
     const evAfter = await env.DB.prepare("SELECT messages_json, purged_at FROM room_report_evidence WHERE report_id = ?")
       .bind(rep.id).first<{ messages_json: string | null; purged_at: number | null }>();
@@ -509,9 +515,12 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
     const futurePurge = await purgeExpiredRoomReportData(env.DB, rec!.report_until! + 1);
     expect(futurePurge.recentRoomsDeleted).toBeGreaterThanOrEqual(1);
 
-    // Fix 3b: Per-reporter-per-group urgent DB flood guard: 9th distinct urgent snippet is STILL accepted (201)
-    // without inserting extra evidence/audit rows — increments extra_urgent_count (overflowCounted: true) + urgent_cap metric!
-    for (let k = 1; k <= 9; k++) {
+    // Fix 3b (Round 2 #2): 3-tier honest urgent evidence cap:
+    // - 1..8: full snapshot (<= 64 KB, status="received", stored=true)
+    // - 9..30: compact snapshot centered on target (<= 4 KB, compactCapped=true, status="received", stored=true)
+    // - 31+: explicitly returns HTTP 200 status="not_stored_case_open", stored=false, overflowCounted=true!
+    let fx3GroupId = "";
+    for (let k = 1; k <= 31; k++) {
       const seqBridge = makeBridge(bobId, {
         participants: new Set([aliceId, bobId]),
         messages: [
@@ -525,19 +534,34 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
         body: { targetMemberId: "m_bob", reason: "minor", operationId: crypto.randomUUID() },
         bridge: seqBridge,
       });
-      expect(res.status).toBe(201);
-      const body = await res.json() as { id: string; groupId: string; overflowCounted?: boolean };
+      const body = await res.json() as { id: string | null; groupId: string; status: string; stored: boolean; compactCapped?: boolean; overflowCounted?: boolean };
+      fx3GroupId = body.groupId;
       if (k <= 8) {
-        expect(body.overflowCounted).toBeUndefined();
+        expect(res.status).toBe(201);
+        expect(body.status).toBe("received");
+        expect(body.stored).toBe(true);
+        expect(body.compactCapped).toBeUndefined();
+      } else if (k <= 30) {
+        expect(res.status).toBe(201);
+        expect(body.status).toBe("received");
+        expect(body.stored).toBe(true);
+        expect(body.compactCapped).toBe(true);
+        const evRow = await env.DB.prepare("SELECT messages_json FROM room_report_evidence WHERE report_id = ?")
+          .bind(body.id).first<{ messages_json: string }>();
+        expect(new TextEncoder().encode(evRow!.messages_json).byteLength).toBeLessThanOrEqual(4096);
       } else {
+        expect(res.status).toBe(200);
+        expect(body.id).toBeNull();
+        expect(body.status).toBe("not_stored_case_open");
+        expect(body.stored).toBe(false);
         expect(body.overflowCounted).toBe(true);
-        const evCnt = await env.DB.prepare("SELECT COUNT(*) AS n FROM room_report_evidence WHERE group_id = ?")
-          .bind(body.groupId).first<{ n: number }>();
-        expect(evCnt?.n).toBe(8);
       }
     }
+    const evCnt = await env.DB.prepare("SELECT COUNT(*) AS n FROM room_report_evidence WHERE group_id = ?")
+      .bind(fx3GroupId).first<{ n: number }>();
+    expect(evCnt?.n).toBe(30);
     const capMetrics = await opsMetrics(env.DB);
-    expect(capMetrics).toContain('hearthroom_room_reports_total{operation="urgent_cap",outcome="alerted"} 1');
+    expect(capMetrics).toContain('hearthroom_room_reports_total{operation="urgent_cap",outcome="alerted"} 23');
   });
 
   it("uses indexed SEARCH (zero full table SCAN) on all hot room_reports & recent_rooms D1 queries", async () => {

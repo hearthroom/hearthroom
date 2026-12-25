@@ -39,7 +39,7 @@ const METRICS = {
     name: "hearthroom_room_reports_total",
     help: "Multiplayer room report submissions, follow-up appends, urgent alerts, volume caps and retention purges.",
     label: "operation",
-    operations: ["submit", "append", "replace", "dedup", "alert", "purge", "expiring_open", "urgent_cap"],
+    operations: ["submit", "append", "replace", "dedup", "alert", "purge", "expiring_open", "overdue_open", "unreviewable_open", "urgent_cap"],
     outcomes: ["success", "denied", "rate_limited", "alerted", "error"],
   },
   room_moderation: {

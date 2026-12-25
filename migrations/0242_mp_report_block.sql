@@ -112,7 +112,7 @@ CREATE INDEX room_reports_group ON room_reports(group_id, created_at ASC, id ASC
 CREATE INDEX room_reports_mine ON room_reports(reporter_member_id, created_at DESC, id) WHERE reporter_member_id IS NOT NULL;
 CREATE INDEX room_reports_room_target_reporter ON room_reports(room_code, target_member_id, reporter_member_id);
 CREATE INDEX room_reports_room_reporter ON room_reports(room_code, reporter_member_id) WHERE reporter_member_id IS NOT NULL;
-CREATE INDEX room_reports_closed_hash ON room_reports(room_code, target_member_id, evidence_hash) WHERE closed_at IS NOT NULL AND evidence_hash IS NOT NULL;
+CREATE INDEX room_reports_closed_hash ON room_reports(room_code, target_member_id, reporter_member_id, evidence_hash) WHERE closed_at IS NOT NULL AND evidence_hash IS NOT NULL AND reporter_member_id IS NOT NULL;
 CREATE UNIQUE INDEX room_reports_urgent_hash_dedup ON room_reports(group_id, reporter_member_id, evidence_hash) WHERE reason = 'minor' AND evidence_hash IS NOT NULL AND reporter_member_id IS NOT NULL;
 
 CREATE TRIGGER qa_room_reports_insert BEFORE INSERT ON room_reports
