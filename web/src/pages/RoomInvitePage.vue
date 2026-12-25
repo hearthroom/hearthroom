@@ -17,6 +17,7 @@ import { useRoomsMessages } from "@/lib/games-messages";
 import { pageTitle } from "@/lib/i18n";
 import { roomErrorCode, type RoomInvite, type RoomInviteSource } from "@/lib/rooms";
 import { useSession } from "@/lib/session";
+import { dateTime } from "@/lib/format";
 import { useLocalePath } from "@/lib/use-locale";
 import { pageAway } from "@/pet/enabled";
 
@@ -50,7 +51,7 @@ async function load() {
 watch(() => props.code, () => { invite.value = null; void load(); }, { immediate: true });
 
 const open = computed(() => invite.value?.kind === "open" ? invite.value : null);
-const heading = computed(() => !ready.value ? "" : open.value ? t("rooms.page.title", { host: open.value.hostName, card: open.value.cardName }) : invite.value?.kind === "unavailable" ? t("rooms.page.goneTitle") : invite.value?.kind === "card_closed" ? t("rooms.page.closedTitle") : "");
+const heading = computed(() => !ready.value ? "" : open.value ? t("rooms.page.title", { host: open.value.hostName, card: open.value.cardName }) : invite.value?.kind === "unavailable" ? t("rooms.page.goneTitle") : invite.value?.kind === "card_closed" ? t("rooms.page.closedTitle") : invite.value?.kind === "restricted" ? t("rooms.restricted.title") : "");
 watch([heading, ready], () => { if (ready.value && heading.value) document.title = pageTitle(heading.value); });
 
 async function enter(spectator: boolean) {
@@ -60,9 +61,12 @@ async function enter(spectator: boolean) {
   try {
     await props.source.enter(props.code, { spectator });
   } catch (err) {
-    // 看頁面的這段時間裡坐滿了、鎖了或結束了：重讀就會換成對的那一頁
-    if (["ROOM_FULL", "ROOM_UNAVAILABLE"].includes(roomErrorCode(err))) await load();
-    else enterFailed.value = true;
+    // 看頁面的這段時間裡坐滿了、鎖了、結束了或自己被處分：重讀就會換成對的那一頁
+    if (["ROOM_FULL", "ROOM_UNAVAILABLE", "NOT_ALLOWED"].includes(roomErrorCode(err))) {
+      await load();
+      // 重讀後看起來還是進得去，就不能什麼都不說
+      enterFailed.value = roomErrorCode(err) !== "ROOM_FULL" && !!open.value;
+    } else enterFailed.value = true;
   } finally {
     entering.value = false;
   }
@@ -107,7 +111,8 @@ async function enter(spectator: boolean) {
 
     <div v-else class="page room-invite__message">
       <h1 class="room-invite__title">{{ heading }}</h1>
-      <p class="muted">{{ $t(invite.kind === "card_closed" ? "rooms.page.closedBody" : "rooms.page.goneBody") }}</p>
+      <p v-if="invite.kind === 'restricted'" class="muted">{{ $t("rooms.restricted.body", { time: dateTime(invite.until) }) }}</p>
+      <p v-else class="muted">{{ $t(invite.kind === "card_closed" ? "rooms.page.closedBody" : "rooms.page.goneBody") }}</p>
       <RouterLink v-if="invite.kind === 'unavailable' && invite.card" class="btn btn--primary btn--lg" :to="lp(`/cards/${encodeURIComponent(String(invite.card.id))}`)">{{ $t("rooms.page.goneCard", { card: invite.card.name }) }}</RouterLink>
       <RouterLink v-else class="btn btn--primary btn--lg" :to="lp('/')">{{ $t("notFound.back") }}</RouterLink>
     </div>

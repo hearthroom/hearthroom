@@ -218,6 +218,18 @@ describe("成員與房主的動作", () => {
     expect(await panels.value.confirmStart()).toBe(true);
     expect(byId("room-panel")).toBeNull();
   });
+  it("被處分的人開房：說到什麼時候，不說誰檢舉；沒在房間裡也看得到", async () => {
+    const { host } = fakeHost(room("yu"));
+    host.state = null;
+    const panels = await mount(RoomPanels, { host });
+    panels.value.showRestricted(new Date(2026, 11, 25, 21, 30).getTime());
+    await flush();
+    expect(text()).toContain("你暫時不能進聯機房間");
+    expect(text()).toMatch(/2026.*12.*25.*9:30 後就能再進來/);
+    expect(text()).not.toContain("檢舉");
+    await click("restricted-ok");
+    expect(byId("room-panel")).toBeNull();
+  });
 });
 
 describe("檢舉", () => {
@@ -387,6 +399,20 @@ describe("邀請頁", () => {
     expect(text()).toContain("結束 24 小時後刪除");
     await click("room-join");
     expect(enter).toHaveBeenCalledWith("K7WM2QHX4T", { spectator: false });
+  });
+  it("看頁面時被處分：按加入後換成說明，看得到結束時間，不能再按加入", async () => {
+    const load = vi.fn<() => Promise<RoomInvite>>(async () => invited);
+    await mount(RoomInvitePage, { code: "K7WM2QHX4T", source: { load, enter: async () => { throw Object.assign(new Error(), { code: "NOT_ALLOWED" }); } } });
+    load.mockResolvedValue({ kind: "restricted", until: new Date(2026, 11, 25, 21, 30).getTime() });
+    await click("room-join");
+    expect(text()).toContain("你暫時不能進聯機房間");
+    expect(text()).toMatch(/9:30 後就能再進來/);
+    expect(byId("room-join")).toBeNull();
+  });
+  it("進不去、重讀後又說進得去：要說這次沒有加入", async () => {
+    await page(invited, vi.fn(async () => { throw Object.assign(new Error(), { code: "NOT_ALLOWED" }); }));
+    await click("room-join");
+    expect(text()).toContain("這次沒有加入");
   });
   it("坐滿時只剩旁觀，而且是主按鈕", async () => {
     await page({ ...invited, seatsLeft: 0 });

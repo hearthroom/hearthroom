@@ -124,6 +124,8 @@
   "rooms.page.goneBody": "It may have closed or stopped letting people in. You can also start your own game.",
   "rooms.page.goneCard": "View “{card}”",
   "rooms.page.adultLead": "A friend invited you to play together.",
+  "rooms.restricted.title": "You can’t join multiplayer rooms for now",
+  "rooms.restricted.body": "You can join again after {time}. You can still play on your own until then.",
   "rooms.page.closedTitle": "You can’t play this card right now",
   "rooms.page.closedBody": "This card isn’t open to everyone, so you can’t join the room. Ask your friend to pick a public card."
 }

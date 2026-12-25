@@ -124,6 +124,8 @@
   "rooms.page.goneBody": "終了したか、参加を締め切った可能性があります。自分でゲームを始めることもできます。",
   "rooms.page.goneCard": "「{card}」を見る",
   "rooms.page.adultLead": "友だちからルームに招待されています。",
+  "rooms.restricted.title": "今はマルチプレイのルームに入れません",
+  "rooms.restricted.body": "{time} を過ぎると、また入れます。それまでも一人で遊べます。",
   "rooms.page.closedTitle": "このカードは今は遊べません",
   "rooms.page.closedBody": "このカードは全員に公開されていないため、ルームに参加できません。公開中のカードを選んでもらってください。"
 }

@@ -12,6 +12,7 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useSession } from "@/lib/session";
+import { dateTime } from "@/lib/format";
 import { useLocalePath } from "@/lib/use-locale";
 import { useRoomsMessages } from "@/lib/games-messages";
 import { blockRoomMember, roomErrorCode, takeoverChoices, type RoomAnchor, type RoomPanelHost, type RoomPanelMember, type RoomPanelName } from "@/lib/rooms";
@@ -32,6 +33,7 @@ type Person = Pick<RoomPanelMember, "id" | "name" | "avatarUrl">;
 interface RoomRef { code: string; cardName: string }
 type View =
   | { name: "start"; retentionHours?: number | null }
+  | { name: "restricted"; until: number }
   | { name: "invite" | "members" | "takeover" | "end" }
   | { name: "member" | "remove"; who: Person }
   | { name: "block" | "blocksFull"; who: Person; room: RoomRef }
@@ -91,11 +93,13 @@ function finishStart(ok: boolean) {
   startDone?.(ok);
   startDone = null;
 }
-defineExpose({ open, confirmStart });
+/** 被處分的人想開房或進房時，由宿主叫。 */
+const showRestricted = (until: number) => { startDone?.(false); startDone = null; void show([{ name: "restricted", until }]); };
+defineExpose({ open, confirmStart, showRestricted });
 
 watch(state, (now) => {
   if (now) return;
-  const keep = stack.value.filter((v) => v.name === "report" || v.name === "block" || v.name === "blocksFull" || v.name === "start");
+  const keep = stack.value.filter((v) => v.name === "report" || v.name === "block" || v.name === "blocksFull" || v.name === "start" || v.name === "restricted");
   if (keep.length !== stack.value.length) void show(keep);
 });
 watch(() => info.value?.leadPaused, (paused) => {
@@ -192,6 +196,7 @@ const title = computed(() => {
   const v = view.value;
   switch (v?.name) {
     case "start": return t("rooms.start.title");
+    case "restricted": return t("rooms.restricted.title");
     case "invite": return t("rooms.invite.title");
     case "members": return t("rooms.members.title");
     case "takeover": return t("rooms.takeover.title");
@@ -233,6 +238,11 @@ const title = computed(() => {
             <button type="button" class="btn" @click="finishStart(false)">{{ $t("dialog.cancel") }}</button>
             <button type="button" class="btn btn--primary" data-autofocus data-testid="room-start" @click="finishStart(true)">{{ $t("rooms.start.open") }}</button>
           </div>
+        </template>
+
+        <template v-else-if="view.name === 'restricted'">
+          <p class="muted">{{ $t("rooms.restricted.body", { time: dateTime(view.until) }) }}</p>
+          <div class="modal__actions"><button type="button" class="btn btn--primary" data-autofocus data-testid="restricted-ok" @click="closeAll">{{ $t("rooms.ok") }}</button></div>
         </template>
 
         <RoomInvite v-else-if="view.name === 'invite' && state" :url="state.url" :card-name="state.cardName" :locked="state.info.locked" :can-unlock="isHost" :busy="busy" @unlock="setLocked(false)" />

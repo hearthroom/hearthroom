@@ -124,6 +124,8 @@
   "rooms.page.goneBody": "房间可能已经结束，或不再让人进来。你也可以自己开一局。",
   "rooms.page.goneCard": "看《{card}》",
   "rooms.page.adultLead": "朋友邀你进房间一起玩。",
+  "rooms.restricted.title": "你暂时不能进联机房间",
+  "rooms.restricted.body": "{time} 后就能再进来。这段时间还是可以自己玩。",
   "rooms.page.closedTitle": "你目前不能玩这张卡",
   "rooms.page.closedBody": "这张卡没有公开给所有人，所以不能加入这个房间。可以请朋友换一张公开的卡。"
 }

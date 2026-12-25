@@ -245,11 +245,13 @@ export type RoomInvite =
   | { kind: "unavailable"; card?: { id: string | number; name: string } | null }
   | { kind: "adult" }
   | { kind: "region" }
-  | { kind: "card_closed" };
+  | { kind: "card_closed" }
+  /** 被處分的這段時間；until 是結束的毫秒時間。不說是誰檢舉、為了什麼。 */
+  | { kind: "restricted"; until: number };
 
 /** 邀請頁的資料與進房由主站的房間入口提供；頁面不認得路由與錯誤碼以外的事。 */
 export interface RoomInviteSource {
   load(code: string, token: string): Promise<RoomInvite>;
-  /** 進得去就換到遊玩頁；失敗丟帶 code 的錯誤。 */
+  /** 進得去就換到遊玩頁；失敗丟帶 code 的錯誤，ROOM_FULL、ROOM_UNAVAILABLE、NOT_ALLOWED 會重讀一次 load。 */
   enter(code: string, options: { spectator: boolean }): Promise<unknown>;
 }
