@@ -200,7 +200,8 @@ const title = computed(() => {
     </Teleport>
 
     <PresetSheet v-if="view" :title="title" testid="room-panel" @close="back">
-      <div ref="body" class="room-panel" :data-view="view.name">
+      <!-- 從卡片裡打開時瀏覽器當成用鍵盤，焦點落在關閉鈕會多一圈框：沒有指定按鈕的面板，焦點先放在內容 -->
+      <div ref="body" class="room-panel" :data-view="view.name" tabindex="-1" :data-autofocus="['restricted', 'remove', 'end'].includes(view.name) ? undefined : ''">
         <template v-if="view.name === 'restricted'">
           <p class="muted">{{ $t("rooms.restricted.body", { time: dateTime(view.until) }) }}</p>
           <div class="modal__actions"><button type="button" class="btn btn--primary" data-autofocus data-testid="restricted-ok" @click="closeAll">{{ $t("rooms.ok") }}</button></div>
@@ -283,9 +284,14 @@ const title = computed(() => {
 .room-panel :deep(p) { margin: 0; }
 .room-panel__rows { display: grid; margin: 0 calc(-1 * var(--s-2)); }
 .room-panel__host { padding-top: var(--s-2); border-top: 1px solid var(--line); }
+.room-panel:focus { outline: none; }
 .room-panel__switch { display: flex; align-items: center; gap: var(--s-3); min-height: 56px; padding: var(--s-1) var(--s-2); cursor: pointer; }
 .room-panel__switch strong { flex: 1; min-width: 0; font-weight: 500; font-size: 15px; }
-.room-panel__switch input { width: 20px; height: 20px; flex: none; accent-color: var(--accent-btn); }
+.room-panel__switch input { appearance: none; position: relative; flex: none; width: 36px; height: 22px; margin: 0; border-radius: var(--r-pill); background: var(--border-strong); cursor: pointer; transition: background var(--dur) var(--ease); }
+.room-panel__switch input::after { content: ""; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform var(--dur) var(--ease); }
+.room-panel__switch input:checked { background: var(--accent-btn); }
+.room-panel__switch input:checked::after { transform: translateX(14px); }
+.room-panel__switch input:disabled { opacity: .5; cursor: default; }
 .room-panel__confirm { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-1); }
 .room-panel__danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: transparent; }
 @media (max-width: 480px) {

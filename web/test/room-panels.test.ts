@@ -93,6 +93,17 @@ afterEach(() => { app?.unmount(); app = null; document.body.innerHTML = ""; setR
 
 const packs = [{ id: "a", name: "雪山莊" }, { id: "b", name: "新身分包" }];
 
+describe("打開面板", () => {
+  it("焦點先放在內容，不落在關閉鈕；要小心按的那幾張放在留下", async () => {
+    const { host } = fakeHost(room("kai", { host: "kai" }));
+    const panels = await mount(RoomPanels, { host });
+    panels.value.open("members"); await flush();
+    expect(document.activeElement!.className).toContain("room-panel");
+    byId("room-end")!.click(); await flush();
+    expect(document.activeElement!.textContent).toContain("留在房間");
+  });
+});
+
 describe("遊戲停住", () => {
   it("只有旁觀的人看得到，有人接手就收掉；玩家看不到，也沒有要選誰", async () => {
     const { host } = fakeHost(room("chen", { leadPaused: true }));
