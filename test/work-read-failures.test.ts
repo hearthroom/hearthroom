@@ -1,3 +1,4 @@
+import { env } from 'cloudflare:test';
 import { expect, it } from 'vitest';
 import { AggregateProofD1ScanError, d1FailureCode, d1ReadFailure, d1TransientFailure, publicReadFailureDetail } from '../src/work-read-failures';
 import { scheduledFailureKind } from '../src/scheduled-failure';
@@ -69,4 +70,11 @@ it.each([
 ])('reports only a fixed D1 code (%s)', (message, code) => {
   expect(d1FailureCode(new Error(message))).toBe(code);
   expect(d1FailureCode(new Error('wrapped', { cause: new Error(message) }))).toBe(code);
+});
+
+it("recognises D1's own report of a missing result column", async () => {
+  const error = await env.DB.prepare('SELECT 1 AS present').first('absent').catch((cause: unknown) => cause);
+  expect(d1ReadFailure(error)).toBe('d1_other');
+  expect(d1FailureCode(error)).toBe('D1_COLUMN_NOTFOUND');
+  expect(scheduledFailureKind(error)).toBe('d1_other');
 });

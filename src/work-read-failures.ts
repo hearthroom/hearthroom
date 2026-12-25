@@ -18,7 +18,7 @@ export class AggregateProofExpired extends HttpError {
 
 export type AggregateProofOutcome = 'revision_recovered' | 'expired_recovered' | 'revision_changed' | 'expired' | 'budget' | 'unconfirmed' | 'authority_unavailable';
 
-const D1_ERROR = /^(?:D1_(?:[A-Z]+_)?ERROR:|D1 DB\b)/i;
+const D1_ERROR = /^(?:D1_(?:(?:[A-Z]+_)?ERROR|COLUMN_NOTFOUND):|D1 DB\b)/i;
 const D1_OVERLOAD = /\bD1 DB is overloaded\b|\(7429\)|(?:\bcode\s*[:=]?\s*|^D1_(?:[A-Z]+_)?ERROR:\s*)7429\b/i;
 const D1_TIMEOUT = /\b(?:timed out|timeout)\b/i;
 const PROOF_UNAVAILABLE = new Set([
@@ -90,7 +90,7 @@ export function d1TransientFailure(error: unknown): D1TransientFailure | null {
 const D1_CODES = [
   ...['7429', '7500'].map(code => [code, new RegExp(`\\(${code}\\)|\\bcode\\s*[:=]?\\s*${code}\\b|^D1_(?:[A-Z]+_)?ERROR:\\s*${code}\\b`, 'i')] as const),
   ...['SQLITE_CONSTRAINT', 'SQLITE_ERROR', 'SQLITE_BUSY', 'SQLITE_FULL', 'SQLITE_TOOBIG'].map(code => [code, new RegExp(`\\b${code}(?![A-Z])`)] as const),
-  ...['D1_EXEC_ERROR', 'D1_TYPE_ERROR', 'D1_SESSION_ERROR', 'D1_DUMP_ERROR', 'D1_ERROR'].map(code => [code, new RegExp(`^${code}:`)] as const),
+  ...['D1_EXEC_ERROR', 'D1_TYPE_ERROR', 'D1_SESSION_ERROR', 'D1_DUMP_ERROR', 'D1_COLUMN_NOTFOUND', 'D1_ERROR'].map(code => [code, new RegExp(`^${code}:`)] as const),
 ];
 
 export function d1FailureCode(error: unknown): string | undefined {
