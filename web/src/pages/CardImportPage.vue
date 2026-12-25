@@ -53,7 +53,6 @@ import {
   stoppedSentences,
   retryImportJob,
   uploadFileResumable,
-  type BranchPolicy,
   type ImportJob,
 } from "@/lib/conv-import";
 import { IMPORTS_CLOSED } from "@/lib/import-closed";
@@ -102,7 +101,6 @@ const openingChat = ref(false);
 const saveTitle = ref("");
 /** 按「繼續」後伺服器說積分不夠：停住的匯入沒有餘額資料，只能這樣知道 */
 const resumeShort = ref(false);
-const branchPolicy = ref<BranchPolicy>("last_complete");
 
 let uploadAbort: AbortController | null = null;
 let pollTimer: ReturnType<typeof setTimeout> | undefined;
@@ -165,11 +163,6 @@ const diagnosticItems = computed(() => {
     list.push({ key: "other", label: t("importChat.diag.other"), count: other });
   }
   return list;
-});
-
-const hasDuplicateRounds = computed(() => {
-  const c = preview.value?.diagnosticCounts ?? {};
-  return (c.repeated_round ?? 0) > 0 || (c.consecutive_same_role ?? 0) > 0;
 });
 
 const uploadPercent = computed(() => {
@@ -653,7 +646,6 @@ async function onSubmitCommit() {
   const valid = () => seq === loadSeq && job.value === target;
   const opts = {
     title: saveTitle.value.trim(),
-    branchPolicy: branchPolicy.value,
     rebuildMemory: isLongConversation.value,
     maxCredits: target.memoryWaived ? 0 : quoteCap.value,
   };
@@ -1155,29 +1147,6 @@ onBeforeUnmount(() => {
                 </button>
               </div>
             </div>
-
-            <details class="ci__details">
-              <summary class="ci__adv-summary">
-                <span>{{ t("importChat.advanced.summary") }}</span>
-                <span v-if="hasDuplicateRounds" class="chip">{{ t("importChat.advanced.dupDetectedChip") }}</span>
-              </summary>
-              <fieldset class="ci__radios">
-                <legend class="sr-only">{{ t("importChat.advanced.branchLabel") }}</legend>
-                <p class="subtle">{{ t("importChat.advanced.branchHint") }}</p>
-                <label class="ci__radio">
-                  <input v-model="branchPolicy" type="radio" value="last_complete" />
-                  <span>{{ t("importChat.advanced.lastComplete") }}</span>
-                </label>
-                <label class="ci__radio">
-                  <input v-model="branchPolicy" type="radio" value="first_complete" />
-                  <span>{{ t("importChat.advanced.firstComplete") }}</span>
-                </label>
-                <label class="ci__radio">
-                  <input v-model="branchPolicy" type="radio" value="keep_all" />
-                  <span>{{ t("importChat.advanced.keepAll") }}</span>
-                </label>
-              </fieldset>
-            </details>
           </div>
 
           <div v-if="IMPORTS_CLOSED" class="notice" role="status">{{ t("importChat.closed.notice") }}</div>
@@ -1473,7 +1442,6 @@ onBeforeUnmount(() => {
 
 .ci__details { border-top: 1px solid var(--line); padding-top: var(--s-3); }
 .ci__details summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--text-2); list-style-position: inside; }
-.ci__adv-summary { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
 
 .ci__quote { display: grid; gap: var(--s-3); }
 /* Labels stay on one line; a long value wraps in its own column. */
@@ -1493,8 +1461,6 @@ p.ci__note { text-wrap: balance; }
 .ci__note:lang(ko) { word-break: keep-all; }
 .ci__note:lang(ja) { word-break: auto-phrase; }
 
-.ci__radios { border: 0; padding: var(--s-2) 0 0; margin: 0; display: grid; gap: var(--s-2); }
-.ci__radio { display: flex; align-items: center; gap: var(--s-2); font-size: 14px; cursor: pointer; }
 
 .ci__actions { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; }
 .ci__actions--primary { justify-content: space-between; }

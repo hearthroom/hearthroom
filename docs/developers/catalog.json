@@ -2871,7 +2871,7 @@
   "d4118875f11dc": "Commit a parsed import into a saved conversation and optional memory rebuild",
   "de849b76f61a5": "Creates a new conversation save from the parsed history and, when `rebuildMemory` is true, starts background memory rebuild billed at standard rates up to `memoryMaxCredits`. Sending new messages in the imported save is locked until memory rebuild finishes.",
   "dcb6cc325501e": "Optional title for the new conversation save.",
-  "dc560cb072b99": "How repeated assistant replies in one turn are handled during memory rebuild.",
+  "dc560cb072b99": "Accepted for compatibility and ignored. Every reply in the file is kept in the conversation and read during memory rebuild.",
   "da7878292226b": "Whether to run background memory rebuild after writing history.",
   "d5835210769a6": "Optional model code for memory rebuild.",
   "d05e41f0df850": "Whether to omit non-dialogue meta notes from memory rebuild.",
