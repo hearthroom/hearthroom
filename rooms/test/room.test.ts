@@ -3,15 +3,12 @@ import { evictDurableObject, runDurableObjectAlarm, runInDurableObject, SELF } f
 import { describe, expect, it, vi } from "vitest";
 import { roomCreateArgs } from "../../stage/src/common/room";
 import type { RoomTicket } from "../../stage/src/common/room-socket";
-import { roomConformance } from "../../stage/src/common/__tests__/room-conformance";
 import { RoomEngine } from "../../stage/src/common/room-engine";
 import { alarmOf, drained, harness, stubOf, wait } from "./harness";
 import { MARK } from "./worker";
 import entrance from "../src/index";
 import type { Env } from "../src/room";
 import { signTicket } from "../src/ticket";
-
-roomConformance({ describe, expect, it } as never, "Durable Object", () => harness());
 
 it("沒開過的邀請碼：進不去，也不會留下任何資料", async () => {
   const stub = stubOf("BBBBBBBBBB");

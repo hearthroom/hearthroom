@@ -1,6 +1,6 @@
 /** 房間服務的測試工具：真的 Durable Object、真的資料表、真的 WebSocket。import 就會接上每條測試前後的準備與收尾。 */
 import { env, runDurableObjectAlarm, runInDurableObject, SELF, evictDurableObject } from "cloudflare:test";
-import { afterEach, beforeEach, vi } from "vitest";
+import { afterEach, beforeEach, vi, type describe, type expect, type it } from "vitest";
 import { createRoomApi, roomError, type RoomEventName } from "../../stage/src/common/room";
 import { createRoomSocket, type RoomTicket, type RoomWebSocketClass } from "../../stage/src/common/room-socket";
 import type { LocalPerson, LocalPersonOptions, LocalRooms } from "../../stage/src/common/room-local";
@@ -72,6 +72,15 @@ function socketClass(up: () => boolean, live: Set<Line>, hungUp: (code: string, 
     }
   } satisfies RoomWebSocketClass;
 }
+
+/**
+ * 一致性測試分幾個檔案跑，這裡挑出第 n 份（從 0 數起）。每一份都照順序輪流拿，合起來就是全部，不會漏也不會重複。
+ * 同一個檔案裡開過的連線會一直留在同一個執行環境裡，每一步越跑越慢；全放一起時，最後幾條慢到電腦一忙就逾時。
+ */
+export const part = (n: number, of: number, run: { describe: typeof describe; expect: typeof expect; it: typeof it }) => {
+  let i = 0;
+  return { ...run, it: ((name: string, fn: () => Promise<void>) => { if (i++ % of === n) run.it(name, fn); }) as typeof it };
+};
 
 const stops: Array<() => void> = [];
 /** 這條測試開過的房間。 */
