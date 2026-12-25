@@ -401,6 +401,27 @@ it("封鎖名單帶版次：比手上舊的不收，不管從哪一條路來", a
   await stubOf(code).setMutes(ka, [], 4); expect(await muted()).toBe(false);
 });
 
+it("文字規則：主站進房時帶來，版號舊的不收；休眠醒來與下一間都還在，詞表不會送到頁面", async () => {
+  const rooms = harness();
+  const [a, b] = [rooms.person("A"), rooms.person("B")];
+  const { code } = await a.sdk.room.create({ capacity: 2 });
+  await b.sdk.room.join({ code }); await rooms.settle();
+  const heard: string[] = []; b.sdk.on("room:change", (p) => { heard.push(JSON.stringify(p)); });
+  const key = await runInDurableObject(stubOf(code), (_o, state) => state.storage.sql.exec<{ json: string }>("SELECT json FROM members").toArray().map((r) => JSON.parse(r.json)).find((m) => m.name === "A").accountKey as string);
+  const { version } = (await stubOf(code).membership(key))!;
+  const give = (v: number, words: string[], maxExternalLinks: number) => stubOf(code).enter(code, version, { accountKey: key, name: "A", avatarUrl: "" }, { join: { spectator: false, resume: 1 }, text: { version: v, digest: "d", rules: { enabled: true, words, ownHosts: [], maxExternalLinks, memberRate: null, leadRate: null, repeat: null, blockInvisible: true } } });
+  const send = (who: typeof a, text: string) => who.sdk.room.send({ text }).then(() => "ok", (e) => e.data ?? e.code);
+  await give(3, ["badword"], 0); await give(2, [], 5); await rooms.settle();
+  expect(b.sdk.room.limits()).toMatchObject({ maxExternalLinks: 0, textPerWindow: null });
+  expect(heard.join()).not.toContain("badword");
+  expect(await send(b, "a BadWord b")).toEqual({ reason: "words" });
+  await evictDurableObject(stubOf(code));
+  expect(await send(b, "badword")).toEqual({ reason: "words" });
+  await a.sdk.room.next(); await rooms.settle();
+  expect(await send(a, "badword")).toEqual({ reason: "words" });
+  expect(await send(a, "fine")).toBe("ok");
+});
+
 it("一條連線一接上就送太大的內容，或剛醒來就重複要整間：只收掉他自己，別人不斷線", async () => {
   const enter = async (body: object) => (await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify(body) })).json<RoomTicket & { code: string }>();
   const dial = async (made: RoomTicket) => {

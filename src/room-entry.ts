@@ -12,6 +12,7 @@ import { readBlockedSnapshot } from "./member-blocks";
 import { bumpOp } from "./ops-metrics";
 import { readActiveRoomMute } from "./room-moderation";
 import { recordMemberRoomParticipation } from "./room-reports";
+import { loadRoomTextRulesSnapshotSafe, type RoomTextRulesSnapshot } from "./room-text-rules";
 import { roomFace } from "./room-avatar";
 import { HttpError, type Env } from "./types";
 
@@ -21,7 +22,7 @@ type Ctx = Context<{ Bindings: Env }>;
 export interface RoomPerson { accountKey: string; name: string; avatarUrl: string; mutes: string[]; /** 封鎖名單的版次：先後顛倒時，舊的不會蓋掉新的。 */ mutesRev: number }
 type Failure = { ok: false; code: string; data?: Record<string, unknown> };
 export interface RoomStub {
-  enter(code: string, version: string, person: RoomPerson, request: { create: unknown } | { join: { spectator: boolean; resume?: number } }): Promise<{ ok: true; ticket: string; page: number } | Failure>;
+  enter(code: string, version: string, person: RoomPerson, request: { text: RoomTextRulesSnapshot | null } & ({ create: unknown } | { join: { spectator: boolean; resume?: number } })): Promise<{ ok: true; ticket: string; page: number } | Failure>;
   next(person: RoomPerson, options: unknown, opening: { code: string; version: string } | null): Promise<{ ok: true; code: string | null } | Failure>;
   preview(accountKey: string): Promise<{ version: string; host: { name: string; avatarUrl: string }; people: Array<{ name: string; avatarUrl: string }>; capacity: number; full: boolean; spectatable: boolean } | null>;
   /** 檢舉用：檢舉的人自己看得到的一段文字。target 與 people 是站內成員編號。結束後一天內也拿得到。 */
@@ -121,6 +122,8 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     const text = (v: unknown) => (typeof v === "string" && v.length <= 128 ? v : undefined);
     return { version: text(raw.version), roleId: text(raw.roleId), workshopHash: text(raw.workshopHash), assetVersion: Number.isSafeInteger(raw.assetVersion) ? raw.assetVersion as number : undefined };
   };
+  /** 每次有人進來都順便帶最新的文字規則；讀不到就讓房間用手上的。 */
+  const textRules = async (c: Ctx) => (await loadRoomTextRulesSnapshotSafe(c.env.DB)).snapshot;
   /** 登記他來過這間：離開之後還能檢舉。登記不成不擋他進房，只記下來。 */
   const attend = async (c: Ctx, member: Member, person: RoomPerson, room: RoomStub, code: string, card: { id: number; name: string }) => {
     try {
@@ -153,7 +156,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     return opening(c, at, { ref }, await viewerOf(c), pageOf(b.page), async (code, roomId, version, card) => {
       const room = at.get(at.idFromName(code));
       const person = await personOf(c, member, roomId);
-      const made = await room.enter(code, version, person, { create: b.options });
+      const made = await room.enter(code, version, person, { create: b.options, text: await textRules(c) });
       if (!made.ok) throw failed(made);
       await attend(c, member, person, room, code, card);
       return { kept: true, value: pass(c, code, made, version, card) };
@@ -189,7 +192,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     if (!inside) await unrestricted(c, member);
     const card = await deps.cards.check(c, id.toString(), await viewerOf(c), !inside);
     const person = await personOf(c, member, id.toString());
-    const join = { join: { spectator: b.spectator === true, resume: b.resume as number | undefined } };
+    const join = { text: await textRules(c), join: { spectator: b.spectator === true, resume: b.resume as number | undefined } };
     if (!card.ok) {
       if (card.reason !== "gone") throw refuse("NOT_ALLOWED");
       // 這一間結束了，原本的成員可能還有開好的下一間：由房間回答。沒有這個版本，進不去任何房間

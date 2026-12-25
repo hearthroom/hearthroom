@@ -7,6 +7,7 @@
 import { DurableObject } from "cloudflare:workers";
 import { ROOM_FRAME_MAX, roomCreateArgs, roomError, type ClientFrame, type ServerFrame } from "../../stage/src/common/room";
 import { RoomEngine, roomAccountOf, roomEvidence, type RoomEvidenceResult, type RoomEntry, type StoredMessage, type RoomOutput, type RoomPerson, type RoomPreview, type RoomMembership, type RoomSnapshot, type RoomTrace, type RoomWrite } from "../../stage/src/common/room-engine";
+import type { RoomTextRulesSnapshot } from "../../stage/src/common/room-text";
 import { ROOM_CLOSE, ROOM_PROTOCOL, type ResumeFrame } from "../../stage/src/common/room-socket";
 import { signTicket } from "./ticket";
 
@@ -21,7 +22,8 @@ export interface Env {
   /** 同一張憑證一分鐘最多連幾次；沒綁就不擋。已經作廢的憑證簽名還是對的，沒有這道就能一直叫醒房間。 */
   ROOM_DIALS?: RateLimit;
 }
-export type EnterRequest = { /** 卡片給的原樣，這裡自己驗。 */ create: unknown; /** 先前幾間移出過的帳號鍵；從上一間開過來的才有。 */ barred?: string[]; /** 從哪一間開過來的（房間編號）。 */ from?: string } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } };
+/** text：網站目前的文字規則。 */
+export type EnterRequest = { text?: RoomTextRulesSnapshot | null } & ({ /** 卡片給的原樣，這裡自己驗。 */ create: unknown; /** 先前幾間移出過的帳號鍵；從上一間開過來的才有。 */ barred?: string[]; /** 從哪一間開過來的（房間編號）。 */ from?: string } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } });
 export type EnterResult = { ok: true; ticket: string; page: number } | { ok: false; code: string; data?: Record<string, unknown> };
 /** code 是 null：可以開，但要主站帶新的邀請碼與版本再叫一次。 */
 export type NextResult = { ok: true; code: string | null } | { ok: false; code: string; data?: Record<string, unknown> };
@@ -68,7 +70,7 @@ export class Room extends DurableObject<Env> {
     this.load();
   }
 
-  private mark(event: "enter" | "next" | "resume" | "message" | "lead", outcome: string) { this.env.ROOM_EVENTS?.writeDataPoint({ indexes: [event], blobs: [event, outcome], doubles: [1] }); }
+  private mark(event: "enter" | "next" | "resume" | "message" | "lead" | "text", outcome: string) { this.env.ROOM_EVENTS?.writeDataPoint({ indexes: [event], blobs: [event, outcome], doubles: [1] }); }
   private get open() { return this.env.ROOMS_OPEN === "on"; }
 
   protected exec<T extends Record<string, SqlStorageValue>>(query: string, ...args: SqlStorageValue[]): T[] { return this.ctx.storage.sql.exec<T>(query, ...args).toArray(); }
@@ -142,9 +144,10 @@ export class Room extends DurableObject<Env> {
         if (this.engine || this.trace()) return { ok: false, code: "CONFLICT" };
         const options = roomCreateArgs(request.create);
         this.tables();
-        const made = RoomEngine.create(code, version, who, options, id, newRoomCode, now, request.barred, request.from);
+        const made = RoomEngine.create(code, version, who, options, id, newRoomCode, now, request.barred, request.from, request.text);
         this.engine = made.engine; memberId = made.memberId; out = made.out;
       } else {
+        if (this.engine && request.text) await this.apply(this.engine.textRules(request.text, now));
         if (!this.engine) throw await this.unavailable(who.accountKey);
         const known = this.engine.memberOf(who.accountKey);
         if (known && this.blocked(known)) throw roomError("RATE_LIMITED");
@@ -373,8 +376,8 @@ export class Room extends DurableObject<Env> {
    * 開下一間：先開好才記下來。期間擋住這一間的其他事件，送出的順序才不會亂。
    * 開不成就整件事不算，按的人看到網路錯誤可以再按；多開的空房間會自己過期。
    */
-  private async spawn({ code, version, person, options, barred }: NonNullable<RoomOutput["spawn"]>): Promise<void> {
-    const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, person, { create: options, barred, from: this.ctx.id.toString() }).catch(() => null));
+  private async spawn({ code, version, person, options, barred, text }: NonNullable<RoomOutput["spawn"]>): Promise<void> {
+    const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, person, { create: options, barred, from: this.ctx.id.toString(), text }).catch(() => null));
     if (!made?.ok) throw new Unsaved(null, true);
   }
 
@@ -398,6 +401,7 @@ export class Room extends DurableObject<Env> {
     const destroyed = out.writes.find((w) => w.t === "destroy");
     if (!destroyed && (out.writes.length || also)) try { this.ctx.storage.transactionSync(() => { for (const w of out.writes) this.write(w); also?.(); }); } catch (e) { throw new Unsaved(e); }
     if (out.leadPaused) this.mark("lead", "paused");
+    if (out.textBlocked) this.mark("text", out.textBlocked);
     const byConn = new Map(this.sockets().map(([ws, a]) => [a.conn, ws]));
     for (const { conn, frame } of out.sends) try { byConn.get(conn)?.send(JSON.stringify(frame)); } catch { /* 已經斷了，等關閉通知 */ }
     for (const { conn, reason } of out.closes) {

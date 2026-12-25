@@ -83,7 +83,7 @@ describe("房間的主站入口", () => {
     expect(names().slice(0, 2)).toEqual(["capture", "enter"]);
     expect(names()).not.toContain("release");
     expect(calls[0][2]).toMatchObject({ roomId: `id-of-${NEXT}`, card: { ref: "7" }, page: { roleId: "r1" } });
-    expect(calls[1].slice(1)).toEqual([NEXT, "v2", { accountKey: alice, name: expect.any(String), avatarUrl: "", mutes: [], mutesRev: expect.any(Number) }, { create: { capacity: 4 } }]);
+    expect(calls[1].slice(1)).toEqual([NEXT, "v2", { accountKey: alice, name: expect.any(String), avatarUrl: "", mutes: [], mutesRev: expect.any(Number) }, { create: { capacity: 4 }, text: expect.objectContaining({ version: expect.any(Number) }) }]);
     expect(await env.DB.prepare("SELECT room_code, card_id, card_name, room_member_id FROM member_recent_rooms WHERE member_id = ?").bind(alice).all().then((r) => r.results)).toEqual([{ room_code: NEXT, card_id: 7, card_name: "測試卡", room_member_id: "m_1" }]);
   });
 
@@ -120,7 +120,7 @@ describe("房間的主站入口", () => {
   it("進房：用房間鎖住的版本；第一次進來才登記；房間說不行就照樣回", async () => {
     const first = setup();
     expect((await first.call(`/${CODE.toLowerCase()}/enter`, "alice", { spectator: true })).body).toEqual({ code: CODE, card: 7, ticket: "t.t.t", page: 1, version: "v1", url: `wss://rooms.sukisuki.ai/r/${CODE}` });
-    expect(first.calls.find(([n]) => n === "enter")!.slice(1, 5)).toEqual([CODE, "v1", expect.objectContaining({ accountKey: alice }), { join: { spectator: true, resume: undefined } }]);
+    expect(first.calls.find(([n]) => n === "enter")!.slice(1, 5)).toEqual([CODE, "v1", expect.objectContaining({ accountKey: alice }), { join: { spectator: true, resume: undefined }, text: expect.objectContaining({ version: expect.any(Number) }) }]);
     expect(first.calls.find(([n]) => n === "check")!.at(-1)).toBe(true);
     const back = setup({ room: inside });
     await env.DB.prepare("DELETE FROM member_recent_rooms").run();
