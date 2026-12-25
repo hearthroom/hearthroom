@@ -3010,5 +3010,6 @@
   "db8f1cbfacea9": "Success percent of the hour. Absent when the hour has fewer than 5 records; `state` is then `few`, or `no_data` when it has none.",
   "d494ee7267676": "True when `success` rests on fewer than 10 records. Omitted otherwise.",
   "d569596a28efb": "Color of the hour, by the same limits as `light`.",
-  "dcc3c01601b9d": "When the figures were read, Unix milliseconds."
+  "dcc3c01601b9d": "When the figures were read, Unix milliseconds.",
+  "d2f72dbad8736": "Stable id for one paid request, at most 128 characters. If the answer is lost, ask again with the same id: while the conversation round is unchanged, the suggestions that request already produced come back with cost 0, even with `regenerate: true`. Use a new id for a new set."
 }

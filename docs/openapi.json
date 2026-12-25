@@ -33369,6 +33369,11 @@
             ],
             "default": 1,
             "description": "Number of suggestions, when supported by the hosting service. Arkolink supports 1 or 3 in one generation at the same flat cost. Legacy services may return only reply."
+          },
+          "clientOperationId": {
+            "type": "string",
+            "maxLength": 128,
+            "description": "Stable id for one paid request, at most 128 characters. If the answer is lost, ask again with the same id: while the conversation round is unchanged, the suggestions that request already produced come back with cost 0, even with `regenerate: true`. Use a new id for a new set."
           }
         }
       },
