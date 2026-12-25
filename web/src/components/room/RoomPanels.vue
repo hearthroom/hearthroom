@@ -73,7 +73,8 @@ async function show(next: View[], focus = true) {
   stack.value = next;
   if (!inside || !next.length || !focus) return;
   await nextTick();
-  (body.value?.querySelector<HTMLElement>("[data-autofocus], input[type=radio], textarea") ?? body.value)?.focus();
+  const first = body.value?.querySelector<HTMLElement>("[data-autofocus], input[type=radio], textarea") ?? body.value;
+  first?.focus({ preventScroll: first === body.value });
 }
 const push = (next: View) => show([...stack.value, next]);
 const back = () => show(stack.value.slice(0, -1));

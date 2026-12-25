@@ -589,7 +589,7 @@ describe("AI 積分", () => {
     expect(byId("room-payment")!.textContent).toContain("目前沒有人支付");
     await click("room-payment");
     expect(byId("pay-submit")!.textContent).toBe("支付，最多 240 積分");
-    expect(text()).toContain("最多支付 240 積分（大約 1 局）");
+    expect(text()).toContain("AI 每次回覆最多 18 積分，用到上限就停，沒用完會退回。");
     replies["POST /room-funding/start"] = () => ({ body: mineNow() });
     await click("pay-submit");
     expect(at("start").map((r) => r.body)).toEqual([{ roomId: "r1", previousRoomId: null, mode: "host_pays", totalLimit: 240, perCallLimit: 18, termsHash: "h1" }]);
@@ -597,14 +597,18 @@ describe("AI 積分", () => {
     expect(text()).toContain("AI 積分由你支付，最多 240 積分");
   });
 
-  it("英文一局用單數，其他用複數", async () => {
-    await loadRoomsMessages("en"); i18n.global.locale.value = "en" as never;
+  it("說明只有兩句；有快到期的積分才多一句；只列整局的選項", async () => {
     const { panels } = await start(none);
-    replies["POST /room-funding/quote"] = () => ({ body: quote({ options: [240, 360].map((totalLimit, i) => ({ kind: i ? "one_and_half_rounds" : "one_round", totalLimit, rounds: totalLimit / 240, affordable: true, expiring: null })) }) });
+    const option = (kind: string, totalLimit: number, rounds: number, expiring: unknown = null) => ({ kind, totalLimit, rounds, affordable: true, expiring });
+    replies["POST /room-funding/quote"] = () => ({ body: quote({ options: [option("one_round", 240, 1), option("one_and_half_rounds", 360, 1.5), option("two_rounds", 480, 2, { credits: 60, earliestAt: "2026-12-26T15:59:00Z" })] }) });
     panels.value.open("payment"); await flush();
-    expect(text()).toContain("(about 1 game)");
-    document.querySelectorAll<HTMLInputElement>('input[type="radio"]')[1]!.click(); await flush();
-    expect(text()).toContain("(about 1.5 games)");
+    const lines = () => byId("pay-terms")!.querySelectorAll("li").length;
+    expect(lines()).toBe(2);
+    const radios = document.querySelectorAll<HTMLInputElement>('input[type="radio"]');
+    expect([...radios].map((e) => e.value)).toEqual(["240", "480", "own"]);
+    radios[1]!.click(); await flush();
+    expect(lines()).toBe(3);
+    expect(byId("pay-terms")!.textContent).toContain("其中 60 積分");
   });
 
   it("費用剛好變了：換上新的數字要他再按一次，不會自動送出", async () => {

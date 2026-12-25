@@ -30,7 +30,7 @@ const loading = ref(false);
 const sending = ref(false);
 const message = ref("");
 
-const options = computed(() => quote.value?.options.filter((o) => ["one_round", "one_and_half_rounds", "suggested", "raise"].includes(o.kind) && o.affordable) ?? []);
+const options = computed(() => quote.value?.options.filter((o) => ["one_round", "two_rounds", "suggested", "raise"].includes(o.kind) && o.affordable) ?? []);
 const total = computed(() => {
   if (choice.value !== "own") return choice.value;
   const n = /^\d{1,9}$/.test(own.value.trim()) ? Number(own.value) : NaN;
@@ -40,9 +40,6 @@ const range = computed(() => quote.value ? t("rooms.pay.range", { min: whole(quo
 const badOwn = computed(() => choice.value === "own" && !!own.value.trim() && (total.value === null || quote.value?.status === "over_available"));
 const short = computed(() => quote.value?.status === "insufficient");
 const few = computed(() => { const q = quote.value; return !raising.value && !!q?.roundCredits && q.status === "ready" && q.available < q.roundCredits; });
-const rounds = (n: number) => { const one = quote.value?.roundCredits; return one ? new Intl.NumberFormat(String(locale.value), { maximumFractionDigits: 1 }).format(n / one) : ""; };
-/** 英文的單複數看畫面上寫的那個數字。 */
-const oneRound = (n: number) => rounds(n) === rounds(quote.value?.roundCredits ?? 0) ? 1 : 2;
 const expiring = computed(() => {
   const q = quote.value;
   if (!q || quotedFor.value !== total.value) return null;
@@ -149,7 +146,7 @@ async function submit() {
     <p v-if="!quote && message !== 'retry'" class="subtle" role="status">{{ $t("state.loading") }}</p>
     <template v-if="quote">
       <p v-if="quote.status === 'waiting_settlement'" class="notice" role="status" data-testid="pay-waiting">{{ $t(quote.waitingFor === "this_room" ? "rooms.pay.settlingRoom" : "rooms.pay.settlingLast") }}</p>
-      <p v-else-if="few" class="muted">{{ $t("rooms.pay.few", { have: whole(quote.available), rounds: rounds(quote.available) }, oneRound(quote.available)) }}</p>
+      <p v-else-if="few" class="muted">{{ $t("rooms.pay.few", { have: whole(quote.available) }) }}</p>
       <fieldset class="pay" :disabled="sending">
         <legend class="sr-only">{{ $t("rooms.pay.limit") }}</legend>
         <label v-for="o in options" :key="o.totalLimit" class="pay__row">
@@ -167,21 +164,19 @@ async function submit() {
         <div><dt>{{ $t("rooms.pay.current") }}</dt><dd>{{ $t("rooms.pay.credits", { n: whole(quote.currentTotalLimit ?? 0) }) }}</dd></div>
         <div><dt>{{ $t("rooms.pay.have") }}</dt><dd>{{ $t("rooms.pay.credits", { n: whole(quote.available) }) }}</dd></div>
       </dl>
+      <!-- 只留按下去前要知道的；斷線、換裝置、朋友請 AI 重說、花費什麼時候看得到，寫在「積分說明」 -->
       <ul class="pay__terms" data-testid="pay-terms">
         <template v-if="!raising">
-          <li v-if="total !== null">{{ quote.roundCredits ? $t("rooms.pay.most", { total: whole(total), rounds: rounds(total), call: whole(quote.perCallLimit) }, oneRound(total)) : $t("rooms.pay.mostPlain", { total: whole(total), call: whole(quote.perCallLimit) }) }}</li>
-          <li>{{ $t("rooms.pay.hold") }}<template v-if="expiring"> {{ $t("rooms.pay.expiring", { n: whole(expiring.credits), time: monthDayTime(expiring.earliestAt) }) }}</template></li>
-          <li>{{ $t("rooms.pay.scope", { hours: whole((quote.maxDurationSeconds ?? 21_600) / 3600) }) }}</li>
-          <li>{{ $t("rooms.pay.leave") }}</li>
-          <li v-if="quote.spendingShown !== 'each_call'">{{ $t("rooms.pay.hidden") }}</li>
+          <li>{{ $t("rooms.pay.most", { call: whole(quote.perCallLimit) }) }}</li>
+          <li>{{ $t("rooms.pay.leave", { hours: whole((quote.maxDurationSeconds ?? 21_600) / 3600) }) }}</li>
         </template>
-        <li v-else-if="expiring">{{ $t("rooms.pay.expiring", { n: whole(expiring.credits), time: monthDayTime(expiring.earliestAt) }) }}</li>
+        <li v-if="expiring">{{ $t("rooms.pay.expiring", { n: whole(expiring.credits), time: monthDayTime(expiring.earliestAt) }) }}</li>
       </ul>
       <p v-if="!raising"><a class="pay__link" :href="legalPage(currentProvider(), 'terms', String(locale))" target="_blank" rel="noopener">{{ $t("rooms.pay.terms") }}</a></p>
       <p v-if="message === 'changed'" class="notice" role="alert">{{ $t("rooms.pay.changed") }}</p>
     </template>
     <p v-if="message === 'retry'" class="notice notice--error" role="alert">{{ $t("rooms.actionFailed") }}</p>
-    <!-- 不另外放「取消」：右上角就是關閉。說明長，按鈕固定在面板底部，小手機上不用捲才找得到 -->
+    <!-- 不另外放「取消」：右上角就是關閉。按鈕固定在面板底部，小手機上不用捲才找得到 -->
     <div class="modal__actions pay__actions">
       <button v-if="!quote && message === 'retry'" type="button" class="btn btn--primary" @click="message = ''; load()">{{ $t("rooms.reload") }}</button>
       <button v-else type="button" class="btn btn--primary" :disabled="!canPay" :aria-busy="sending" data-testid="pay-submit" @click="submit">{{ total === null ? $t(raising ? "rooms.pay.raise" : "rooms.pay.title") : $t(raising ? "rooms.pay.raiseTo" : "rooms.pay.submit", { n: whole(total) }) }}</button>
@@ -201,7 +196,6 @@ async function submit() {
 .pay__own { flex: none; width: 7em; text-align: end; font-variant-numeric: tabular-nums; }
 .pay__terms { display: grid; gap: var(--s-1); margin: 0; padding-inline-start: 1.2em; font-size: 14px; line-height: 1.55; color: var(--text-2); }
 .pay__terms:empty { display: none; }
-.pay__terms li:first-child { color: var(--text); }
 /* 貼齊彈層的邊，不是內距的邊：不然捲動時字會從按鈕下面露出來 */
 .pay__actions { position: sticky; bottom: calc(-1 * var(--s-4)); margin-bottom: calc(-1 * var(--s-4)); padding-block: var(--s-2) var(--s-4); background: var(--surface); }
 .pay__link { font-size: 14px; color: var(--text-2); text-decoration: underline; }
