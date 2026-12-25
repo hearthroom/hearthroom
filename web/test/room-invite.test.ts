@@ -4,7 +4,7 @@ import { gaPage } from "../src/lib/ga4-payload";
 import { roomInviteSource, type RoomPass } from "../src/lib/room-invite";
 import { roomErrorCode } from "../src/lib/rooms";
 
-const pass: RoomPass = { code: "K7WM2QHX4T", roleId: "role-7", ticket: "t", page: 1, version: "v", url: "wss://rooms.test/r/K7WM2QHX4T" };
+const pass: RoomPass = { code: "K7WM2QHX4T", card: 7, ticket: "t", page: 1, version: "v", url: "wss://rooms.test/r/K7WM2QHX4T" };
 const answer = (status: number, body: unknown) => vi.fn(async (_url: string, _init: RequestInit) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } }));
 afterEach(() => { vi.unstubAllGlobals(); });
 

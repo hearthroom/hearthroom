@@ -31,8 +31,7 @@ export interface RoomViewer { allowAdult: boolean; countryRegion: string | null;
 export interface RoomExtensionView { id: string; name: string; usable?: boolean; reason?: string }
 /** 頁面載的是哪一版卡片；跟現在的不同就不開房，請他重新整理。 */
 export interface RoomPageVersion { version?: string; roleId?: string; workshopHash?: string; assetVersion?: number }
-/** roleId 是開遊玩頁用的。 */
-export interface RoomCard { id: number; roleId: string; name: string; coverUrl: string | null }
+export interface RoomCard { id: number; name: string; coverUrl: string | null }
 export type RoomCardCheck =
   | { ok: true; card: RoomCard; version: string; extensions: RoomExtensionView[] }
   | { ok: false; reason: "gone" | "adult" | "region" | "closed" }
@@ -121,8 +120,8 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
       await recordMemberRoomParticipation(c.env.DB, { memberId: member.id, roomCode: code, cardId: card.id, cardName: card.name, roomMemberId: memberId, nickname: person.name, avatarUrl: person.avatarUrl, now: Date.now() });
     } catch { await bumpOp(c.env.DB, "room_entry", "attend", "error").catch(() => undefined); }
   };
-  const pass = (c: Ctx, code: string, made: { ticket: string; page: number }, version: string, roleId: string) =>
-    c.json({ code, roleId, ticket: made.ticket, page: made.page, version, url: `${c.env.ROOMS_ORIGIN!.replace(/\/$/, "")}/r/${code}` });
+  const pass = (c: Ctx, code: string, made: { ticket: string; page: number }, version: string, card: RoomCard) =>
+    c.json({ code, card: card.id, ticket: made.ticket, page: made.page, version, url: `${c.env.ROOMS_ORIGIN!.replace(/\/$/, "")}/r/${code}` });
 
   /** 先把卡片存好再開房：開不成就把存的放掉，不會有開了卻載不到卡的房間。 */
   const opening = async <T,>(c: Ctx, at: RoomNamespace, which: { ref: string } | { sameAs: string }, viewer: RoomViewer, page: RoomPageVersion, open: (code: string, roomId: string, version: string, card: RoomCard) => Promise<{ kept: boolean; value: T }>): Promise<T> => {
@@ -149,7 +148,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
       const made = await room.enter(code, version, person, { create: b.options });
       if (!made.ok) throw failed(made);
       await attend(c, member, person, room, code, card);
-      return { kept: true, value: pass(c, code, made, version, card.roleId) };
+      return { kept: true, value: pass(c, code, made, version, card) };
     });
   }));
 
@@ -192,7 +191,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     const made = await room.enter(code, card.version, person, join);
     if (!made.ok) throw failed(made);
     if (!inside) await attend(c, member, person, room, code, card.card);
-    return pass(c, code, made, card.version, card.card.roleId);
+    return pass(c, code, made, card.version, card.card);
   }));
 
   routes.post("/v1/rooms/:code/next", entrance("next", async (c, member, at) => {

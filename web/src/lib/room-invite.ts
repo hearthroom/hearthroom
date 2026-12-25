@@ -3,7 +3,7 @@ import { communityRequest } from "./community";
 import type { RoomInvite, RoomInviteSource } from "./rooms";
 
 /** 進房拿到的入場券只有半分鐘、只能用一次，遊玩頁會自己再要一張；這裡只先確定進得去。 */
-export interface RoomPass { code: string; roleId: string; ticket: string; page: number; version: string; url: string }
+export interface RoomPass { code: string; card: number; ticket: string; page: number; version: string; url: string }
 
 export const enterRoom = (code: string, options: { spectator: boolean; resume?: number }, token: string) =>
   communityRequest<RoomPass>(`/rooms/${encodeURIComponent(code)}/enter`, token, "POST", options);

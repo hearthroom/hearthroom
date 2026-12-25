@@ -4,6 +4,7 @@ import { API_PROXY_PREFIX } from '../shared/api-proxy';
 import { siteRootOf } from '../shared/site-hosts';
 import type { Env } from './types';
 import { ARKOLINK_OPEN_API, edgeSecretOf, openApiOrigin, previousApiOrigin } from './providers';
+import { handleRoomApiProxy } from './room-version';
 
 export function apiProxyRequestPath(pathname: string): { path: string } | null {
   if (pathname === API_PROXY_PREFIX || pathname.startsWith(`${API_PROXY_PREFIX}/`)) {
@@ -60,7 +61,7 @@ export function proxyCacheControl(method: string, path: string, upstream: Respon
 }
 
 export function proxyRoute(path: string): ProxyRoute {
-  path=reviewTarget(path)?.path??path;
+  path=reviewTarget(path)?.path??roomProxyTarget(path)?.path??path;
   if (path === '/oauth/token' || path === '/oauth/revoke') return 'oauth';
   if (path.startsWith('/open/v1/conversation/')) return 'conversation';
   if (/^\/open\/v1\/(media|image|uploads?)(\/|$)/.test(path)) return 'media';
@@ -74,12 +75,17 @@ function reviewTarget(path:string):{path:string;reviewId:string}|null {
  return match?{reviewId:match[1],path:match[2]}:null;
 }
 
+export function roomProxyTarget(path: string): { path: string; roomCode: string } | null {
+  const match = path.match(/^\/rooms\/([A-HJ-NP-Z2-9]{10})(\/open\/v1\/.*)$/);
+  return match ? { roomCode: match[1], path: match[2] } : null;
+}
+
 export function allowedApiProxyRequest(request: Request): ReturnType<typeof apiProxyRequestPath> {
   const incoming = new URL(request.url);
   const proxy = apiProxyRequestPath(incoming.pathname);
   if (!proxy || !siteRootOf(incoming.hostname) || /%2f|%5c|\\/i.test(proxy.path)) return null;
   const { path } = proxy;
-  return path.startsWith('/open/v1/') || reviewTarget(path) || path === '/oauth/token' || path === '/oauth/revoke'
+  return path.startsWith('/open/v1/') || reviewTarget(path) || roomProxyTarget(path) || path === '/oauth/token' || path === '/oauth/revoke'
     ? proxy : null;
 }
 
@@ -88,6 +94,8 @@ export async function proxyApi(request: Request, env: Env): Promise<Response> {
   const proxy = allowedApiProxyRequest(request);
   if (!proxy) return Response.json({ error: 'not_found' }, { status: 404 });
   const { path } = proxy;
+  const room = roomProxyTarget(path);
+  if (room) return handleRoomApiProxy(request, env, room.roomCode, room.path, (inner) => proxyApi(inner, env));
   const client = clientIp(request);
   const edgeSecret = edgeSecretOf(env);
   const previousOrigin = previousApiOrigin(env);

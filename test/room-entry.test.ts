@@ -9,7 +9,7 @@ import { HttpError, type Env } from "../src/types";
 import { bearer, identities, makeMember, resetDb, restoreUpstream, roomsGate } from "./helpers";
 
 const CODE = "ABCDEFGHJK", NEXT = "KJHGFEDCBA";
-const card = { id: 7, roleId: "role-7", name: "測試卡", coverUrl: null };
+const card = { id: 7, name: "測試卡", coverUrl: null };
 const fine: RoomCardCheck = { ok: true, card, version: "v1", extensions: [] };
 
 /** 假的房間服務與卡片：記下被叫了什麼，回什麼由測試決定。 */
@@ -78,7 +78,7 @@ describe("房間的主站入口", () => {
   it("開房：先存卡片再開，回連線要用的東西；不含房間編號與帳號", async () => {
     const { call, calls, names } = setup({ room: inside });
     const out = await call("", "alice", { card: "7", options: { capacity: 4 }, page: { roleId: "r1", junk: 1 } });
-    expect([out.status, out.body]).toEqual([200, { code: NEXT, roleId: "role-7", ticket: "t.t.t", page: 1, version: "v2", url: `wss://rooms.test/r/${NEXT}` }]);
+    expect([out.status, out.body]).toEqual([200, { code: NEXT, card: 7, ticket: "t.t.t", page: 1, version: "v2", url: `wss://rooms.test/r/${NEXT}` }]);
     expect(names().slice(0, 2)).toEqual(["capture", "enter"]);
     expect(names()).not.toContain("release");
     expect(calls[0][2]).toMatchObject({ roomId: `id-of-${NEXT}`, card: { ref: "7" }, page: { roleId: "r1" } });
@@ -118,7 +118,7 @@ describe("房間的主站入口", () => {
 
   it("進房：用房間鎖住的版本；第一次進來才登記；房間說不行就照樣回", async () => {
     const first = setup();
-    expect((await first.call(`/${CODE.toLowerCase()}/enter`, "alice", { spectator: true })).body).toEqual({ code: CODE, roleId: "role-7", ticket: "t.t.t", page: 1, version: "v1", url: `wss://rooms.test/r/${CODE}` });
+    expect((await first.call(`/${CODE.toLowerCase()}/enter`, "alice", { spectator: true })).body).toEqual({ code: CODE, card: 7, ticket: "t.t.t", page: 1, version: "v1", url: `wss://rooms.test/r/${CODE}` });
     expect(first.calls.find(([n]) => n === "enter")!.slice(1, 5)).toEqual([CODE, "v1", expect.objectContaining({ accountKey: alice }), { join: { spectator: true, resume: undefined } }]);
     expect(first.calls.find(([n]) => n === "check")!.at(-1)).toBe(true);
     const back = setup({ room: inside });

@@ -1,0 +1,1193 @@
+import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { getCard, upsertCard } from "../src/cards";
+import { opsMetrics } from "../src/ops-metrics";
+import {
+  captureRoomCardVersion,
+  checkRoomJoinCardEligibility,
+  evaluateRoomCardPolicy,
+  listActiveRoomIdsByCard,
+  previewHostRoomExtensions,
+  releaseRoomCardVersion,
+  roomApiProxyBase,
+  ROOM_SNAPSHOT_MAX_BYTES,
+  setRoomMembershipGateway,
+  sweepExpiredRoomCardVersions,
+} from "../src/room-version";
+import { bindRoomMembership } from "../src/room-cards";
+import { ADULT_CONSENT_VERSION } from "../shared/adult-consent";
+import type { Env } from "../src/types";
+import { identities, resetDb, role, roomsGate } from "./helpers";
+
+const T = 15_000;
+const originalFetch = globalThis.fetch;
+
+type MockR2Entry = { body: Uint8Array; httpMetadata?: Record<string, string> };
+
+function createMockR2() {
+  const store = new Map<string, MockR2Entry>();
+  const puts: string[] = [];
+  const deletes: string[] = [];
+  const bucket = {
+    async head(key: string) {
+      const e = store.get(key);
+      return e ? { key, size: e.body.byteLength } : null;
+    },
+    async get(key: string) {
+      const e = store.get(key);
+      if (!e) return null;
+      return {
+        key,
+        size: e.body.byteLength,
+        async text() {
+          return new TextDecoder().decode(e.body);
+        },
+        async json<TValue = unknown>() {
+          return JSON.parse(new TextDecoder().decode(e.body)) as TValue;
+        },
+        async arrayBuffer() {
+          return e.body.slice().buffer;
+        },
+      };
+    },
+    async put(key: string, value: string | ArrayBuffer | ArrayBufferView, opts?: { httpMetadata?: Record<string, string> }) {
+      const bytes = typeof value === "string"
+        ? new TextEncoder().encode(value)
+        : value instanceof ArrayBuffer
+          ? new Uint8Array(value)
+          : new Uint8Array(value.buffer, value.byteOffset, value.byteLength);
+      store.set(key, { body: bytes.slice(), httpMetadata: opts?.httpMetadata });
+      puts.push(key);
+      return { key, size: bytes.byteLength };
+    },
+    async delete(keys: string | string[]) {
+      const list = Array.isArray(keys) ? keys : [keys];
+      for (const k of list) {
+        store.delete(k);
+        deletes.push(k);
+      }
+    },
+  } as unknown as R2Bucket;
+  return { bucket, store, puts, deletes };
+}
+
+interface MockWorkshopSpec {
+  workshopId: string;
+  releaseId: string;
+  version: number;
+  name: string;
+  rating: "G" | "R";
+  kinds: string[];
+  contentHash: string;
+  moderationState: "approved" | "revoked" | "deleted";
+  ownerState: "visible" | "hidden";
+  ruleReplace: string;
+  mountSnippet: string;
+  openingWelcome?: string;
+  openingAlternates?: string[];
+}
+
+interface MockProviderState {
+  access: "public" | "unlisted" | "private";
+  restriction: "none" | "delisted" | "suspended";
+  epoch: number;
+  approvedRoleId: string | null;
+  approvedSet: Set<string>;
+  details: Map<string, Record<string, unknown>>;
+  baseAssets: Map<string, Record<string, unknown>>;
+  openings: Map<string, string>;
+  workshopAllowNew: boolean;
+  workshops: Map<string, MockWorkshopSpec>;
+  /** 每個帳號 token 各自啟用的擴充順序（如 "Bearer alice" -> [ws1, ws2, ...]） */
+  selectionsByAuth: Map<string, string[]>;
+  /** 驗證用：模擬上游誤回房主個人欄位時，快照白名單仍須濾掉 */
+  injectExtraPersonalOnServe?: boolean;
+}
+
+async function sha256Text(text: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+
+function installProviderMock(sourceRoleId: string, workId: string, state: MockProviderState) {
+  const calls: { url: string; method: string; auth: string | null; hostingKey: string | null }[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const req = input instanceof Request ? input : new Request(input, init);
+    const url = new URL(req.url);
+    if (!url.pathname.startsWith("/open/v1/")) return originalFetch(input, init);
+    calls.push({
+      url: req.url,
+      method: req.method,
+      auth: req.headers.get("Authorization"),
+      hostingKey: req.headers.get("X-Hosting-Key"),
+    });
+
+    if (url.pathname === "/open/v1/hosting/work-access/batch") {
+      const body = (await req.json()) as { items: { sourceRoleId: string; targetRoleId?: string }[] };
+      const items = body.items.map((item) => {
+        const target = item.targetRoleId || item.sourceRoleId;
+        const readable = state.restriction !== "suspended" && (
+          state.access === "unlisted"
+            ? target === sourceRoleId
+            : state.approvedSet.has(target)
+        );
+        return {
+          sourceRoleId: item.sourceRoleId,
+          workId,
+          managed: true,
+          access: state.access,
+          epoch: state.epoch,
+          restriction: state.restriction,
+          shareRoleId: state.access === "unlisted" ? sourceRoleId : (state.approvedRoleId ?? ""),
+          approvedRoleId: state.approvedRoleId ?? "",
+          targetRoleId: target,
+          targetReadable: readable,
+          listed: state.access === "public" && state.restriction === "none",
+        };
+      });
+      return new Response(JSON.stringify({ items }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+
+    if (url.pathname === "/open/v1/hosting/workshop/state") {
+      const requestedRole = url.searchParams.get("sourceRoleId") ?? "";
+      // 比照真實 Provider policy_owner.go:467：帶 sourceRoleId 且匿名讀私人卡會回 404；
+      // 不帶 sourceRoleId 走 workshopIds 分支時 AllowNew 預設為 false。
+      if (requestedRole && state.access === "private") {
+        return new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "Content-Type": "application/json" } });
+      }
+      const requestedIds = (url.searchParams.get("workshopIds") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
+      const list = (requestedIds.length ? requestedIds : [...state.workshops.keys()])
+        .map((id) => state.workshops.get(id))
+        .filter((w): w is MockWorkshopSpec => Boolean(w));
+      return new Response(JSON.stringify({
+        allowNew: requestedRole ? state.workshopAllowNew : false,
+        items: list.map((w) => ({
+          workshopId: w.workshopId,
+          publishedReleaseId: w.moderationState === "deleted" ? null : w.releaseId,
+          version: w.version,
+          moderationState: w.moderationState,
+          ownerState: w.ownerState,
+          kinds: w.kinds,
+          publication: { releaseId: w.releaseId, contentHash: w.contentHash, version: w.version },
+          sealed: {
+            name: w.name,
+            rating: w.rating,
+            opening: w.openingWelcome
+              ? {
+                mode: "greeting",
+                welcome: w.openingWelcome,
+                alternates: w.openingAlternates ?? [],
+                prologue: ["準備進入房間"],
+              }
+              : undefined,
+          },
+        })),
+      }), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+
+    if (url.pathname === "/open/v1/workshop/selection") {
+      const auth = req.headers.get("Authorization") ?? "";
+      const activeIds = state.selectionsByAuth.get(auth) ?? [];
+      const items = activeIds
+        .map((id) => state.workshops.get(id))
+        .filter((w): w is MockWorkshopSpec => Boolean(w))
+        .map((w) => ({
+          workshopId: w.workshopId,
+          kind: "dlc",
+          enabled: true,
+          name: w.name,
+          coverUrl: "",
+          kinds: w.kinds,
+          residentChars: 100,
+          availability: w.moderationState === "approved" ? "open" : "removed",
+          version: w.version,
+        }));
+      return new Response(JSON.stringify({ revision: 1, items, defaultItems: [] }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    if (url.pathname === "/open/v1/workshop/dlc") {
+      const auth = req.headers.get("Authorization") ?? "";
+      const activeIds = new Set(state.selectionsByAuth.get(auth) ?? []);
+      const items = [...state.workshops.values()]
+        .filter((w) => w.moderationState === "approved")
+        .map((w) => ({
+          workshopId: w.workshopId,
+          name: w.name,
+          summary: `summary-${w.name}`,
+          coverUrl: "",
+          rating: w.rating,
+          version: w.version,
+          kinds: w.kinds,
+          residentChars: 100,
+          enabled: activeIds.has(w.workshopId),
+          enabledForNew: activeIds.has(w.workshopId),
+          defaultAttached: false,
+          needsConfirmation: w.rating === "R",
+        }));
+      return new Response(JSON.stringify({ items, canChange: true }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+
+    if (url.pathname === "/open/v1/role/detail") {
+      const rid = url.searchParams.get("roleId") ?? "";
+      const detail = state.details.get(rid);
+      if (!detail) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+      return new Response(JSON.stringify(detail), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+
+    if (url.pathname === "/open/v1/role/author-asset/serve") {
+      const rid = url.searchParams.get("roleId") ?? "";
+      const baseAsset = state.baseAssets.get(rid);
+      if (!baseAsset) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
+      const auth = req.headers.get("Authorization") ?? "";
+      const activeIds = (state.selectionsByAuth.get(auth) ?? [])
+        .map((id) => state.workshops.get(id))
+        .filter((w): w is MockWorkshopSpec => Boolean(w && w.moderationState === "approved"));
+      const baseRules = Array.isArray(baseAsset.rules) ? [...baseAsset.rules] : [];
+      const extRules = activeIds.map((w) => ({
+        id: `ws:${w.workshopId}:r1`,
+        name: w.name,
+        find: "BASE",
+        replace: w.ruleReplace,
+        enabled: true,
+      }));
+      const mountTrigger = [
+        typeof baseAsset.mountTrigger === "string" ? baseAsset.mountTrigger : "",
+        ...activeIds.map((w) => w.mountSnippet),
+      ].filter(Boolean).join("|");
+      const workshopHash = activeIds.length
+        ? `wshash:${activeIds.map((w) => `${w.workshopId}@${w.releaseId}`).join("+")}`
+        : "";
+      const body: Record<string, unknown> = {
+        ...baseAsset,
+        rules: [...baseRules, ...extRules],
+        mountTrigger,
+        workshopHash,
+        ...(state.injectExtraPersonalOnServe
+          ? { hostNickname: "SECRET_HOST_NICK", personalSettings: { theme: "host-only" } }
+          : {}),
+      };
+      return new Response(JSON.stringify(body), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+
+    if (url.pathname === "/open/v1/role/author-asset/opening") {
+      const rid = url.searchParams.get("roleId") ?? "";
+      const html = state.openings.get(rid);
+      if (!html) return new Response("not found", { status: 404 });
+      return new Response(html, { status: 200, headers: { "Content-Type": "text/html; charset=utf-8" } });
+    }
+
+    return new Response(JSON.stringify({ error: "unhandled_mock_path", path: url.pathname }), { status: 404 });
+  }) as typeof fetch;
+  return { calls };
+}
+
+describe("multiplayer room card version & host extension snapshot", () => {
+  let mockR2: ReturnType<typeof createMockR2>;
+  let aliceId: string;
+  let bobId: string;
+  let carolId: string;
+  let strangerId: string;
+  let authorId: string;
+  const roomSeats = new Map<string, { roomId: string; version: string; members: Set<string> }>();
+
+  function makeEnv(extra: Partial<Env> = {}): Env {
+    return {
+      ...env,
+      AVATARS: mockR2.bucket,
+      ARKOLINK_API_BASE: "https://api.arkolink.com",
+      ARKOLINK_OPEN_API_PERCENT: "100",
+      ARKOLINK_EDGE_SECRET: "test-edge-secret",
+      HOSTING_SERVICE_KEY: "test-hosting-key",
+      CARD_ASSET_CREDENTIAL_SECRET: "test-asset-secret",
+      ...extra,
+    } as Env;
+  }
+
+  async function seedMember(handle: string, numId: number, opts: { allowAdult?: boolean; countryRegion?: string } = {}) {
+    const id = crypto.randomUUID();
+    const now = Date.now();
+    const adult = opts.allowAdult !== false;
+    await env.DB.batch([
+      env.DB.prepare(
+        `INSERT INTO members (id, handle, display_name, show_nsfw, age_verified_at, adult_consent_version, country_region, created_at)
+         VALUES (?1, ?2, ?2, ?3, ?4, ?5, ?6, ?7)`,
+      ).bind(id, handle, adult ? 1 : 0, adult ? now : null, adult ? ADULT_CONSENT_VERSION : null, opts.countryRegion ?? "TW", now),
+      env.DB.prepare(
+        `INSERT INTO member_identities (provider, external_id, member_id, linked_at)
+         VALUES ('arkolink', ?1, ?2, ?3)`,
+      ).bind(String(numId), id, now),
+    ]);
+    return id;
+  }
+
+  async function callWorker(path: string, opts: { method?: string; token?: string; env?: Env; body?: string } = {}) {
+    const headers = new Headers({ "CF-Connecting-IP": "203.0.113.10" });
+    if (opts.token) {
+      headers.set("Authorization", `Bearer ${opts.token}`);
+    }
+    if (opts.body) headers.set("Content-Type", "application/json");
+    const req = new Request(`https://sukisuki.ai${path}`, {
+      method: opts.method ?? "GET",
+      headers,
+      ...(opts.body ? { body: opts.body } : {}),
+    });
+    const workerModule = await import("../src/index");
+    const ctx = createExecutionContext();
+    const res = await workerModule.default.fetch(req, opts.env ?? makeEnv(), ctx);
+    await waitOnExecutionContext(ctx);
+    return res;
+  }
+
+  async function seedManagedCard(opts: {
+    access?: "public" | "unlisted" | "private";
+    rating?: "G" | "R";
+    v1RoleId?: string;
+  } = {}) {
+    const sourceRoleId = crypto.randomUUID();
+    const v1RoleId = opts.v1RoleId ?? (opts.access === "unlisted" ? sourceRoleId : crypto.randomUUID());
+    const workId = crypto.randomUUID();
+    const access = opts.access ?? "public";
+    await upsertCard(
+      env.DB,
+      role({ roleId: sourceRoleId, authorNumId: 11, name: "Wolf v1" }),
+      Date.now(),
+      { status: access === "unlisted" ? "unlisted" : "approved" },
+    );
+    const card = (await getCard(env.DB, sourceRoleId))!;
+    if (opts.rating) {
+      await env.DB.prepare("UPDATE cards SET rating = ? WHERE id = ?").bind(opts.rating, card.id).run();
+    }
+    if (access === "public") {
+      await env.DB.prepare("UPDATE cards SET approved_hosted_role_id = ?, approved_version_id = 'ver-1' WHERE id = ?")
+        .bind(v1RoleId, card.id)
+        .run();
+      await env.DB.prepare(
+        `INSERT INTO hosting_versions(version_id, work_id, member_id, operation_id, source_role_id, provider, hosted_revision_id, card_id, public_role, state, created_at)
+         VALUES ('ver-1', ?, ?, 'op-1', ?, 'arkolink', ?, ?, '{}', 'approved', 1)`,
+      )
+        .bind(workId, authorId, sourceRoleId, v1RoleId, card.id)
+        .run();
+    }
+    await env.DB.prepare("INSERT INTO works VALUES (?, ?, 'arkolink', ?, ?)").bind(workId, authorId, sourceRoleId, Date.now()).run();
+    await env.DB.prepare(
+      `INSERT INTO managed_work_access(work_id, provider, source_role_id, access, epoch, restriction, approved_role_id)
+       VALUES (?, 'arkolink', ?, ?, 1, 'none', ?)`,
+    )
+      .bind(workId, sourceRoleId, access, access === "public" ? v1RoleId : null)
+      .run();
+
+    const state: MockProviderState = {
+      access,
+      restriction: "none",
+      epoch: 1,
+      approvedRoleId: access === "public" ? v1RoleId : null,
+      approvedSet: new Set(access === "public" ? [v1RoleId] : []),
+      details: new Map([
+        [v1RoleId, {
+          characterRoleId: v1RoleId,
+          roleName: "Wolf v1",
+          roleWelcome: "Welcome to v1",
+          roleDetailDesc: "SECRET_AUTHOR_PROMPT",
+          jailbreak: "SECRET_JAILBREAK",
+        }],
+      ]),
+      baseAssets: new Map([
+        [v1RoleId, {
+          rules: [{ id: "r1", name: "v1-rule", find: "a", replace: "b", enabled: true }],
+          mountTrigger: "v1-script",
+          mountLayer: "over",
+          pageMode: "sandbox",
+          cardFormat: "sandbox",
+          sharedState: { version: 1 },
+          openingPage: "",
+          openingPageBytes: 24,
+          openingPageUrl: `/open/v1/role/author-asset/opening?roleId=${v1RoleId}`,
+          openingMode: "page",
+          status: "passed",
+          version: 1,
+          rejectReason: "",
+          variants: {},
+          workshopHash: "",
+        }],
+      ]),
+      openings: new Map([[v1RoleId, "<html><body>v1 opening</body></html>"]]),
+      workshopAllowNew: true,
+      workshops: new Map(),
+      selectionsByAuth: new Map(),
+    };
+    return { card, sourceRoleId, v1RoleId, workId, state };
+  }
+
+  async function seedWorkshopsInDb(cardId: number, workId: string, sourceRoleId: string, specs: MockWorkshopSpec[]) {
+    const now = Date.now();
+    await env.DB.prepare(
+      `INSERT INTO workshop_policies (provider, work_id, card_id, allow_new, revision, reopen_generation, updated_at)
+       VALUES ('arkolink', ?1, ?2, 1, 1, 0, ?3)
+       ON CONFLICT(provider, work_id) DO UPDATE SET allow_new = 1, updated_at = excluded.updated_at`,
+    ).bind(workId, cardId, now).run();
+    for (const w of specs) {
+      await env.DB.prepare(
+        `INSERT INTO workshops (id, card_id, provider, work_id, source_role_id, author_num_id, name, kinds, rating, version_no, approved_release_id, content_hash, rule_count, moderation_state, owner_state, created_at, updated_at)
+         VALUES (?1, ?2, 'arkolink', ?3, ?4, 11, ?5, ?6, ?7, ?8, ?9, ?10, 1, ?11, 'visible', ?12, ?12)`,
+      ).bind(
+        w.workshopId,
+        cardId,
+        workId,
+        sourceRoleId,
+        w.name,
+        JSON.stringify(w.kinds),
+        w.rating,
+        w.version,
+        w.moderationState === "deleted" ? null : w.releaseId,
+        w.contentHash,
+        w.moderationState,
+        now,
+      ).run();
+    }
+  }
+
+  beforeEach(async () => {
+    await resetDb();
+    await roomsGate("on");
+    mockR2 = createMockR2();
+    roomSeats.clear();
+
+    authorId = await seedMember("author", 11, { allowAdult: true });
+    aliceId = await seedMember("alice", 21, { allowAdult: true });
+    bobId = await seedMember("bob", 22, { allowAdult: true });
+    carolId = await seedMember("carol", 23, { allowAdult: true });
+    strangerId = await seedMember("stranger", 24, { allowAdult: true });
+    identities({ author: 11, alice: 21, bob: 22, carol: 23, stranger: 24 });
+
+    setRoomMembershipGateway({
+      async membership(_env, roomCode, accountKey) {
+        const entry = roomSeats.get(roomCode);
+        if (!entry || !entry.members.has(accountKey)) return null;
+        return { roomId: entry.roomId, version: entry.version, from: null };
+      },
+    });
+  });
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch;
+    setRoomMembershipGateway(null);
+  });
+
+  it("exports roomApiProxyBase helper with strict room code validation", () => {
+    expect(roomApiProxyBase("RM23AAAA22")).toBe("/arkolink-api/rooms/RM23AAAA22");
+    expect(roomApiProxyBase(" rm23aaaa22 ")).toBe("/arkolink-api/rooms/RM23AAAA22");
+    expect(roomApiProxyBase("bad")).toBeNull();
+    expect(roomApiProxyBase("O1IL234567")).toBeNull();
+    expect(roomApiProxyBase("../etc/pwd")).toBeNull();
+  }, T);
+
+  it("keeps an open room on v1 after author publishes v2; latecomer & reload stay v1; next room gets v2", async () => {
+    const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard();
+    installProviderMock(sourceRoleId, workId, state);
+    const e = makeEnv();
+    const now = Date.now();
+
+    const r1 = await captureRoomCardVersion(e, {
+      roomId: "rid_room_0001",
+      cardRef: String(card.id),
+      viewerAllowAdult: true,
+      viewerCountryRegion: "TW",
+      expectedVersion: v1RoleId,
+      now,
+    });
+    expect(r1.pinnedRoleId).toBe(v1RoleId);
+    expect(r1.versionToken).toBe(v1RoleId);
+    expect(r1.versionToken.length).toBeLessThanOrEqual(64);
+    expect(r1.extensions).toEqual([]);
+    expect(r1.reused).toBe(false);
+    expect(mockR2.puts).toHaveLength(1);
+
+    const v2RoleId = crypto.randomUUID();
+    state.approvedRoleId = v2RoleId;
+    state.approvedSet.add(v2RoleId);
+    state.epoch = 2;
+    state.details.set(v2RoleId, { characterRoleId: v2RoleId, roleName: "Wolf v2", roleWelcome: "Welcome to v2" });
+    state.baseAssets.set(v2RoleId, {
+      rules: [{ id: "r2", name: "v2-rule", find: "x", replace: "y", enabled: true }],
+      mountTrigger: "v2-script",
+      mountLayer: "over",
+      pageMode: "sandbox",
+      cardFormat: "sandbox",
+      openingPageUrl: `/open/v1/role/author-asset/opening?roleId=${v2RoleId}`,
+      openingMode: "page",
+      version: 2,
+      workshopHash: "",
+    });
+    state.openings.set(v2RoleId, "<html><body>v2 opening</body></html>");
+    await env.DB.batch([
+      env.DB.prepare("UPDATE managed_work_access SET approved_role_id = ?, epoch = 2 WHERE work_id = ?").bind(v2RoleId, workId),
+      env.DB.prepare("UPDATE cards SET approved_hosted_role_id = ?, approved_version_id = 'ver-2' WHERE id = ?").bind(v2RoleId, card.id),
+      env.DB.prepare(
+        `INSERT INTO hosting_versions(version_id, work_id, member_id, operation_id, source_role_id, provider, hosted_revision_id, card_id, public_role, state, created_at)
+         VALUES ('ver-2', ?, ?, 'op-2', ?, 'arkolink', ?, ?, '{}', 'approved', 2)`,
+      ).bind(workId, authorId, sourceRoleId, v2RoleId, card.id),
+    ]);
+
+    roomSeats.set("RM23AAAA22", { roomId: "rid_room_0001", version: r1.versionToken, members: new Set([aliceId, bobId]) });
+
+    const bobCardRes = await callWorker("/v1/rooms/RM23AAAA22/card", { token: "bob", env: e });
+    expect(bobCardRes.status).toBe(200);
+    const bobCard = await bobCardRes.json() as Record<string, unknown>;
+    expect(bobCard.roleId).toBe(v1RoleId);
+    expect(bobCard.version).toBe(v1RoleId);
+    expect(bobCard.extensions).toEqual([]);
+    expect((bobCard.roleDetail as Record<string, unknown>).roleName).toBe("Wolf v1");
+    expect((bobCard.roleDetail as Record<string, unknown>).roleDetailDesc).toBeUndefined();
+
+    const bobAssetRes = await callWorker(`/arkolink-api/rooms/RM23AAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "bob", env: e });
+    expect(bobAssetRes.status).toBe(200);
+    expect(await bobAssetRes.json()).toMatchObject({ mountTrigger: "v1-script", version: 1 });
+
+    const bobOpeningRes = await callWorker(`/arkolink-api/rooms/RM23AAAA22/open/v1/role/author-asset/opening?roleId=${v1RoleId}`, { token: "bob", env: e });
+    expect(bobOpeningRes.status).toBe(200);
+    expect(await bobOpeningRes.text()).toBe("<html><body>v1 opening</body></html>");
+
+    // Stale host page gets 409 VERSION_MISMATCH
+    await expect(
+      captureRoomCardVersion(e, {
+        roomId: "rid_room_0002",
+        cardRef: String(card.id),
+        viewerAllowAdult: true,
+        expectedVersion: v1RoleId,
+        now: now + 1000,
+      }),
+    ).rejects.toMatchObject({ status: 409, message: "VERSION_MISMATCH", extra: { version: v2RoleId } });
+
+    // Refreshed host opens next room -> v2
+    const r2 = await captureRoomCardVersion(e, {
+      roomId: "rid_room_0003",
+      cardRef: String(card.id),
+      viewerAllowAdult: true,
+      expectedVersion: v2RoleId,
+      now: now + 2000,
+    });
+    expect(r2.pinnedRoleId).toBe(v2RoleId);
+    expect(r2.versionToken).toBe(v2RoleId);
+    roomSeats.set("RM23BBBB33", { roomId: "rid_room_0003", version: r2.versionToken, members: new Set([aliceId]) });
+    const nextAssetRes = await callWorker(`/arkolink-api/rooms/RM23BBBB33/open/v1/role/author-asset/serve?roleId=${v2RoleId}`, { token: "alice", env: e });
+    expect(nextAssetRes.status).toBe(200);
+    expect(await nextAssetRes.json()).toMatchObject({ mountTrigger: "v2-script", version: 2 });
+  }, T);
+
+  it("snapshots host's 5 enabled extensions; friends with 0 or different extensions receive byte-identical hashes and keep single-player settings untouched", async () => {
+    const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard();
+    const specs: MockWorkshopSpec[] = [1, 2, 3, 4, 5, 6, 7].map((n) => ({
+      workshopId: `00000000-0000-4000-8000-00000000000${n}`,
+      releaseId: `10000000-0000-4000-8000-00000000000${n}`,
+      version: n,
+      name: `角色包${n}`,
+      rating: "G",
+      kinds: ["lore", "display", "opening"],
+      contentHash: `hash-ext-${n}`,
+      moderationState: "approved",
+      ownerState: "visible",
+      ruleReplace: `EXT_${n}_UI`,
+      mountSnippet: `mount_ext_${n}`,
+      openingWelcome: `歡迎 {{user}} 進入擴充 ${n}`,
+      openingAlternates: [`備選 {{user}} 擴充 ${n}`],
+    }));
+    for (const s of specs) state.workshops.set(s.workshopId, s);
+    await seedWorkshopsInDb(Number(card.id), workId, sourceRoleId, specs);
+
+    // Host Alice enables 5 extensions (#1..#5); Friend Bob enables 0; Friend Carol enables 2 DIFFERENT ones (#6, #7).
+    state.selectionsByAuth.set("Bearer alice", specs.slice(0, 5).map((s) => s.workshopId));
+    state.selectionsByAuth.set("Bearer bob", []);
+    state.selectionsByAuth.set("Bearer carol", specs.slice(5, 7).map((s) => s.workshopId));
+    // Simulate upstream accidentally adding host personal keys on serve to verify allowlist strips them (Boundary ③)
+    state.injectExtraPersonalOnServe = true;
+
+    const { calls } = installProviderMock(sourceRoleId, workId, state);
+    const e = makeEnv();
+    const now = Date.now();
+
+    // Pre-start preview returns Alice's 5 extensions for confirmStart(retentionHours, extensions)
+    const preview = await previewHostRoomExtensions(e, {
+      cardRef: String(card.id),
+      hostAuthorization: "Bearer alice",
+      viewerAllowAdult: true,
+      viewerCountryRegion: "TW",
+    });
+    expect(preview.extensions).toHaveLength(5);
+    expect(preview.extensions.map((x) => x.name)).toEqual(["角色包1", "角色包2", "角色包3", "角色包4", "角色包5"]);
+
+    // Host opens room
+    const r1 = await captureRoomCardVersion(e, {
+      roomId: "rid_ext5_0001",
+      cardRef: String(card.id),
+      hostAuthorization: "Bearer alice",
+      viewerAllowAdult: true,
+      viewerCountryRegion: "TW",
+      now,
+    });
+    expect(r1.pinnedExtensions).toHaveLength(5);
+    expect(r1.pinnedExtensions[0]).toMatchObject({
+      workshopId: specs[0].workshopId,
+      releaseId: specs[0].releaseId,
+      version: 1,
+      contentHash: "hash-ext-1",
+    });
+    expect(r1.versionToken.startsWith("snap:")).toBe(true);
+    expect(r1.versionToken.length).toBeLessThanOrEqual(64);
+    expect(r1.workshopHash).toContain(specs[0].workshopId);
+
+    // Verify Boundary ③: role/detail fetched WITHOUT Authorization, and R2 snapshot has ZERO host personal fields or expanded {{user}}
+    const detailCall = calls.find((c) => new URL(c.url).pathname === "/open/v1/role/detail");
+    expect(detailCall?.auth).toBeNull();
+    const rawSnapshotText = new TextDecoder().decode([...mockR2.store.values()][0].body);
+    expect(rawSnapshotText).not.toContain("SECRET_HOST_NICK");
+    expect(rawSnapshotText).not.toContain("personalSettings");
+    expect(rawSnapshotText).not.toContain("SECRET_AUTHOR_PROMPT");
+    expect(rawSnapshotText).toContain("歡迎 {{user}} 進入擴充 1");
+
+    // Extension author publishes v2 of ext #1 while room is open -> existing room continues serving its pinned v1 snapshot
+    specs[0].releaseId = "20000000-0000-4000-8000-000000000001";
+    specs[0].version = 2;
+    specs[0].ruleReplace = "EXT_1_V2_NEW";
+
+    roomSeats.set("EXT5AAAA22", {
+      roomId: "rid_ext5_0001",
+      version: r1.versionToken,
+      members: new Set([aliceId, bobId, carolId]),
+    });
+
+    // Alice (5 ext), Bob (0 ext), Carol (2 different ext) ALL get byte-identical SHA-256 hashes from room proxy!
+    const aliceServe = await (await callWorker(`/arkolink-api/rooms/EXT5AAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "alice", env: e })).text();
+    const bobServe = await (await callWorker(`/arkolink-api/rooms/EXT5AAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "bob", env: e })).text();
+    const carolServe = await (await callWorker(`/arkolink-api/rooms/EXT5AAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "carol", env: e })).text();
+
+    const [hAlice, hBob, hCarol] = await Promise.all([sha256Text(aliceServe), sha256Text(bobServe), sha256Text(carolServe)]);
+    expect(hBob).toBe(hAlice);
+    expect(hCarol).toBe(hAlice);
+
+    const parsedAsset = JSON.parse(bobServe) as { mountTrigger: string; workshopHash: string; rules: { replace: string }[] };
+    expect(parsedAsset.workshopHash).toBe(r1.workshopHash);
+    expect(parsedAsset.mountTrigger).toContain("mount_ext_1");
+    expect(parsedAsset.mountTrigger).toContain("mount_ext_5");
+    expect(parsedAsset.mountTrigger).not.toContain("mount_ext_6");
+    expect(parsedAsset.rules.some((r) => r.replace === "EXT_1_UI")).toBe(true);
+    expect(parsedAsset.rules.some((r) => r.replace === "EXT_1_V2_NEW")).toBe(false);
+
+    // Openings & DLC inside the room match host's 5 extensions; writes are locked so personal settings cannot be mutated
+    const bobOpenings = await (await callWorker("/arkolink-api/rooms/EXT5AAAA22/open/v1/workshop/openings", { token: "bob", env: e })).json() as { items: { openingId: string; greeting: string }[] };
+    expect(bobOpenings.items).toHaveLength(10); // 5 extensions * (welcome + alt-1)
+    expect(bobOpenings.items[0]).toMatchObject({ openingId: "welcome", greeting: "歡迎 {{user}} 進入擴充 1" });
+
+    const carolDlc = await (await callWorker("/arkolink-api/rooms/EXT5AAAA22/open/v1/workshop/dlc", { token: "carol", env: e })).json() as { items: { workshopId: string; enabled: boolean }[]; canChange: boolean };
+    expect(carolDlc.canChange).toBe(false);
+    // Only the 5 host-enabled extensions appear in room DLC (un-enabled #6, #7 are stripped to prevent metadata leak)
+    expect(carolDlc.items.map((i) => i.workshopId)).toEqual(specs.slice(0, 5).map((s) => s.workshopId));
+    expect(carolDlc.items.every((i) => i.enabled)).toBe(true);
+
+    // Path normalization bypass attempts (duplicate slashes, dot segments, double encoding) are all blocked without forwarding upstream
+    calls.length = 0;
+    for (const [bypass, expectedStatus] of [
+      ["/arkolink-api/rooms/EXT5AAAA22/open/v1//workshop/dlc", 404],
+      ["/arkolink-api/rooms/EXT5AAAA22/open/v1/%2e/workshop/selection/save", 403],
+      ["/arkolink-api/rooms/EXT5AAAA22/open/v1/%252e/workshop/dlc", 404],
+      [`/arkolink-api/rooms/EXT5AAAA22/open/v1/role//author-asset/serve?roleId=${crypto.randomUUID()}`, 404],
+    ] as const) {
+      const res = await callWorker(bypass, { token: "carol", method: bypass.includes("role") ? "GET" : "POST", env: e });
+      expect(res.status, bypass).toBe(expectedStatus);
+    }
+    expect(calls.filter((c) => new URL(c.url).pathname.startsWith("/open/v1/workshop/selection") || new URL(c.url).pathname.startsWith("/open/v1/workshop/dlc") || new URL(c.url).pathname.startsWith("/open/v1/role/"))).toHaveLength(0);
+
+    expect((await callWorker("/arkolink-api/rooms/EXT5AAAA22/open/v1/workshop/dlc", { token: "carol", method: "POST", env: e })).status).toBe(403);
+    expect((await callWorker("/arkolink-api/rooms/EXT5AAAA22/open/v1/workshop/selection/save", { token: "carol", method: "POST", env: e })).status).toBe(403);
+
+    // Carol leaves the room and plays single-player -> Carol's own 2 extensions (#6, #7) are 100% unchanged!
+    const carolSoloServe = await (await callWorker(`/arkolink-api/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "carol", env: e })).json() as { mountTrigger: string };
+    expect(carolSoloServe.mountTrigger).toContain("mount_ext_6");
+    expect(carolSoloServe.mountTrigger).toContain("mount_ext_7");
+    expect(carolSoloServe.mountTrigger).not.toContain("mount_ext_1");
+
+    // Boundary ④: Host changes to 2 extensions (#1, #2) and starts next() room -> next room snapshots current host's 2 extensions
+    state.selectionsByAuth.set("Bearer alice", specs.slice(0, 2).map((s) => s.workshopId));
+    const rNext = await captureRoomCardVersion(e, {
+      roomId: "rid_ext2_0002",
+      cardRef: String(card.id),
+      hostAuthorization: "Bearer alice",
+      viewerAllowAdult: true,
+      viewerCountryRegion: "TW",
+      now: now + 5_000,
+    });
+    expect(rNext.pinnedExtensions).toHaveLength(2);
+    expect(rNext.snapshotHash).not.toBe(r1.snapshotHash);
+  }, T);
+
+  it("enforces Boundary ① (per-extension rating & region check naming unusable extension) and Boundary ② (safety revocation blocks whole room)", async () => {
+    const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard({ rating: "G" });
+    const safeExt: MockWorkshopSpec = {
+      workshopId: "00000000-0000-4000-8000-000000000011",
+      releaseId: "10000000-0000-4000-8000-000000000011",
+      version: 1,
+      name: "晴空介面",
+      rating: "G",
+      kinds: ["display"],
+      contentHash: "hash-safe",
+      moderationState: "approved",
+      ownerState: "visible",
+      ruleReplace: "SAFE",
+      mountSnippet: "safe_mount",
+    };
+    const adultExt: MockWorkshopSpec = {
+      workshopId: "00000000-0000-4000-8000-000000000012",
+      releaseId: "10000000-0000-4000-8000-000000000012",
+      version: 1,
+      name: "暗影人物包",
+      rating: "R",
+      kinds: ["lore", "display"],
+      contentHash: "hash-adult",
+      moderationState: "approved",
+      ownerState: "visible",
+      ruleReplace: "ADULT",
+      mountSnippet: "adult_mount",
+    };
+    state.workshops.set(safeExt.workshopId, safeExt);
+    state.workshops.set(adultExt.workshopId, adultExt);
+    await seedWorkshopsInDb(Number(card.id), workId, sourceRoleId, [safeExt, adultExt]);
+    state.selectionsByAuth.set("Bearer alice", [safeExt.workshopId, adultExt.workshopId]);
+
+    installProviderMock(sourceRoleId, workId, state);
+    const e = makeEnv();
+    const now = Date.now();
+
+    const r1 = await captureRoomCardVersion(e, {
+      roomId: "rid_ext_gate1",
+      cardRef: String(card.id),
+      hostAuthorization: "Bearer alice",
+      viewerAllowAdult: true,
+      viewerCountryRegion: "TW",
+      now,
+    });
+    roomSeats.set("GATEAAAA22", { roomId: "rid_ext_gate1", version: r1.versionToken, members: new Set([aliceId, bobId]) });
+
+    // Boundary ①a: Joiner without adult enabled -> blocked with exact extension name and adult_content reason
+    const bobNoAdult = await checkRoomJoinCardEligibility(e, "rid_ext_gate1", { allowAdult: false, countryRegion: "TW" }, now + 1000);
+    expect(bobNoAdult).toEqual({
+      ok: false,
+      status: 403,
+      error: "extension_unusable",
+      card: expect.objectContaining({ source_role_id: expect.any(String) }),
+      extensions: [
+        { id: safeExt.workshopId, name: "晴空介面", usable: true },
+        { id: adultExt.workshopId, name: "暗影人物包", usable: false, reason: "adult_content" },
+      ],
+      blockedExtensions: [{ id: adultExt.workshopId, name: "暗影人物包", reason: "adult_content" }],
+    });
+
+    // Boundary ①b: Joiner in CN region -> blocked with region_unavailable naming 暗影人物包
+    const cnJoiner = await checkRoomJoinCardEligibility(e, "rid_ext_gate1", { allowAdult: true, countryRegion: "CN" }, now + 1000);
+    expect(cnJoiner).toMatchObject({
+      ok: false,
+      status: 403,
+      error: "extension_unusable",
+      blockedExtensions: [{ id: adultExt.workshopId, name: "暗影人物包", reason: "region_unavailable" }],
+    });
+
+    // Eligible joiner (TW + adult enabled) -> allowed with full extensions list
+    const twJoiner = await checkRoomJoinCardEligibility(e, "rid_ext_gate1", { allowAdult: true, countryRegion: "TW" }, now + 1000);
+    expect(twJoiner).toMatchObject({
+      ok: true,
+      extensions: [
+        { id: safeExt.workshopId, name: "晴空介面", usable: true },
+        { id: adultExt.workshopId, name: "暗影人物包", usable: true },
+      ],
+    });
+
+    // Private card + pinned extensions: existing member STILL reads 200 (not 503), while canStartNext=false & newcomers rejected 403!
+    state.access = "private";
+    state.epoch = 2;
+    await env.DB.prepare("UPDATE managed_work_access SET access = 'private', epoch = 2 WHERE work_id = ?").bind(workId).run();
+    const privateMemberRes = await callWorker(`/arkolink-api/rooms/GATEAAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "alice", env: e });
+    expect(privateMemberRes.status).toBe(200);
+    const privPolicy = await evaluateRoomCardPolicy(e, {
+      card_id: Number(card.id), provider: "arkolink", source_role_id: sourceRoleId, pinned_role_id: v1RoleId, is_unlisted: 0,
+    }, "member_read");
+    expect(privPolicy).toMatchObject({ allowed: true, access: "private", canStartNext: false });
+    state.access = "public";
+    state.epoch = 3;
+    await env.DB.prepare("UPDATE managed_work_access SET access = 'public', epoch = 3 WHERE work_id = ?").bind(workId).run();
+
+    // Member who later turns off adult switch also gets 403 naming 暗影人物包 on room read
+    await env.DB.prepare("UPDATE members SET show_nsfw = 0 WHERE id = ?").bind(bobId).run();
+    const bobReadRes = await callWorker(`/arkolink-api/rooms/GATEAAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "bob", env: e });
+    expect(bobReadRes.status).toBe(403);
+    expect(await bobReadRes.json()).toMatchObject({
+      error: "extension_unusable",
+      blockedExtensions: [{ id: adultExt.workshopId, name: "暗影人物包", reason: "adult_content" }],
+    });
+    await env.DB.prepare("UPDATE members SET show_nsfw = 1 WHERE id = ?").bind(bobId).run();
+
+    // Member in CN region reading room with R-rated extension also gets 403 region_unavailable naming 暗影人物包
+    await env.DB.prepare("UPDATE members SET country_region = 'CN' WHERE id = ?").bind(bobId).run();
+    const bobCnReadRes = await callWorker(`/arkolink-api/rooms/GATEAAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "bob", env: e });
+    expect(bobCnReadRes.status).toBe(403);
+    expect(await bobCnReadRes.json()).toMatchObject({
+      error: "extension_unusable",
+      blockedExtensions: [{ id: adultExt.workshopId, name: "暗影人物包", reason: "region_unavailable" }],
+    });
+    await env.DB.prepare("UPDATE members SET country_region = 'TW' WHERE id = ?").bind(bobId).run();
+
+    // Boundary ②: Extension revoked for safety -> ENTIRE room (both host Alice & friend Bob) immediately denied 410 despite R2 snapshot!
+    adultExt.moderationState = "revoked";
+    await env.DB.prepare("UPDATE workshops SET moderation_state = 'revoked' WHERE id = ?").bind(adultExt.workshopId).run();
+    expect(mockR2.store.size).toBe(1);
+
+    for (const tok of ["alice", "bob"]) {
+      const res = await callWorker(`/arkolink-api/rooms/GATEAAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: tok, env: e });
+      expect(res.status, tok).toBe(410);
+      expect(await res.json()).toMatchObject({
+        error: "room_extension_safety_disabled",
+        blockedExtensions: [{ id: adultExt.workshopId, name: "暗影人物包", reason: "extension_unavailable" }],
+      });
+    }
+
+    // Restore extension, then close card's workshop policy -> also blocks whole room 410
+    adultExt.moderationState = "approved";
+    state.workshopAllowNew = false;
+    await env.DB.prepare("UPDATE workshops SET moderation_state = 'approved' WHERE id = ?").bind(adultExt.workshopId).run();
+    await env.DB.prepare("UPDATE workshop_policies SET allow_new = 0 WHERE card_id = ?").bind(card.id).run();
+    const closedRes = await callWorker("/v1/rooms/GATEAAAA22/card", { token: "alice", env: e });
+    expect(closedRes.status).toBe(410);
+    expect(await closedRes.json()).toMatchObject({ error: "room_extension_safety_disabled" });
+  }, T);
+
+  it("snapshots unlisted cards so latecomers & reloads keep the original version even after in-place edits", async () => {
+    const { card, sourceRoleId, workId, state } = await seedManagedCard({ access: "unlisted" });
+    installProviderMock(sourceRoleId, workId, state);
+    const e = makeEnv();
+    const now = Date.now();
+
+    const r1 = await captureRoomCardVersion(e, {
+      roomId: "rid_unlisted1",
+      cardRef: String(card.id),
+      viewerAllowAdult: true,
+      expectedAssetVersion: 1,
+      now,
+    });
+    expect(r1.isUnlisted).toBe(true);
+    expect(r1.versionToken.startsWith("snap:")).toBe(true);
+    expect(r1.versionToken.length).toBeLessThanOrEqual(64);
+
+    state.details.set(sourceRoleId, { characterRoleId: sourceRoleId, roleName: "Wolf Unlisted v2" });
+    state.baseAssets.set(sourceRoleId, {
+      rules: [],
+      mountTrigger: "unlisted-v2-script",
+      pageMode: "sandbox",
+      version: 2,
+      workshopHash: "",
+    });
+
+    roomSeats.set("UN23STED22", { roomId: "rid_unlisted1", version: r1.versionToken, members: new Set([aliceId, bobId]) });
+    const bobAsset = await callWorker(`/arkolink-api/rooms/UN23STED22/open/v1/role/author-asset/serve?roleId=${sourceRoleId}`, { token: "bob", env: e });
+    expect(bobAsset.status).toBe(200);
+    expect(await bobAsset.json()).toMatchObject({ mountTrigger: "v1-script", version: 1 });
+
+    // CN region rejected with region_unavailable on unlisted cards (both capture and join)
+    await expect(
+      captureRoomCardVersion(e, {
+        roomId: "rid_unlisted_cn",
+        cardRef: String(card.id),
+        viewerAllowAdult: true,
+        viewerCountryRegion: "CN",
+        now: now + 1_000,
+      }),
+    ).rejects.toMatchObject({ status: 403, message: "region_unavailable" });
+    expect(
+      await checkRoomJoinCardEligibility(e, "rid_unlisted1", { allowAdult: true, countryRegion: "CN" }, now + 1_000),
+    ).toEqual({ ok: false, status: 403, error: "region_unavailable" });
+
+    await expect(
+      captureRoomCardVersion(e, {
+        roomId: "rid_unlisted2",
+        cardRef: String(card.id),
+        viewerAllowAdult: true,
+        expectedAssetVersion: 1,
+        now: now + 1_000,
+      }),
+    ).rejects.toMatchObject({ status: 409, message: "VERSION_MISMATCH" });
+  }, T);
+
+  it("rejects non-members, unauthenticated callers, kicked members, and roleId/version tampering", async () => {
+    const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard();
+    installProviderMock(sourceRoleId, workId, state);
+    const e = makeEnv();
+    const now = Date.now();
+
+    const r1 = await captureRoomCardVersion(e, { roomId: "rid_guard_001", cardRef: String(card.id), viewerAllowAdult: true, now });
+    roomSeats.set("GUARDAAA22", { roomId: "rid_guard_001", version: r1.versionToken, members: new Set([aliceId, bobId]) });
+
+    expect((await callWorker("/v1/rooms/GUARDAAA22/card", { env: e })).status).toBe(401);
+    expect((await callWorker(`/arkolink-api/rooms/GUARDAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { env: e })).status).toBe(401);
+
+    for (const path of [
+      "/v1/rooms/GUARDAAA22/card",
+      `/v1/rooms/GUARDAAA22/card?version=${v1RoleId}`,
+      `/arkolink-api/rooms/GUARDAAA22/open/v1/role/detail?roleId=${v1RoleId}`,
+      `/arkolink-api/rooms/GUARDAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`,
+      `/arkolink-api/rooms/GUARDAAA22/open/v1/role/author%2Dasset/serve?roleId=${v1RoleId}`,
+    ]) {
+      const res = await callWorker(path, { token: "stranger", env: e });
+      expect(res.status, path).toBe(404);
+      expect(await res.json()).toEqual({ error: "room_unavailable" });
+    }
+
+    expect((await callWorker(`/arkolink-api/rooms/GUARDAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "bob", env: e })).status).toBe(200);
+
+    // Bob kicked -> immediately denied
+    roomSeats.get("GUARDAAA22")!.members.delete(bobId);
+    expect((await callWorker("/v1/rooms/GUARDAAA22/card", { token: "bob", env: e })).status).toBe(404);
+    expect((await callWorker(`/arkolink-api/rooms/GUARDAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "bob", env: e })).status).toBe(404);
+
+    // Tampering rejected
+    expect((await callWorker(`/v1/rooms/GUARDAAA22/card?version=${crypto.randomUUID()}`, { token: "alice", env: e })).status).toBe(403);
+    expect((await callWorker(`/arkolink-api/rooms/GUARDAAA22/open/v1/role/detail?roleId=${crypto.randomUUID()}`, { token: "alice", env: e })).status).toBe(403);
+    expect((await callWorker(`/arkolink-api/rooms/GUARDAAA22/open/v1/role/author-asset/serve?roleId=${crypto.randomUUID()}`, { token: "alice", env: e })).status).toBe(403);
+    expect((await callWorker(`/arkolink-api/rooms/GUARDAAA22/open/v1/role/author-asset?roleId=${v1RoleId}`, { token: "alice", env: e })).status).toBe(403);
+  }, T);
+
+  it("enforces batch1-host.md unusable-version matrix: suspended/blocked/revoked denied despite snapshot; delisted allowed; private allows existing members only", async () => {
+    const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard();
+    installProviderMock(sourceRoleId, workId, state);
+    const e = makeEnv();
+    const now = Date.now();
+
+    const r1 = await captureRoomCardVersion(e, { roomId: "rid_policy_01", cardRef: String(card.id), viewerAllowAdult: true, now });
+    roomSeats.set("P23CYAAA22", { roomId: "rid_policy_01", version: r1.versionToken, members: new Set([aliceId]) });
+
+    state.restriction = "delisted";
+    state.epoch = 2;
+    await env.DB.prepare("UPDATE managed_work_access SET restriction = 'delisted', epoch = 2 WHERE work_id = ?").bind(workId).run();
+    expect((await callWorker(`/arkolink-api/rooms/P23CYAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "alice", env: e })).status).toBe(200);
+    expect((await checkRoomJoinCardEligibility(e, "rid_policy_01", { allowAdult: true, countryRegion: "TW" }, now + 1_000)).ok).toBe(true);
+
+    state.access = "private";
+    state.restriction = "none";
+    state.epoch = 3;
+    await env.DB.prepare("UPDATE managed_work_access SET access = 'private', restriction = 'none', epoch = 3 WHERE work_id = ?").bind(workId).run();
+
+    const memberPrivateRes = await callWorker(`/arkolink-api/rooms/P23CYAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "alice", env: e });
+    expect(memberPrivateRes.status).toBe(200);
+    expect(await memberPrivateRes.json()).toMatchObject({ mountTrigger: "v1-script" });
+    expect(await checkRoomJoinCardEligibility(e, "rid_policy_01", { allowAdult: true, countryRegion: "TW" }, now + 2_000)).toEqual({
+      ok: false, status: 403, error: "card_private_unavailable",
+    });
+    await expect(
+      captureRoomCardVersion(e, { roomId: "rid_policy_02", cardRef: String(card.id), viewerAllowAdult: true, now: now + 2_000 }),
+    ).rejects.toMatchObject({ status: 403, message: "card_private_unavailable" });
+
+    state.access = "public";
+    state.restriction = "suspended";
+    state.epoch = 4;
+    await env.DB.prepare("UPDATE managed_work_access SET access = 'public', restriction = 'suspended', epoch = 4 WHERE work_id = ?").bind(workId).run();
+    expect(mockR2.store.size).toBe(1);
+    expect((await callWorker(`/arkolink-api/rooms/P23CYAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "alice", env: e })).status).toBe(410);
+
+    state.restriction = "none";
+    state.epoch = 5;
+    state.approvedSet.delete(v1RoleId);
+    await env.DB.prepare("UPDATE managed_work_access SET restriction = 'none', epoch = 5 WHERE work_id = ?").bind(workId).run();
+    expect((await callWorker(`/arkolink-api/rooms/P23CYAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "alice", env: e })).status).toBe(410);
+
+    state.approvedSet.add(v1RoleId);
+    await env.DB.prepare("UPDATE cards SET public_blocked = 1 WHERE id = ?").bind(card.id).run();
+    expect((await callWorker(`/arkolink-api/rooms/P23CYAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "alice", env: e })).status).toBe(410);
+  }, T);
+
+  it("entrance: opens with the pinned version, keeps people inside after the author goes private, ends for everyone on suspension", async () => {
+    const { card, sourceRoleId, workId, state } = await seedManagedCard();
+    installProviderMock(sourceRoleId, workId, state);
+    // 房間服務是假的，其他都是真的
+    bindRoomMembership();
+    const opened = new Map<string, { version: string; people: Set<string> }>();
+    let refuse = false;
+    const ROOMS = {
+      idFromName: (code: string) => `id_of_${code}`,
+      get: (id: string) => {
+        const code = id.slice(6);
+        return {
+          membership: async (key: string) => { const at = opened.get(code); return at?.people.has(key) ? { roomId: id, memberId: "m", version: at.version, from: null } : null; },
+          enter: async (_code: string, version: string, person: { accountKey: string }, how: { create?: unknown }) => {
+            if (refuse) return { ok: false, code: "INVALID_ARGS" };
+            if (how.create !== undefined) opened.set(code, { version, people: new Set() });
+            const at = opened.get(code);
+            if (!at) return { ok: false, code: "ROOM_UNAVAILABLE" };
+            if (at.version !== version) return { ok: false, code: "VERSION_MISMATCH" };
+            at.people.add(person.accountKey);
+            return { ok: true, ticket: "t", page: 1 };
+          },
+          next: async (_p: unknown, _o: unknown, opening: { code: string } | null) => ({ ok: true, code: opening?.code ?? null }),
+          preview: async () => ({ version: "", host: { name: "Alice", avatarUrl: "" }, people: [{ name: "Alice", avatarUrl: "" }], capacity: 6, full: false, spectatable: true }),
+        };
+      },
+    };
+    const e = { ...makeEnv(), ROOMS, ROOMS_ORIGIN: "wss://rooms.test" } as unknown as Env;
+    const call = async (token: string, path: string, body?: unknown) => {
+      const res = await callWorker(`/v1/rooms${path}`, { token, env: e, ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }) });
+      return { status: res.status, body: await res.json() as Record<string, unknown> };
+    };
+    const active = async () => (await env.DB.prepare("SELECT COUNT(*) n FROM room_card_versions WHERE ended_at IS NULL").first<{ n: number }>())!.n;
+
+    refuse = true;
+    expect(await call("alice", "", { card: String(card.id), options: {} })).toMatchObject({ status: 400, body: { error: "INVALID_ARGS" } });
+    expect(await active()).toBe(0);
+    refuse = false;
+    const made = await call("alice", "", { card: String(card.id), options: {} });
+    expect(made).toMatchObject({ status: 200, body: { card: Number(card.id), ticket: "t" } });
+    const code = made.body.code as string;
+    expect(made.body.version).toBe(opened.get(code)!.version);
+    expect((await call("alice", `/${code}/card`)).body).toMatchObject({ version: made.body.version, cardNumber: String(card.id) });
+    expect((await call("bob", `/${code}/card`)).status).toBe(404);
+    expect((await call("bob", `/${code}/invite`)).body).toMatchObject({ kind: "open", cardName: expect.any(String), hostName: "Alice" });
+
+    // 還有人進出就往後延
+    await env.DB.prepare("UPDATE room_card_versions SET expires_at = ?").bind(Date.now() + 60_000).run();
+    expect((await call("alice", `/${code}/enter`, {})).status).toBe(200);
+    expect((await env.DB.prepare("SELECT expires_at t FROM room_card_versions WHERE ended_at IS NULL").first<{ t: number }>())!.t).toBeGreaterThan(Date.now() + 3_600_000);
+
+    state.access = "private"; state.epoch = 2;
+    await env.DB.prepare("UPDATE managed_work_access SET access = 'private', epoch = 2 WHERE work_id = ?").bind(workId).run();
+    expect((await call("bob", `/${code}/invite`)).body).toEqual({ kind: "card_closed" });
+    expect(await call("bob", `/${code}/enter`, {})).toMatchObject({ status: 403, body: { error: "NOT_ALLOWED" } });
+    expect((await call("alice", `/${code}/enter`, {})).status).toBe(200);
+    expect(await call("alice", `/${code}/next`, {})).toMatchObject({ status: 403, body: { error: "NOT_ALLOWED", reason: "card_private_unavailable" } });
+
+    state.access = "public"; state.restriction = "suspended"; state.epoch = 3;
+    await env.DB.prepare("UPDATE managed_work_access SET access = 'public', restriction = 'suspended', epoch = 3 WHERE work_id = ?").bind(workId).run();
+    expect((await call("alice", `/${code}/invite`)).body).toEqual({ kind: "unavailable" });
+    expect((await call("alice", `/${code}/card`)).status).toBe(410);
+  }, T);
+
+  it("deduplicates snapshots by content hash, deletes only after last room ends, sweeps expired rooms, and enforces 16 MiB cap", async () => {
+    const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard();
+    installProviderMock(sourceRoleId, workId, state);
+    const e = makeEnv();
+    const now = Date.now();
+
+    // 64-char hex Durable Object roomId accepted & listActiveRoomIdsByCard returns active room IDs
+    const doRoomId1 = "a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    const doRoomId2 = "f0e1d2c3b4a5968778695a4b3c2d1e0ff0e1d2c3b4a5968778695a4b3c2d1e0f";
+    const r1 = await captureRoomCardVersion(e, { roomId: doRoomId1, cardRef: String(card.id), viewerAllowAdult: true, now });
+    const r2 = await captureRoomCardVersion(e, { roomId: doRoomId2, cardRef: String(card.id), viewerAllowAdult: true, now: now + 1_000 });
+    expect(r1.snapshotHash).toBe(r2.snapshotHash);
+    expect(r1.reused).toBe(false);
+    expect(r2.reused).toBe(true);
+    expect(mockR2.puts).toHaveLength(1);
+    expect(mockR2.store.size).toBe(1);
+    expect((await listActiveRoomIdsByCard(env.DB, "arkolink", sourceRoleId, now + 1_500)).sort()).toEqual([doRoomId1, doRoomId2].sort());
+
+    expect(await releaseRoomCardVersion(e, doRoomId1, now + 2_000)).toEqual({ released: true, snapshotDeleted: false });
+    expect(mockR2.store.size).toBe(1);
+    expect(await listActiveRoomIdsByCard(env.DB, "arkolink", sourceRoleId, now + 2_000)).toEqual([doRoomId2]);
+
+    roomSeats.set("DEDUPBBB33", { roomId: doRoomId2, version: r2.versionToken, members: new Set([aliceId]) });
+    expect((await callWorker(`/arkolink-api/rooms/DEDUPBBB33/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "alice", env: e })).status).toBe(200);
+
+    expect(await releaseRoomCardVersion(e, doRoomId2, now + 3_000)).toEqual({ released: true, snapshotDeleted: true });
+    expect(mockR2.store.size).toBe(0);
+    expect(await listActiveRoomIdsByCard(env.DB, "arkolink", sourceRoleId, now + 3_000)).toEqual([]);
+
+    // Re-capturing same hash after deletion allocates a fresh generation r2_key (zero TOCTOU collision)
+    const r3 = await captureRoomCardVersion(e, { roomId: "rid_sweep_001", cardRef: String(card.id), viewerAllowAdult: true, now: now + 4_000, ttlMs: 60_000 });
+    expect(mockR2.store.size).toBe(1);
+    expect(mockR2.puts[1]).not.toBe(mockR2.puts[0]);
+    expect(await sweepExpiredRoomCardVersions(e, r3.expiresAt + 1)).toEqual({ roomsExpired: 1, snapshotsDeleted: 1 });
+    expect(mockR2.store.size).toBe(0);
+
+    state.baseAssets.set(v1RoleId, {
+      rules: [{ id: "huge", name: "huge", find: "a", replace: "x".repeat(ROOM_SNAPSHOT_MAX_BYTES + 1024), enabled: true }],
+      pageMode: "sandbox",
+    });
+    await expect(
+      captureRoomCardVersion(e, { roomId: "rid_huge_0001", cardRef: String(card.id), viewerAllowAdult: true, now: now + 5_000 }),
+    ).rejects.toMatchObject({ status: 413, message: "room_snapshot_too_large" });
+    expect(mockR2.store.size).toBe(0);
+
+    const metricsText = await opsMetrics(env.DB);
+    expect(metricsText).toContain('hearthroom_room_card_version_total{operation="capture",outcome="created"}');
+    expect(metricsText).toContain('hearthroom_room_card_version_total{operation="capture",outcome="reused"}');
+    expect(metricsText).toContain('hearthroom_room_card_version_total{operation="capture",outcome="too_large"}');
+    expect(metricsText).toContain('hearthroom_room_card_version_total{operation="release",outcome="deleted"}');
+  }, T);
+
+  it("enforces adult and region gates on room card reads", async () => {
+    const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard({ rating: "R" });
+    installProviderMock(sourceRoleId, workId, state);
+    const e = makeEnv();
+    const now = Date.now();
+
+    const r1 = await captureRoomCardVersion(e, { roomId: "rid_adult_001", cardRef: String(card.id), viewerAllowAdult: true, viewerCountryRegion: "TW", now });
+    roomSeats.set("AD23TAAA22", { roomId: "rid_adult_001", version: r1.versionToken, members: new Set([aliceId, bobId]) });
+
+    await env.DB.prepare("UPDATE members SET show_nsfw = 0 WHERE id = ?").bind(bobId).run();
+    expect((await callWorker(`/arkolink-api/rooms/AD23TAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "bob", env: e })).status).toBe(403);
+
+    await env.DB.prepare("UPDATE members SET country_region = 'CN' WHERE id = ?").bind(aliceId).run();
+    expect((await callWorker(`/arkolink-api/rooms/AD23TAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "alice", env: e })).status).toBe(403);
+  }, T);
+
+  it("leaves non-room card loading request count and behavior completely unchanged", async () => {
+    const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard();
+    const v2RoleId = crypto.randomUUID();
+    state.approvedRoleId = v2RoleId;
+    state.approvedSet.add(v2RoleId);
+    state.epoch = 2;
+    state.details.set(v2RoleId, { characterRoleId: v2RoleId, roleName: "Wolf v2" });
+    state.baseAssets.set(v2RoleId, { rules: [], mountTrigger: "v2-script", pageMode: "sandbox", workshopHash: "" });
+    await env.DB.batch([
+      env.DB.prepare("UPDATE managed_work_access SET approved_role_id = ?, epoch = 2 WHERE work_id = ?").bind(v2RoleId, workId),
+      env.DB.prepare("UPDATE cards SET approved_hosted_role_id = ? WHERE id = ?").bind(v2RoleId, card.id),
+    ]);
+    const { calls } = installProviderMock(sourceRoleId, workId, state);
+    const e = makeEnv();
+
+    const platRes = await callWorker(`/v1/cards/${card.id}/platforms?version=${v1RoleId}`, { token: "alice", env: e });
+    expect(platRes.status).toBe(200);
+    expect(await platRes.json()).toEqual({ platforms: [{ provider: "arkolink", roleId: v2RoleId, playable: true }] });
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0].url).pathname).toBe("/open/v1/hosting/work-access/batch");
+
+    calls.length = 0;
+    const directRes = await callWorker(`/arkolink-api/open/v1/role/author-asset/serve?roleId=${v2RoleId}`, { token: "alice", env: e });
+    expect(directRes.status).toBe(200);
+    expect(calls).toHaveLength(1);
+    expect(new URL(calls[0].url).pathname).toBe("/open/v1/role/author-asset/serve");
+    expect(calls[0].auth).toBe("Bearer alice");
+    expect(mockR2.puts).toHaveLength(0);
+  }, T);
+
+  it("uses indexed query plans (zero table scans) for all new D1 queries", async () => {
+    const queries = [
+      ["SELECT * FROM room_card_versions WHERE room_id = ?", ["rid_room_0001"]],
+      ["SELECT 1 AS used FROM room_card_versions WHERE snapshot_hash = ? AND ended_at IS NULL AND expires_at > ? LIMIT 1", ["abc", 1]],
+      ["SELECT room_id, snapshot_hash FROM room_card_versions WHERE ended_at IS NULL AND expires_at <= ? LIMIT 100", [1]],
+      ["SELECT snapshot_hash FROM room_card_snapshots WHERE last_referenced_at <= ? ORDER BY last_referenced_at LIMIT 50", [1]],
+      ["SELECT snapshot_hash, r2_key FROM room_card_snapshots WHERE snapshot_hash = ?", ["abc"]],
+      ["SELECT room_id FROM room_card_versions WHERE provider = ?1 AND source_role_id = ?2 AND ended_at IS NULL AND expires_at > ?3 LIMIT ?4", ["arkolink", "src-1", 1, 200]],
+      ["SELECT allow_new FROM workshop_policies WHERE card_id = ? LIMIT 1", [1]],
+      ["SELECT id, name, rating, moderation_state, approved_release_id FROM workshops WHERE id IN (?1, ?2)", ["w1", "w2"]],
+      ["SELECT state FROM hosting_versions WHERE card_id = ? AND provider = ? AND hosted_revision_id = ? ORDER BY created_at DESC LIMIT 1", [1, "arkolink", "rev-1"]],
+    ] as const;
+
+    const plans: string[] = [];
+    for (const [sql, binds] of queries) {
+      const plan = await env.DB.prepare(`EXPLAIN QUERY PLAN ${sql}`).bind(...binds).all<{ detail: string }>();
+      const details = plan.results.map((r) => r.detail).join(" | ");
+      plans.push(`${sql} => ${details}`);
+      expect(details, sql).toMatch(/SEARCH .* USING (?:COVERING )?INDEX/);
+      expect(details, sql).not.toMatch(/\bSCAN\b/);
+    }
+    console.info("[room-version EXPLAIN QUERY PLAN]\n" + plans.join("\n"));
+  }, T);
+});
