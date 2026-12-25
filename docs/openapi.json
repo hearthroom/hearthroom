@@ -4938,6 +4938,16 @@
               }
             }
           },
+          "422": {
+            "description": "`content_filter` (not retryable) — the model supplier refused the conversation because of a content restriction; no points charged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
           "502": {
             "description": "`internal` (retryable) — upstream model failed or returned nothing; no points charged.",
             "content": {

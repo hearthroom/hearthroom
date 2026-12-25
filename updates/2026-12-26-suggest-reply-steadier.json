@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "建議回覆按了沒結果的情況變少了，被內容限制擋下時也會說明原因。",
+    "zh-Hans": "建议回复点了没结果的情况变少了，被内容限制拦下时也会说明原因。",
+    "en": "Suggested replies fail less often, and if a content restriction blocks them you're now told why.",
+    "ja": "返信の候補が出ないことが減り、内容の制限で止まったときは理由が表示されます。",
+    "ko": "추천 답변이 안 나오는 일이 줄었고, 콘텐츠 제한으로 막히면 이유를 알려 드려요."
+  }
+}

@@ -299,6 +299,7 @@
   "d96da595682c5": "`insufficient_credits` — not enough points; body also carries `cost` (10).",
   "d980d77f5c08f": "Points required (10).",
   "dd3546b443dcf": "`forbidden` — conversation not found or not owned.",
+  "dd37c4b5eb817": "`content_filter` (not retryable) — the model supplier refused the conversation because of a content restriction; no points charged.",
   "d628da67aa414": "`internal` (retryable) — upstream model failed or returned nothing; no points charged.",
   "d2405900cce5e": "Make a saved conversation the current conversation of its card",
   "da55e00219289": "Switches the given conversation to be the card's current conversation; the previously current conversation of the same card becomes history. Nothing is deleted. Internally this runs the branch-switch path at the conversation's latest message, which also fences in-flight generation on the old current conversation (streams are stopped, pending operations are invalidated). If the conversation has no messages a plain tag swap is performed. Any 2xx outcome of the underlying switch (including a deferred-cleanup outcome) is reported as 200 with the archive-oriented body below; non-2xx outcomes are passed through unchanged in the legacy error shape.",
