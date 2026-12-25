@@ -363,15 +363,23 @@ async function apiJson(site, pathname, { method = "GET", token, body } = {}) {
   return { status: res.status, data };
 }
 
-export async function runDrill(opts) {
+export async function runDrill(opts, hooks = {}) {
   const startedAt = Date.now();
   const steps = [];
   const recordStep = (name, ok, detail, ms) => {
     steps.push({ name, ok, detail, ms });
   };
+  const readGateFn = hooks.readGate ?? readRoomsGate;
+  const setGateFn = hooks.setGate ?? setRoomsGate;
+  const apiFn = hooks.api ?? apiJson;
+  const connectWsFn = hooks.connectWs ?? connectRoomWs;
+  const sleepFn = hooks.sleep ?? sleep;
 
   let rig = null;
   let originalGate = null;
+  // 只有在階段 2 真的切過 off、且階段 4 尚未還原成功時，finally 才代為還原，
+  // 避免階段 4 已經還原成功後，finally 又覆蓋中途因事故被人工切關的開關。
+  let needsRestore = false;
   let hostWs = null;
   let guestWs = null;
   let hostWsB = null;
@@ -390,17 +398,17 @@ export async function runDrill(opts) {
     const card = local ? rig.card : opts.card;
     const gateTarget = { local, persistTo: rig?.dbPersist };
 
-    originalGate = readRoomsGate(gateTarget);
+    originalGate = readGateFn(gateTarget);
     if (!local && originalGate.mode === "off") {
       throw new Error("目前正式站 feature_gates.rooms 已是 off，請先切為 group <分組> 或 on 再進行關閉演練。");
     }
 
     // 階段 1：關閉前——單人正常、開 Room A、兩人連線互傳訊息
     const t1 = Date.now();
-    const spBefore = await apiJson(site, "/v1/cards?limit=1");
+    const spBefore = await apiFn(site, "/v1/cards?limit=1");
     if (spBefore.status !== 200) throw new Error(`關閉前單人端點異常：HTTP ${spBefore.status}`);
 
-    const openA = await apiJson(site, "/v1/rooms", {
+    const openA = await apiFn(site, "/v1/rooms", {
       method: "POST",
       token: hostToken,
       body: { card, options: { capacity: 4 } },
@@ -409,7 +417,7 @@ export async function runDrill(opts) {
       throw new Error(`關閉前開 Room A 失敗：HTTP ${openA.status} ${JSON.stringify(openA.data)}`);
     }
     const roomACode = openA.data.code;
-    const joinA = await apiJson(site, `/v1/rooms/${roomACode}/enter`, {
+    const joinA = await apiFn(site, `/v1/rooms/${roomACode}/enter`, {
       method: "POST",
       token: guestToken,
       body: { spectator: false },
@@ -418,8 +426,8 @@ export async function runDrill(opts) {
       throw new Error(`關閉前客人進 Room A 失敗：HTTP ${joinA.status} ${JSON.stringify(joinA.data)}`);
     }
 
-    hostWs = await connectRoomWs(openA.data.url, openA.data.ticket, "hostA");
-    guestWs = await connectRoomWs(joinA.data.url, joinA.data.ticket, "guestA");
+    hostWs = await connectWsFn(openA.data.url, openA.data.ticket, "hostA");
+    guestWs = await connectWsFn(joinA.data.url, joinA.data.ticket, "guestA");
     const preMsg = `drill-before-off-${Date.now()}`;
     const guestRecvPre = guestWs.waitMessage(preMsg);
     await hostWs.sendText(preMsg);
@@ -429,24 +437,25 @@ export async function runDrill(opts) {
     // 階段 2：切關（feature_gates.rooms = off）
     // 先輪詢唯讀 GET /invite 等節點快取過期（不產生孤兒房間與 R2 快照），確認 404 後再驗 POST /rooms 與 /enter（皆容許短暫多節點快取落差）。
     const t2 = Date.now();
-    setRoomsGate("off", null, gateTarget);
+    needsRestore = true;
+    setGateFn("off", null, gateTarget);
     const offDeadline = Date.now() + opts.propagationTimeoutMs;
     const wait404 = async (fn, label) => {
       let last = null;
       while (Date.now() <= offDeadline) {
         last = await fn();
         if (last.status === 404) return last;
-        await sleep(local ? 100 : 2_000);
+        await sleepFn(local ? 100 : 2_000);
       }
       throw new Error(`切關後 ${label} 未被 404 擋下：HTTP ${last?.status}`);
     };
-    await wait404(() => apiJson(site, `/v1/rooms/${roomACode}/invite`, { token: hostToken }), "GET /v1/rooms/:code/invite");
+    await wait404(() => apiFn(site, `/v1/rooms/${roomACode}/invite`, { token: hostToken }), "GET /v1/rooms/:code/invite");
     await wait404(
-      () => apiJson(site, "/v1/rooms", { method: "POST", token: hostToken, body: { card, options: { capacity: 4 } } }),
+      () => apiFn(site, "/v1/rooms", { method: "POST", token: hostToken, body: { card, options: { capacity: 4 } } }),
       "POST /v1/rooms",
     );
     await wait404(
-      () => apiJson(site, `/v1/rooms/${roomACode}/enter`, { method: "POST", token: guestToken, body: { spectator: false } }),
+      () => apiFn(site, `/v1/rooms/${roomACode}/enter`, { method: "POST", token: guestToken, body: { spectator: false } }),
       "POST /v1/rooms/:code/enter",
     );
     recordStep("stage2_gate_off_blocks_new", true, `GET /invite -> 404, POST /v1/rooms -> 404, POST /v1/rooms/:code/enter -> 404`, Date.now() - t2);
@@ -463,28 +472,29 @@ export async function runDrill(opts) {
     await guestWs.sendText(duringMsg2);
     await hostRecvDuring;
 
-    const spDuring = await apiJson(site, "/v1/cards?limit=1");
+    const spDuring = await apiFn(site, "/v1/cards?limit=1");
     if (spDuring.status !== 200) throw new Error(`關閉期間單人端點受影響：HTTP ${spDuring.status}`);
     recordStep("stage3_active_room_and_single_player_ok", true, `Room A bidirectional WS ok while gate=off; single-player HTTP 200`, Date.now() - t3);
 
     // 階段 4：還原原開關狀態——可再次開 Room B 並連線傳訊
     const t4 = Date.now();
-    setRoomsGate(originalGate.mode, originalGate.group, gateTarget);
+    setGateFn(originalGate.mode, originalGate.group, gateTarget);
+    needsRestore = false;
     const onDeadline = Date.now() + opts.propagationTimeoutMs;
     let openB = null;
     while (Date.now() <= onDeadline) {
-      openB = await apiJson(site, "/v1/rooms", {
+      openB = await apiFn(site, "/v1/rooms", {
         method: "POST",
         token: hostToken,
         body: { card, options: { capacity: 4 } },
       });
       if (openB.status === 200 && openB.data?.code && openB.data?.ticket) break;
-      await sleep(local ? 100 : 2_000);
+      await sleepFn(local ? 100 : 2_000);
     }
     if (!openB || openB.status !== 200 || !openB.data?.ticket) {
       throw new Error(`還原開關後開 Room B 失敗：HTTP ${openB?.status}`);
     }
-    hostWsB = await connectRoomWs(openB.data.url, openB.data.ticket, "hostB");
+    hostWsB = await connectWsFn(openB.data.url, openB.data.ticket, "hostB");
     await hostWsB.sendText(`drill-after-restore-${Date.now()}`);
     recordStep("stage4_restore_allows_new_room", true, `restored gate=${originalGate.mode}${originalGate.group ? `:${originalGate.group}` : ""}, Room B opened & WS ok`, Date.now() - t4);
 
@@ -499,10 +509,10 @@ export async function runDrill(opts) {
     hostWs?.close();
     guestWs?.close();
     hostWsB?.close();
-    // 正式站出錯也一定要把原本的 feature_gates.rooms 狀態還原
-    if (opts.mode === "prod" && originalGate) {
+    // 只有在階段 2 切過 off 且階段 4 尚未還原成功時才補做一次還原，絕不覆蓋階段 4 之後的人工關閘。
+    if (opts.mode === "prod" && needsRestore && originalGate) {
       try {
-        setRoomsGate(originalGate.mode, originalGate.group, { local: false });
+        setGateFn(originalGate.mode, originalGate.group, { local: false });
       } catch (restoreErr) {
         console.error("警告：還原正式站 feature_gates.rooms 失敗，請立即手動檢查：", restoreErr);
       }
