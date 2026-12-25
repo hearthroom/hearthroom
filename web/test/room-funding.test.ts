@@ -3,20 +3,20 @@ import { effectScope, nextTick, shallowRef } from "vue";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { useRoomFunding, type FundingEvent, type FundingState, type RoomFundingLink } from "../src/lib/room-funding";
 
-const limits = { shared: { totalLimit: 240, perCallLimit: 18 } };
-const at = (revision: number, over: Partial<FundingState> = {}): FundingState => ({ revision, available: true, ai: { status: "needs_payer" }, segment: null, mine: null, ...over });
-const paying = (revision: number, isSelf = false, segmentId = "s1"): FundingState => at(revision, {
-  ai: { status: "ready" }, segment: { segmentId, mode: "host", status: "active", payers: [{ memberId: "yu", isSelf }] },
-  mine: isSelf ? { segmentId, status: "active", limits, spent: null, latestEndAt: null, confirm: null, result: null } : null,
+type Mine = NonNullable<FundingState["mine"]>;
+const at = (revision: number, over: Partial<FundingState> = {}): FundingState => ({ revision, available: true, ai: { status: "needs_payer" }, funding: null, mine: null, ...over });
+const own = (over: Partial<Mine> = {}): Mine => ({ paymentId: "p1", status: "active", pauseReason: null, endReason: null, creditLimit: null, spent: null, latestEndAt: null, ...over });
+const paying = (revision: number, isSelf = false, memberId = isSelf ? "me" : "yu"): FundingState => at(revision, {
+  ai: { status: "ready" }, funding: { mode: "host", payers: [{ memberId, isSelf }] }, mine: isSelf ? own() : null,
 });
-const settled = (revision: number): FundingState => at(revision, { mine: { segmentId: "s1", status: "settled", limits, spent: 214, latestEndAt: null, confirm: null, result: { charged: 214, returned: 26, expired: 0, refunded: 0 } } });
+const ended = (revision: number, over: Partial<Mine> = {}): FundingState => at(revision, { mine: own({ status: "ended", endReason: "stopped", spent: 214, ...over }) });
 
 let reply: () => { status?: number; body: unknown };
 let asked: string[], told: FundingEvent[], reopen: ReturnType<typeof vi.fn>, scope: ReturnType<typeof effectScope>;
 const link = shallowRef<RoomFundingLink | null>(null);
 beforeEach(() => {
   vi.useFakeTimers(); asked = []; told = []; reopen = vi.fn(async () => {});
-  link.value = { roomId: "r1", previousRoomId: null, revision: 1 };
+  link.value = { roomId: "r1", revision: 1 };
   vi.stubGlobal("fetch", vi.fn(async (url: string) => { asked.push(String(url)); const { status = 200, body } = reply(); return new Response(JSON.stringify(body), { status }); }));
 });
 afterEach(() => { scope.stop(); vi.useRealTimers(); vi.unstubAllGlobals(); });
@@ -42,11 +42,18 @@ it("只說親眼看到的變化：進房時已經有人付款不再說一次，�
   reply = () => ({ body: paying(1) });
   const { dropped } = await start();
   expect([told, dropped.value]).toEqual([[], false]);
-  await changed(at(2, { ai: { status: "settling" } }));
+  await changed(at(2));
   expect(dropped.value).toBe(true);
-  await changed(paying(3, false, "s2"));
-  expect(told).toEqual([{ kind: "started", payer: { memberId: "yu", isSelf: false }, mine: null }]);
+  await changed(paying(3, false, "chen"));
+  expect(told).toEqual([{ kind: "started", payer: { memberId: "chen", isSelf: false } }]);
   expect(dropped.value).toBe(false);
+});
+
+it("換上限是同一個人接著付，不再說一次開始，也不說停了", async () => {
+  reply = () => ({ body: paying(1, true) });
+  await start();
+  await changed({ ...paying(2, true), mine: own({ paymentId: "p2", creditLimit: 300 }) });
+  expect(told).toEqual([]);
 });
 
 it("從來沒有人付過的房間不催人付款", async () => {
@@ -56,14 +63,39 @@ it("從來沒有人付過的房間不催人付款", async () => {
   expect(dropped.value).toBe(false);
 });
 
-it("自己付的那一段結清後說一次結果；重新整理後不再說", async () => {
+it("自己停下來後說一次用了多少；重新整理後不再說", async () => {
   reply = () => ({ body: at(1) });
-  await start();
-  await changed(paying(2, true)); await changed(settled(3)); await changed(settled(4));
-  expect(told.map((e) => e.kind)).toEqual(["started", "ended"]);
+  const { dropped } = await start();
+  await changed(paying(2, true)); await changed(ended(3)); await changed(ended(4));
+  expect(told).toEqual([{ kind: "started", payer: { memberId: "me", isSelf: true } }, { kind: "ended", roomId: "r1", reason: "stopped", spent: 214 }]);
+  // 自己按停的不用再請他付
+  expect(dropped.value).toBe(false);
   scope.stop(); told = [];
   await start();
   expect(told).toEqual([]);
+});
+
+it("有隱藏行動的卡：停的時候只說停了，房間結束後才說用了多少", async () => {
+  reply = () => ({ body: paying(1, true) });
+  await start();
+  await changed(ended(2, { spent: null }));
+  expect(told).toEqual([{ kind: "ended", roomId: "r1", reason: "stopped", spent: null }]);
+  reply = () => ({ body: { ...ended(3), available: false, ai: { status: "off" } } });
+  link.value = null; await settle();
+  expect(told[1]).toEqual({ kind: "ended", roomId: "r1", reason: "stopped", spent: 214 });
+});
+
+it("滿 6 小時停下來，支付的人自己也會被請一次", async () => {
+  reply = () => ({ body: paying(1, true) });
+  const { dropped } = await start();
+  await changed(ended(2, { endReason: "time_limit" }));
+  expect(dropped.value).toBe(true);
+});
+
+it("看不懂的支付方式當作不支援，畫面不出現", async () => {
+  reply = () => ({ body: { ...paying(1), funding: { mode: "split", payers: [] } } });
+  const { state } = await start();
+  expect(state.value).toBeNull();
 });
 
 it("計費伺服器還不認得這間房：補開局只請一次，每秒重問，五次後不出現", async () => {
@@ -93,23 +125,31 @@ it("換到另一間房：上一間的付款不留在畫面上", async () => {
   reply = () => ({ body: paying(9) });
   const { state } = await start();
   reply = () => ({ body: at(1) });
-  link.value = { roomId: "r2", previousRoomId: "r1", revision: 1 }; await settle();
+  link.value = { roomId: "r2", revision: 1 }; await settle();
   expect(state.value!.revision).toBe(1);
   link.value = null; await settle();
   expect(state.value).toBeNull();
 });
 
-it("自己付款的房間結束後，等結清了說完花費才收起", async () => {
+it("自己付的房間結束後，等到說完用了多少才收起", async () => {
   reply = () => ({ body: paying(1, true) });
   const { state } = await start();
-  const closing = { ...paying(2, true), segment: null }; closing.mine = { ...closing.mine!, status: "closing" };
-  reply = () => ({ body: closing });
   link.value = null; await settle();
-  expect([told, state.value?.mine?.status]).toEqual([[], "closing"]);
-  reply = () => ({ body: settled(3) });
+  expect([told, state.value?.mine?.status]).toEqual([[], "active"]);
+  reply = () => ({ body: { ...ended(3, { endReason: "room_ended" }), available: false, ai: { status: "off" } } });
   await settle(3_000);
-  expect(told).toEqual([{ kind: "ended", roomId: "r1", segmentId: "s1", result: settled(3).mine!.result }]);
+  expect(told).toEqual([{ kind: "ended", roomId: "r1", reason: "room_ended", spent: 214 }]);
   expect(state.value).toBeNull();
+  const before = asked.length;
+  await settle(60_000);
+  expect(asked.length).toBe(before);
+});
+
+it("自己先離開、花費還不能說：不在背後一直問", async () => {
+  reply = () => ({ body: paying(1, true) });
+  await start();
+  reply = () => ({ body: { ...ended(2, { endReason: "left", spent: null }), available: false, ai: { status: "off" } } });
+  link.value = null; await settle();
   const before = asked.length;
   await settle(60_000);
   expect(asked.length).toBe(before);

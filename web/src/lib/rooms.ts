@@ -43,7 +43,7 @@ export interface RoomPanelState {
   members: readonly RoomPanelMember[];
   /** 現任主控者。停住時是空著的，或是還沒回來的那一位。 */
   leadId: string | null;
-  /** 這間房能由一個人付 AI 的積分才有。每次重新連上都換一個新的物件，面板才會重讀。 */
+  /** 這間房能由一個人支付 AI 的積分才有。每次重新連上都換一個新的物件，面板才會重讀。 */
   funding?: RoomFundingLink | null;
 }
 
@@ -220,8 +220,8 @@ export type RoomInvite =
       canSpectate: boolean;
       /** 沒有就不提。有一個不能用就不能加入：全房要用同一組。 */
       extensions?: readonly RoomExtension[];
-      /** 有人在付 AI 的積分時才有。 */
-      funding?: { status: string; payers: readonly { name: string; avatarUrl: string }[] } | null;
+      /** 有人支付 AI 的積分時才有。 */
+      funding?: { mode: string; payers: readonly { name: string; avatarUrl: string }[] } | null;
       self: { name: string; avatarUrl: string };
     }
   | { kind: "unavailable" }
