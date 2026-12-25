@@ -3,7 +3,7 @@
  * 連線本身在 moonstage 的 room.spec.ts 測；這裡只看主站要什麼、網址記哪一間、面板看到什麼。
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createPlayRoom, fetchRoomCard, roomCodeOf, type LoadedPage, type PlayRoomPage, type RoomFrame, type RoomRequest, type RoomSink, type RoomSocketDeps } from "../src/lib/play-room";
+import { createPlayRoom, fetchRoomCard, roomCodeOf, type LoadedPage, type PlayRoomPage, type RoomFrame, type RoomRequest, type RoomSink, type RoomSocketDeps, type Readdress } from "../src/lib/play-room";
 
 const CODE = "K7WM2QHX4T", NEXT = "ABCDEFGHJK";
 type Reply = { status?: number; body: unknown };
@@ -26,18 +26,18 @@ const info = (code: string) => ({ code, self: "a", host: "a", locked: false, pre
 const sync = (code: string): RoomFrame => ({ t: "sync", now: Date.now() + 5_000, info: info(code), members: [], lead: { id: "a" } }) as unknown as RoomFrame;
 
 /** 跟真的一樣的順序：先要入場券，再離開原本那間（舊的收到結束），才接上新的。 */
-function rig(over: Partial<PlayRoomPage> = {}, loaded: LoadedPage = { workshopHash: "h", assetVersion: 3 }, gate: boolean | null = true) {
+function rig(over: Partial<PlayRoomPage> = {}, loaded: LoadedPage = { workshopHash: "h", assetVersion: 3 }, gate: boolean | null = true, readdress?: Readdress) {
   let deps!: RoomSocketDeps;
   let now: RoomSink | null = null;
   const dial = vi.fn(async () => {});
   const socket = { hidden: vi.fn(), stop: vi.fn(), ask: vi.fn(async () => {}), post: vi.fn(), close: vi.fn(), stalled: vi.fn() };
-  const page = { roleId: "role", number: "7", cardName: "狼人殺", room: null, token: async () => "tok", link: (code: string) => `https://site.test/r/${code}`, mark: vi.fn(), load: vi.fn(), ...over };
+  const page = { roleId: "role", number: "7", cardName: "狼人殺", room: null, token: async () => "tok", link: (code: string) => `https://site.test/r/${code}`, mark: vi.fn(() => async () => {}), load: vi.fn(), ...over };
   const panels = { open: vi.fn(() => true), showRestricted: vi.fn(), showWithdrawn: vi.fn() };
   const room = createPlayRoom({ open: () => gate, decided: async () => gate === true });
   room.enterPage(page);
   room.setPanels(panels);
   const port = room.connect((given) => { deps = given; return { ...socket, pending: deps.pending, link: deps.link, panel: deps.panel, next: (options) => deps.next(CODE, options),
-    async open(request, sink, admitted) { await deps.enter(request); await admitted(); now = sink; await dial(); sink.connection("online"); } }; }, "role", () => loaded);
+    async open(request, sink, admitted) { await deps.enter(request); await admitted(); now = sink; await dial(); sink.connection("online"); } }; }, "role", () => loaded, readdress);
   const seen: unknown[] = [];
   const sink = { frame: (f: RoomFrame) => { seen.push(f.t); }, connection: (c: string) => { seen.push(c); } };
   const open = (request: RoomRequest, admitted = async () => {}) => port!.open(request, sink, admitted);
@@ -158,6 +158,25 @@ describe("進房與換房", () => {
     const { room, open, port, tell, line } = rig(inRoom);
     await open(join(null)); tell(sync(CODE)); line("replaced");
     expect([room.host.state, port!.pending()]).toEqual([null, "rejoin"]);
+  });
+});
+
+describe("改網址要經過舞台", () => {
+  it("進房、離房、換頁都交給舞台做，照順序；換頁那一步不結束，舞台才不會再墊紀錄；離開這一頁後才輪到的不做", async () => {
+    const waiting: Array<() => void | Promise<void>> = [];
+    const done: unknown[] = [];
+    const { room, open, port, tell, page } = rig({ mark: vi.fn((code) => async () => { done.push(code); }), load: vi.fn((code) => { done.push(["load", code]); }) }, undefined, true,
+      async (change) => { waiting.push(change); });
+    await open(create);
+    // 存檔要在舞台動瀏覽紀錄之前就記下來
+    expect([page.mark.mock.calls, done]).toEqual([[[CODE]], []]);
+    tell(sync(CODE)); tell({ t: "end", reason: "left" }); port!.goSolo!();
+    expect(waiting.length).toBe(3);
+    await waiting[0]!(); await waiting[1]!();
+    const last = await Promise.race([waiting[2]!(), new Promise((r) => setTimeout(() => r("還在"), 20))]);
+    expect([done, last]).toEqual([[CODE, null, ["load", null]], "還在"]);
+    port!.goSolo!(); room.leavePage(); await waiting[3]!();
+    expect(done.length).toBe(3);
   });
 });
 

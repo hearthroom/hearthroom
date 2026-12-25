@@ -260,13 +260,16 @@ function toInvite(code: string) {
   else void router.replace(lp(`/r/${code}`));
 }
 /** 進出房間只換網址，不重跑開卡；這一格瀏覽紀錄記著的存檔要跟著走。 */
-async function markRoom(code: string | null) {
-  const destination = { path: route.path, query: { ...route.query, room: code ?? undefined }, hash: route.hash };
-  const path = router.resolve(destination).fullPath;
+function markRoom(code: string | null) {
+  // 改的時候可能已經退回底下那一格，它不記得後來選的存檔，所以先讀
   const archive = window.history.state?.playArchive;
-  canonicalNavigation = path;
-  try { await router.replace({ ...destination, state: { playArchive: archive ? { ...archive, path } : null, roomInvite: null } }); }
-  finally { if (canonicalNavigation === path) canonicalNavigation = ""; }
+  return async () => {
+    const destination = { path: route.path, query: { ...route.query, room: code ?? undefined }, hash: route.hash };
+    const path = router.resolve(destination).fullPath;
+    canonicalNavigation = path;
+    try { await router.replace({ ...destination, state: { playArchive: archive ? { ...archive, path } : null, roomInvite: null } }); }
+    finally { if (canonicalNavigation === path) canonicalNavigation = ""; }
+  };
 }
 
 let generation = 0;
@@ -483,7 +486,7 @@ onMounted(() => {
         playRoom.enterPage({
           roleId: resolved.roleId, number: resolved.number, cardName: at?.name || displayName(resolved.card?.name ?? "", locale.value),
           room: at && roomCode ? { code: roomCode, version: at.version, invited: window.history.state?.roomInvite === roomCode } : null,
-          token: accessToken, link: (code) => siteUrl(`/r/${code}`), mark: (code) => { void markRoom(code); },
+          token: accessToken, link: (code) => siteUrl(`/r/${code}`), mark: markRoom,
           // 回到平常的頁面用取代的：按上一頁不會又回到那間已經離開的房間
           load: (code) => location[code ? "assign" : "replace"](router.resolve({ path: route.path, query: { room: code ?? undefined } }).href),
         });

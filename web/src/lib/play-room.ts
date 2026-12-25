@@ -46,6 +46,9 @@ export interface RoomSocketDeps {
 /** 畫布現在裝著哪一份內容；沒有 workshopHash＝說不準。 */
 export interface LoadedPage { workshopHash?: string; assetVersion?: number }
 
+/** 舞台幫忙改網址：它為了返回鍵多墊的幾格瀏覽紀錄先收掉，改好再墊回來。直接改只改得到最上面一格，重新整理會退回底下的舊網址。 */
+export type Readdress = (change: () => void | Promise<void>) => Promise<void>;
+
 /** 房間要的那一版卡片（GET /v1/rooms/:code/card），只有房裡的人讀得到。 */
 export interface RoomCard { cardNumber: string; roleId: string; version: string; name: string }
 export async function fetchRoomCard(code: string, token: string): Promise<RoomCard> {
@@ -74,8 +77,8 @@ export interface PlayRoomPage {
   token(): Promise<string | null>;
   /** 邀請連結。 */
   link(code: string): string;
-  /** 把網址換成在這間房裡（或不在任何一間），不重新載入。 */
-  mark(code: string | null): void;
+  /** 把網址換成在這間房裡（或不在任何一間），不重新載入。先記下這一格瀏覽紀錄選的存檔，回傳真正去改的那一步。 */
+  mark(code: string | null): () => Promise<void>;
   /** 整頁載入這間房的版本；null 是平常的頁面。 */
   load(code: string | null): void;
 }
@@ -88,6 +91,7 @@ export interface RoomGate { open(): boolean | null; decided(): Promise<boolean> 
 
 export function createPlayRoom(gate: RoomGate) {
   let page: PlayRoomPage | null = null;
+  let readdress: Readdress = async (change) => change();
   let socket: RoomSocket | null = null;
   /** 這一頁屬於哪一間房。 */
   let bound: string | null = null;
@@ -128,11 +132,15 @@ export function createPlayRoom(gate: RoomGate) {
     }
   }
 
+  /** 改網址或換掉這一頁；輪到時已經不在這一頁就算了。 */
+  const address = (at: PlayRoomPage, change: () => void | Promise<void>) => { void readdress(() => page === at ? change() : undefined).catch(() => {}); };
+  /** 整頁換掉：不會回來了，所以不結束，舞台也就不再墊紀錄。 */
+  const load = (at: PlayRoomPage, code: string | null) => address(at, () => { at.load(code); return new Promise(() => {}); });
   const bind = (code: string | null) => {
     if (bound === code) return;
     bound = code;
     invited = false;
-    page?.mark(code);
+    if (page) address(page, page.mark(code));
   };
 
   /** 房間說的事照樣交給卡片，同時留一份給平台面板。 */
@@ -166,9 +174,10 @@ export function createPlayRoom(gate: RoomGate) {
     };
   }
 
-  function connect(create: (deps: RoomSocketDeps) => RoomSocket, roleId: string, loaded: () => LoadedPage): RoomPort | null {
+  function connect(create: (deps: RoomSocketDeps) => RoomSocket, roleId: string, loaded: () => LoadedPage, around: Readdress = async (change) => change()): RoomPort | null {
     if (!page || page.roleId !== roleId || gate.open() === false) return null;
     const at = page;
+    readdress = around;
     const line = create({
       pending: () => (bound ? invited ? "invite" : "rejoin" : null),
       link: (code) => at.link(code),
@@ -206,7 +215,7 @@ export function createPlayRoom(gate: RoomGate) {
       pending: line.pending, link: line.link, panel: line.panel, post: line.post, next: line.next, stalled: line.stalled,
       // 還沒問到答案就先當沒有：寧可這次不出現，也不讓沒開放的人看到按了沒用的按鈕
       offered: () => gate.open() === true,
-      goSolo: () => at.load(null),
+      goSolo: () => load(at, null),
       async open(request, sink, admitted) {
         if (!(await gate.decided())) throw failure("NOT_SUPPORTED");
         wanted.value = true;
@@ -221,7 +230,7 @@ export function createPlayRoom(gate: RoomGate) {
             left = true;
             const pass = lastPass!;
             if (pass.version !== version) {
-              at.load(pass.code);
+              load(at, pass.code);
               // 這一頁要換掉了，不再往下連
               await new Promise(() => {});
             }
