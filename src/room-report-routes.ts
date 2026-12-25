@@ -49,6 +49,7 @@ export function createRoomReportRoutes(getRoomBridge?: (env: Env) => RoomReportB
         roomCode: c.req.param("code"),
         reporterId: member.id,
         targetMemberId: b.targetMemberId,
+        reportTarget: b.reportTarget,
         anchorSeq: b.anchorSeq,
         reason: b.reason,
         note: b.note,
@@ -60,11 +61,13 @@ export function createRoomReportRoutes(getRoomBridge?: (env: Env) => RoomReportB
       return c.json(result, result.replay || result.deduplicated || !result.stored ? 200 : 201);
     } catch (err) {
       if (err instanceof HttpError && err.message === "room_report_snippet_limit") {
+        const extra = (err.extra ?? {}) as { oldest?: { id: string; reason: string; createdAt: number } };
         return c.json({
           error: "room_report_snippet_limit",
           maxSnippets: 3,
           canReplace: true,
           urgentAllowed: true,
+          ...(extra.oldest ? { oldest: extra.oldest } : {}),
         }, 409);
       }
       throw err;
@@ -81,7 +84,11 @@ export function createRoomReportRoutes(getRoomBridge?: (env: Env) => RoomReportB
     if (limitRaw !== undefined && (!Number.isSafeInteger(limitRaw) || limitRaw < 1 || limitRaw > 50)) {
       throw new HttpError(400, "invalid_arguments");
     }
-    return c.json(await myRoomReports(c.env.DB, member.id, { offset: offsetRaw, limit: limitRaw }));
+    return c.json(await myRoomReports(c.env.DB, member.id, {
+      offset: offsetRaw,
+      limit: limitRaw,
+      locale: c.req.header("Accept-Language") ?? "zh-Hant",
+    }));
   });
 
   routes.get("/v1/me/recent-rooms", async (c) => {

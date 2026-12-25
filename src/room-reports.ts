@@ -2,7 +2,7 @@ import { auditColumns, auditStmtIfChanged } from "./audit";
 import { normalizeRoomCode, normalizeRoomMemberId } from "./member-blocks";
 import { operationOf } from "./moderation";
 import { bumpOp } from "./ops-metrics";
-import { HttpError } from "./types";
+import { HttpError, pickLocale, type Localized } from "./types";
 
 /**
  * Multiplayer room report submission, evidence extraction/archival, off-room recent-rooms lookup,
@@ -79,6 +79,8 @@ export interface ExtractedRoomEvidence {
   roomCode: string;
   targetAccountKey: string;
   cardId: number | null;
+  /** Optional display name of the card played in this room (snapshotted for reporter receipts). */
+  cardName?: string;
   cardVersion: string;
   restricted: boolean;
   roomEndedAt: number | null;
@@ -130,10 +132,18 @@ export interface SubmitRoomReportResult {
 export interface MyRoomReportItem {
   id: string;
   groupId: string;
+  cardName: string | null;
   reason: RoomReportReason;
   createdAt: number;
   closedAt: number | null;
   result: "upheld" | "dismissed" | null;
+}
+
+export interface RecentRoomPeer {
+  /** Opaque per-room report-only token (`rpt_*`); valid ONLY in this room while within reportUntil. */
+  reportTarget: string;
+  nickname: string;
+  avatarUrl: string;
 }
 
 export interface RecentRoomItem {
@@ -143,6 +153,18 @@ export interface RecentRoomItem {
   joinedAt: number;
   endedAt: number | null;
   reportUntil: number;
+  peers: RecentRoomPeer[];
+}
+
+const REPORT_TOKEN_RE = /^rpt_[a-f0-9]{16,64}$/;
+
+function clampInline(raw: unknown, maxChars: number): string {
+  if (typeof raw !== "string") return "";
+  return Array.from(raw.trim()).slice(0, maxChars).join("");
+}
+
+function newReportToken(): string {
+  return "rpt_" + crypto.randomUUID().replaceAll("-", "");
 }
 
 export function isRoomReportReason(v: unknown): v is RoomReportReason {
@@ -443,12 +465,18 @@ export async function recordMemberRoomParticipation(
     roomCode: string;
     cardId?: number | null;
     cardName?: string;
+    /** Room-local member ID from Room DO (e.g. `m_abc`), mapped server-side from opaque `reportTarget`. */
+    roomMemberId?: string;
+    /** Member's in-room nickname snapshot (never falls back to site handle). */
+    nickname?: string;
+    /** Member's in-room avatar URL snapshot. */
+    avatarUrl?: string;
     now: number;
     endedAt?: number | null;
     retentionMs?: number;
     reportUntil?: number | null;
   },
-): Promise<void> {
+): Promise<{ reportTarget: string }> {
   const code = normalizeRoomCode(input.roomCode);
   if (!code) throw new HttpError(400, "invalid_arguments");
   const retentionMs = typeof input.retentionMs === "number" && Number.isFinite(input.retentionMs) && input.retentionMs > 0
@@ -460,15 +488,29 @@ export async function recordMemberRoomParticipation(
       ? input.endedAt + retentionMs
       : input.now + ROOM_MAX_LIFETIME_MS + retentionMs);
 
+  const roomMemberId = clampInline(input.roomMemberId, 64);
+  const roomNickname = clampInline(input.nickname, 64);
+  const roomAvatar = clampInline(input.avatarUrl, 512);
+  const freshToken = newReportToken();
+
   // Record participation AND immediately sync into any already-open report groups in this room so
   // late-joining reviewers stay durably recused even after member_recent_rooms expires (Blocker 6).
+  // `report_token` is generated fresh per (member_id, room_code) and preserved across re-joins in the same room.
   await db.batch([
     db.prepare(`
-      INSERT INTO member_recent_rooms (member_id, room_code, card_id, card_name, joined_at, ended_at, report_until)
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+      INSERT INTO member_recent_rooms (
+        member_id, room_code, card_id, card_name,
+        room_member_id, report_token, room_nickname, room_avatar,
+        joined_at, ended_at, report_until
+      )
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
       ON CONFLICT(member_id, room_code) DO UPDATE SET
         card_id = COALESCE(excluded.card_id, member_recent_rooms.card_id),
         card_name = CASE WHEN excluded.card_name <> '' THEN excluded.card_name ELSE member_recent_rooms.card_name END,
+        room_member_id = CASE WHEN excluded.room_member_id <> '' THEN excluded.room_member_id ELSE member_recent_rooms.room_member_id END,
+        report_token = CASE WHEN member_recent_rooms.report_token <> '' THEN member_recent_rooms.report_token ELSE excluded.report_token END,
+        room_nickname = CASE WHEN excluded.room_nickname <> '' THEN excluded.room_nickname ELSE member_recent_rooms.room_nickname END,
+        room_avatar = CASE WHEN excluded.room_avatar <> '' THEN excluded.room_avatar ELSE member_recent_rooms.room_avatar END,
         ended_at = COALESCE(excluded.ended_at, member_recent_rooms.ended_at),
         report_until = CASE
           WHEN excluded.ended_at IS NOT NULL THEN excluded.report_until
@@ -478,7 +520,11 @@ export async function recordMemberRoomParticipation(
       input.memberId,
       code,
       input.cardId ?? null,
-      (input.cardName ?? "").slice(0, 120),
+      clampInline(input.cardName, 120),
+      roomMemberId,
+      freshToken,
+      roomNickname,
+      roomAvatar,
       input.now,
       input.endedAt ?? null,
       effectiveReportUntil,
@@ -489,9 +535,19 @@ export async function recordMemberRoomParticipation(
       WHERE g.room_code = ?2 AND g.closed_at IS NULL
     `).bind(input.memberId, code),
   ]);
+
+  const saved = await db
+    .prepare("SELECT report_token FROM member_recent_rooms WHERE member_id = ? AND room_code = ?")
+    .bind(input.memberId, code)
+    .first<{ report_token: string }>();
+  return { reportTarget: saved?.report_token || freshToken };
 }
 
-/** Lists rooms this member participated in that are still within their report retention window. */
+/**
+ * Lists rooms this member participated in that are still within their report retention window,
+ * including each room's non-expired peers (`peers`: in-room nickname, avatar, and per-room opaque
+ * report-only token `reportTarget`; NEVER includes self, site `handle`, or internal `member_id`).
+ */
 export async function listRecentReportableRooms(
   db: D1Database,
   memberId: string,
@@ -513,6 +569,45 @@ export async function listRecentReportableRooms(
     ended_at: number | null;
     report_until: number;
   }>();
+
+  const peersByRoom = new Map<string, Array<{ joinedAt: number; peer: RecentRoomPeer }>>();
+  if (results.length > 0) {
+    const codes = results.map((r) => r.room_code);
+    // Uses covering index `member_recent_rooms_room(room_code, member_id)` with zero full scan or TEMP B-TREE!
+    const peerRows = await db.prepare(`
+      SELECT room_code, report_token, room_nickname, room_avatar, joined_at
+      FROM member_recent_rooms
+      WHERE room_code IN (SELECT value FROM json_each(?1))
+        AND member_id <> ?2
+        AND report_until > ?3
+        AND report_token <> ''
+    `).bind(JSON.stringify(codes), memberId, now).all<{
+      room_code: string;
+      report_token: string;
+      room_nickname: string;
+      room_avatar: string;
+      joined_at: number;
+    }>();
+    for (const p of peerRows.results) {
+      let arr = peersByRoom.get(p.room_code);
+      if (!arr) {
+        arr = [];
+        peersByRoom.set(p.room_code, arr);
+      }
+      arr.push({
+        joinedAt: p.joined_at,
+        peer: {
+          reportTarget: p.report_token,
+          nickname: p.room_nickname || "玩家",
+          avatarUrl: p.room_avatar || "",
+        },
+      });
+    }
+    for (const arr of peersByRoom.values()) {
+      arr.sort((a, b) => a.joinedAt - b.joinedAt || a.peer.reportTarget.localeCompare(b.peer.reportTarget));
+    }
+  }
+
   return results.map((r) => ({
     roomCode: r.room_code,
     cardId: r.card_id,
@@ -520,6 +615,7 @@ export async function listRecentReportableRooms(
     joinedAt: r.joined_at,
     endedAt: r.ended_at,
     reportUntil: r.report_until,
+    peers: (peersByRoom.get(r.room_code) ?? []).map((x) => x.peer),
   }));
 }
 
@@ -532,7 +628,9 @@ export async function submitRoomReport(
   input: {
     roomCode: unknown;
     reporterId: string;
-    targetMemberId: unknown;
+    targetMemberId?: unknown;
+    /** Optional per-room opaque report-only token (`rpt_*`) from `GET /v1/me/recent-rooms`. */
+    reportTarget?: unknown;
     anchorSeq?: unknown;
     reason: unknown;
     note?: unknown;
@@ -544,7 +642,30 @@ export async function submitRoomReport(
 ): Promise<SubmitRoomReportResult> {
   const roomCode = normalizeRoomCode(input.roomCode);
   if (!roomCode) throw new HttpError(400, "invalid_arguments");
-  const targetRoomMemberId = normalizeRoomMemberId(input.targetMemberId);
+
+  let targetRoomMemberId: string;
+  let expectedTokenAccountId: string | null = null;
+  const hasReportTarget = input.reportTarget !== undefined && input.reportTarget !== null && input.reportTarget !== "";
+  const hasTargetMemberId = input.targetMemberId !== undefined && input.targetMemberId !== null && input.targetMemberId !== "";
+  if (!hasReportTarget && !hasTargetMemberId) throw new HttpError(400, "invalid_arguments");
+
+  const rawReportTarget = hasReportTarget
+    ? input.reportTarget
+    : (typeof input.targetMemberId === "string" && input.targetMemberId.trim().startsWith("rpt_")
+      ? input.targetMemberId
+      : null);
+
+  if (rawReportTarget !== null) {
+    if (typeof rawReportTarget !== "string") throw new HttpError(400, "invalid_arguments");
+    const token = rawReportTarget.trim();
+    if (!REPORT_TOKEN_RE.test(token)) throw new HttpError(400, "invalid_arguments");
+    if (hasReportTarget && hasTargetMemberId && (typeof input.targetMemberId !== "string" || input.targetMemberId.trim() !== token)) {
+      throw new HttpError(400, "invalid_arguments");
+    }
+    targetRoomMemberId = token;
+  } else {
+    targetRoomMemberId = normalizeRoomMemberId(input.targetMemberId);
+  }
   if (!isRoomReportReason(input.reason)) throw new HttpError(400, "invalid_report_reason");
   const reason = input.reason;
   const operationId = operationOf(input.operationId);
@@ -577,12 +698,49 @@ export async function submitRoomReport(
   }
 
   // 1. Operation-id idempotency check (replays return 200 without hitting DO or rate limits).
-  const expectedOp = { roomCode, targetRoomMemberId, reason, note, anchorSeq, replaceReportId };
+  // When using an opaque per-room reportTarget token (`rpt_*`), resolve it via `member_recent_rooms`
+  // (scoped strictly to THIS `roomCode` and non-expired `report_until > now`), rejecting cross-room
+  // or expired tokens with unified 404 `room_report_unavailable`!
+  let resolvedBridgeTargetId = targetRoomMemberId;
+  if (rawReportTarget !== null) {
+    const [peerRow, callerRow] = await Promise.all([
+      db.prepare(`
+        SELECT member_id, room_member_id
+        FROM member_recent_rooms
+        WHERE room_code = ?1 AND report_token = ?2 AND report_until > ?3
+      `).bind(roomCode, targetRoomMemberId, input.now).first<{ member_id: string; room_member_id: string }>(),
+      db.prepare(`
+        SELECT 1 FROM member_recent_rooms
+        WHERE member_id = ?1 AND room_code = ?2 AND report_until > ?3
+      `).bind(input.reporterId, roomCode, input.now).first(),
+    ]);
+    if (peerRow && callerRow) {
+      if (peerRow.member_id === input.reporterId) throw new HttpError(400, "cannot_report_self");
+      expectedTokenAccountId = peerRow.member_id;
+      resolvedBridgeTargetId = peerRow.room_member_id || targetRoomMemberId;
+    } else {
+      // Allow idempotent replay even if the token expired AFTER the report was already persisted.
+      const priorExpiredReplay = await findPriorOp(db, input.reporterId, operationId);
+      if (priorExpiredReplay && priorExpiredReplay.room_code === roomCode) {
+        return replayResultOrConflict(priorExpiredReplay, {
+          roomCode,
+          targetRoomMemberId: priorExpiredReplay.target_room_member_id,
+          reason,
+          note,
+          anchorSeq,
+          replaceReportId,
+        });
+      }
+      throw new HttpError(404, "room_report_unavailable");
+    }
+  }
+
+  const expectedOp = { roomCode, targetRoomMemberId: resolvedBridgeTargetId, reason, note, anchorSeq, replaceReportId };
   const priorOp = await findPriorOp(db, input.reporterId, operationId);
   if (priorOp) return replayResultOrConflict(priorOp, expectedOp);
 
   const noteHash = await sha256Hex(note, 8);
-  const expectedOverflowOp = { roomCode, targetRoomMemberId, reason, anchorSeq, noteHash };
+  const expectedOverflowOp = { roomCode, targetRoomMemberId: resolvedBridgeTargetId, reason, anchorSeq, noteHash };
   const priorAudit = await findPriorAuditOp(db, input.reporterId, operationId);
   if (priorAudit) return replayOverflowAuditOrConflict(priorAudit, expectedOverflowOp);
 
@@ -593,7 +751,7 @@ export async function submitRoomReport(
     extracted = await input.roomBridge.extractEvidence({
       roomCode,
       reporterAccountKey: input.reporterId,
-      targetMemberId: targetRoomMemberId,
+      targetMemberId: resolvedBridgeTargetId,
       anchorSeq,
     });
   } catch (err) {
@@ -619,6 +777,10 @@ export async function submitRoomReport(
   };
 
   try {
+    if (expectedTokenAccountId !== null && evidence.targetAccountKey !== expectedTokenAccountId) {
+      shouldReleaseLock = true;
+      throw new HttpError(404, "room_report_unavailable");
+    }
     if (evidence.targetAccountKey === input.reporterId) {
       shouldReleaseLock = true;
       throw new HttpError(400, "cannot_report_self");
@@ -817,7 +979,7 @@ export async function submitRoomReport(
             input.reporterId,
             JSON.stringify({
               roomCode,
-              targetRoomMemberId,
+              targetRoomMemberId: resolvedBridgeTargetId,
               reason: "minor",
               anchorSeq,
               noteHash,
@@ -1039,7 +1201,10 @@ export async function submitRoomReport(
         }
       } else if (normalPrior.length >= MAX_FOLLOWUP_SNIPPETS_PER_TARGET) {
         shouldReleaseLock = true;
-        throw new HttpError(409, "room_report_snippet_limit");
+        const oldest = normalPrior[0];
+        throw new HttpError(409, "room_report_snippet_limit", undefined, {
+          oldest: { id: oldest.id, reason: oldest.reason, createdAt: oldest.created_at },
+        });
       }
     }
 
@@ -1056,6 +1221,14 @@ export async function submitRoomReport(
     const reportId = crypto.randomUUID();
     const auditId = crypto.randomUUID();
     const reporterCode = await reporterCodeOf(input.reporterId);
+    let snapshotCardName = clampInline(evidence.cardName, 120);
+    if (!snapshotCardName) {
+      const recentCard = await db
+        .prepare("SELECT card_name FROM member_recent_rooms WHERE member_id = ? AND room_code = ?")
+        .bind(input.reporterId, roomCode)
+        .first<{ card_name: string }>();
+      snapshotCardName = clampInline(recentCard?.card_name, 120);
+    }
 
     const resolvedGroupSql = "(SELECT id FROM room_report_groups WHERE room_code = ?2 AND target_member_id = ?3 AND closed_at IS NULL)";
     const REPORT_COMMITTED = "EXISTS (SELECT 1 FROM room_reports r WHERE r.id = ?)";
@@ -1063,13 +1236,13 @@ export async function submitRoomReport(
       needsShortRateLimit
         ? db.prepare(`
             INSERT OR IGNORE INTO room_report_groups (
-              id, room_code, target_member_id, target_account_class, card_id, card_version, restricted, room_ended_at,
+              id, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
               created_at, due_at, priority, count, revision
             )
-            SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 0
+            SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, 0
             WHERE NOT EXISTS (
               SELECT 1 FROM game_action_limits
-              WHERE operation = 'room_report_10m' AND subject = ?12 AND bucket = ?13 AND count >= ?14
+              WHERE operation = 'room_report_10m' AND subject = ?13 AND bucket = ?14 AND count >= ?15
             )
           `).bind(
             fallbackGroupId,
@@ -1077,6 +1250,7 @@ export async function submitRoomReport(
             evidence.targetAccountKey,
             targetClass,
             evidence.cardId,
+            snapshotCardName,
             evidence.cardVersion.slice(0, 128),
             evidence.restricted ? 1 : 0,
             evidence.roomEndedAt,
@@ -1089,15 +1263,16 @@ export async function submitRoomReport(
           )
         : db.prepare(`
             INSERT OR IGNORE INTO room_report_groups (
-              id, room_code, target_member_id, target_account_class, card_id, card_version, restricted, room_ended_at,
+              id, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
               created_at, due_at, priority, count, revision
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 0)
+            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, 0)
           `).bind(
             fallbackGroupId,
             roomCode,
             evidence.targetAccountKey,
             targetClass,
             evidence.cardId,
+            snapshotCardName,
             evidence.cardVersion.slice(0, 128),
             evidence.restricted ? 1 : 0,
             evidence.roomEndedAt,
@@ -1126,7 +1301,7 @@ export async function submitRoomReport(
             evidence.targetAccountKey,
             input.reporterId,
             reporterCode,
-            targetRoomMemberId,
+            resolvedBridgeTargetId,
             anchorSeq,
             evidenceHash,
             reason,
@@ -1153,7 +1328,7 @@ export async function submitRoomReport(
             evidence.targetAccountKey,
             input.reporterId,
             reporterCode,
-            targetRoomMemberId,
+            resolvedBridgeTargetId,
             anchorSeq,
             evidenceHash,
             reason,
@@ -1174,10 +1349,11 @@ export async function submitRoomReport(
             priority = MAX(priority, ?3),
             due_at = MIN(due_at, ?4),
             room_ended_at = COALESCE(room_ended_at, ?5),
-            restricted = MAX(restricted, ?6)
+            restricted = MAX(restricted, ?6),
+            card_name = CASE WHEN card_name <> '' THEN card_name ELSE ?7 END
         WHERE room_code = ?1 AND target_member_id = ?2 AND closed_at IS NULL
           AND ${REPORT_COMMITTED}
-      `).bind(roomCode, evidence.targetAccountKey, priority, dueAt, evidence.roomEndedAt, evidence.restricted ? 1 : 0, reportId),
+      `).bind(roomCode, evidence.targetAccountKey, priority, dueAt, evidence.roomEndedAt, evidence.restricted ? 1 : 0, snapshotCardName, reportId),
       db.prepare(`
         INSERT OR IGNORE INTO room_report_group_participants (group_id, member_id)
         SELECT g.id, mr.member_id
@@ -1323,38 +1499,54 @@ export async function submitRoomReport(
   }
 }
 
-/** Lists a member's own submitted room reports (receipt status only, never exposes evidence or others' details). */
+/** Lists a member's own submitted room reports (receipt status + cardName only, never exposes evidence or others' details). */
 export async function myRoomReports(
   db: D1Database,
   reporterId: string,
-  opts: { offset?: number; limit?: number } = {},
+  opts: { offset?: number; limit?: number; locale?: string } = {},
 ): Promise<{ items: MyRoomReportItem[]; hasNext: boolean }> {
   const offset = Math.max(0, Math.min(30_000, Math.floor(opts.offset ?? 0)));
   const pageSize = Math.max(1, Math.min(PAGE_MAX, Math.floor(opts.limit ?? PAGE_DEFAULT)));
+  const locale = opts.locale ?? "zh-Hant";
   const { results } = await db.prepare(`
-    SELECT r.id, r.group_id, r.reason, r.created_at, g.closed_at, g.result
+    SELECT r.id, r.group_id, g.card_name, c.names AS card_names, r.reason, r.created_at, g.closed_at, g.result
     FROM room_reports r
     JOIN room_report_groups g ON g.id = r.group_id
+    LEFT JOIN cards c ON c.id = g.card_id
     WHERE r.reporter_member_id = ?
     ORDER BY r.created_at DESC, r.id ASC
     LIMIT ? OFFSET ?
   `).bind(reporterId, pageSize + 1, offset).all<{
     id: string;
     group_id: string;
+    card_name: string;
+    card_names: string | null;
     reason: RoomReportReason;
     created_at: number;
     closed_at: number | null;
     result: "upheld" | "dismissed" | null;
   }>();
   return {
-    items: results.slice(0, pageSize).map((r) => ({
-      id: r.id,
-      groupId: r.group_id,
-      reason: r.reason,
-      createdAt: r.created_at,
-      closedAt: r.closed_at,
-      result: r.result,
-    })),
+    items: results.slice(0, pageSize).map((r) => {
+      let cardName: string | null = r.card_name.trim() || null;
+      if (!cardName && r.card_names) {
+        try {
+          const picked = pickLocale(JSON.parse(r.card_names) as Localized, locale).trim();
+          cardName = picked || null;
+        } catch {
+          cardName = null;
+        }
+      }
+      return {
+        id: r.id,
+        groupId: r.group_id,
+        cardName,
+        reason: r.reason,
+        createdAt: r.created_at,
+        closedAt: r.closed_at,
+        result: r.result,
+      };
+    }),
     hasNext: results.length > pageSize,
   };
 }

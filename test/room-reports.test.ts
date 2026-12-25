@@ -235,14 +235,22 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
     });
     expect(r3.status).toBe(201);
 
-    // 4th normal snippet hits 3-snippet cap -> 409 with actionable replace/urgent guidance
+    // 4th normal snippet hits 3-snippet cap -> 409 with actionable replace/urgent guidance + oldest replaceable normal report
     const r4 = await call("/v1/rooms/ROOMBB3344/reports", {
       method: "POST", token: "alice",
       body: { targetMemberId: "m_bob", anchorSeq: 15, reason: "abuse", operationId: crypto.randomUUID() },
       bridge,
     });
     expect(r4.status).toBe(409);
-    expect(await r4.json()).toEqual({ error: "room_report_snippet_limit", maxSnippets: 3, canReplace: true, urgentAllowed: true });
+    const r4Json = await r4.json() as { error: string; maxSnippets: number; canReplace: boolean; urgentAllowed: boolean; oldest?: { id: string; reason: string; createdAt: number } };
+    expect(r4Json).toMatchObject({
+      error: "room_report_snippet_limit",
+      maxSnippets: 3,
+      canReplace: true,
+      urgentAllowed: true,
+      oldest: { id: r1.id, reason: "abuse" },
+    });
+    expect(typeof r4Json.oldest?.createdAt).toBe("number");
 
     // Replacing snippet 1 succeeds!
     const rep = await call("/v1/rooms/ROOMBB3344/reports", {
@@ -567,12 +575,14 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
   it("uses indexed SEARCH (zero full table SCAN) on all hot room_reports & recent_rooms D1 queries", async () => {
     const queries = [
       ["openGroupLookup", "EXPLAIN QUERY PLAN SELECT id, priority, due_at, count FROM room_report_groups WHERE room_code = ? AND target_member_id = ? AND closed_at IS NULL", ["ROOM111111", "m2"]],
-      ["myRoomReports", "EXPLAIN QUERY PLAN SELECT r.id, r.group_id, r.reason, r.created_at, g.closed_at, g.result FROM room_reports r JOIN room_report_groups g ON g.id = r.group_id WHERE r.reporter_member_id = ? ORDER BY r.created_at DESC, r.id ASC LIMIT 31 OFFSET 0", ["m1"]],
+      ["myRoomReports", "EXPLAIN QUERY PLAN SELECT r.id, r.group_id, g.card_name, c.names AS card_names, r.reason, r.created_at, g.closed_at, g.result FROM room_reports r JOIN room_report_groups g ON g.id = r.group_id LEFT JOIN cards c ON c.id = g.card_id WHERE r.reporter_member_id = ? ORDER BY r.created_at DESC, r.id ASC LIMIT 31 OFFSET 0", ["m1"]],
       ["dailyCount", "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM room_reports WHERE reporter_member_id = ? AND reason <> 'minor' AND created_at > ?", ["m1", 1000]],
       ["groupReports", "EXPLAIN QUERY PLAN SELECT id, anchor_seq, reason, created_at FROM room_reports WHERE group_id = ? AND reporter_member_id = ? ORDER BY created_at ASC", ["g1", "m1"]],
       ["dueAlerts", "EXPLAIN QUERY PLAN SELECT a.group_id FROM room_report_alerts a JOIN room_report_groups g ON g.id = a.group_id WHERE a.sent_at IS NULL AND a.next_at <= ? AND g.closed_at IS NULL ORDER BY a.next_at ASC LIMIT 5", [1000]],
       ["expiredEvidence", "EXPLAIN QUERY PLAN SELECT report_id, group_id FROM room_report_evidence WHERE purged_at IS NULL AND expires_at <= ? ORDER BY expires_at ASC LIMIT 50", [1000]],
       ["recentRooms", "EXPLAIN QUERY PLAN SELECT room_code, card_id, card_name, joined_at, ended_at, report_until FROM member_recent_rooms WHERE member_id = ? AND (report_until IS NULL OR report_until > ?) ORDER BY joined_at DESC, room_code ASC LIMIT 20", ["m1", 1000]],
+      ["recentRoomPeers", "EXPLAIN QUERY PLAN SELECT room_code, report_token, room_nickname, room_avatar, joined_at FROM member_recent_rooms WHERE room_code IN (SELECT value FROM json_each(?1)) AND member_id <> ?2 AND report_until > ?3 AND report_token <> ''", ['["ROOM111111"]', "m1", 1000]],
+      ["recentRoomReportToken", "EXPLAIN QUERY PLAN SELECT member_id, room_member_id FROM member_recent_rooms WHERE room_code = ?1 AND report_token = ?2 AND report_until > ?3", ["ROOM111111", "rpt_0123456789abcdef", 1000]],
       ["purgeRecentRooms", "EXPLAIN QUERY PLAN DELETE FROM member_recent_rooms WHERE report_until IS NOT NULL AND report_until <= ?", [1000]],
     ] as const;
 
@@ -581,6 +591,173 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
       const plan = results.map((r) => r.detail).join(" | ");
       expect(plan, `${name} must use index SEARCH, got: ${plan}`).toContain("SEARCH");
       expect(plan, `${name} must NOT full-table SCAN, got: ${plan}`).not.toMatch(/\bSCAN\s+(room_report_groups|room_reports|room_report_evidence|room_report_alerts|member_recent_rooms)\b/);
+      expect(plan, `${name} must NOT use TEMP B-TREE, got: ${plan}`).not.toContain("TEMP B-TREE");
     }
+  });
+
+  it("returns per-room opaque peers on /v1/me/recent-rooms (rejects cross-room/expired tokens), cardName on /v1/me/room-reports, and oldest normal report on 409 snippet limit", async () => {
+    const aliceId = await makeMember(61001);
+    const bobId = await makeMember(61002);
+    const carolId = await makeMember(61003);
+    const bobHandle = (await env.DB.prepare("SELECT handle FROM members WHERE id = ?").bind(bobId).first<{ handle: string }>())!.handle;
+    const now = Date.now();
+
+    // Seed Room A (active) & Room B (active) with the same people -> per-room tokens MUST differ!
+    await recordMemberRoomParticipation(env.DB, {
+      memberId: aliceId, roomCode: "ROOMPR0001", cardId: 100001, cardName: "狼人殺六人局",
+      roomMemberId: "m_alice_a", nickname: "AliceA", avatarUrl: "https://cdn.test/a1.png", now: now - 5000, reportUntil: now + 3600_000,
+    });
+    const bobTokA = (await recordMemberRoomParticipation(env.DB, {
+      memberId: bobId, roomCode: "ROOMPR0001", cardId: 100001, cardName: "狼人殺六人局",
+      roomMemberId: "m_bob_a", nickname: "狼人面具", avatarUrl: "https://cdn.test/wolf.png", now: now - 4000, reportUntil: now + 3600_000,
+    })).reportTarget;
+    const carolTokA = (await recordMemberRoomParticipation(env.DB, {
+      memberId: carolId, roomCode: "ROOMPR0001", cardId: 100001, cardName: "狼人殺六人局",
+      roomMemberId: "m_carol_a", nickname: "女巫面具", avatarUrl: "https://cdn.test/witch.png", now: now - 3000, reportUntil: now + 3600_000,
+    })).reportTarget;
+
+    await recordMemberRoomParticipation(env.DB, {
+      memberId: aliceId, roomCode: "ROOMPR0002", cardId: 100002, cardName: "茶會聊天室",
+      roomMemberId: "m_alice_b", nickname: "AliceB", avatarUrl: "", now: now - 2000, reportUntil: now + 3600_000,
+    });
+    const bobTokB = (await recordMemberRoomParticipation(env.DB, {
+      memberId: bobId, roomCode: "ROOMPR0002", cardId: 100002, cardName: "茶會聊天室",
+      roomMemberId: "m_bob_b", nickname: "茶會阿明", avatarUrl: "https://cdn.test/tea.png", now: now - 1000, reportUntil: now + 3600_000,
+    })).reportTarget;
+
+    // Different rooms MUST produce distinct opaque tokens for the same person!
+    expect(bobTokA).toMatch(/^rpt_[a-f0-9]{32}$/);
+    expect(bobTokB).toMatch(/^rpt_[a-f0-9]{32}$/);
+    expect(bobTokA).not.toBe(bobTokB);
+
+    // GET /v1/me/recent-rooms returns deterministic join-ordered peers, excludes self, and leaks ZERO handles/memberIds/roomMemberIds!
+    const recentRes = await call("/v1/me/recent-rooms", { token: "alice" });
+    expect(recentRes.status).toBe(200);
+    const recentText = await recentRes.text();
+    expect(recentText).not.toContain(bobId);
+    expect(recentText).not.toContain(carolId);
+    expect(recentText).not.toContain(aliceId);
+    expect(recentText).not.toContain(bobHandle);
+    expect(recentText).not.toContain("m_bob_a");
+    const recentJson = JSON.parse(recentText) as {
+      items: Array<{ roomCode: string; cardName: string; peers: Array<{ reportTarget: string; nickname: string; avatarUrl: string }> }>;
+    };
+    const roomA = recentJson.items.find((x) => x.roomCode === "ROOMPR0001")!;
+    const roomB = recentJson.items.find((x) => x.roomCode === "ROOMPR0002")!;
+    expect(roomA.peers).toEqual([
+      { reportTarget: bobTokA, nickname: "狼人面具", avatarUrl: "https://cdn.test/wolf.png" },
+      { reportTarget: carolTokA, nickname: "女巫面具", avatarUrl: "https://cdn.test/witch.png" },
+    ]);
+    expect(roomB.peers).toEqual([
+      { reportTarget: bobTokB, nickname: "茶會阿明", avatarUrl: "https://cdn.test/tea.png" },
+    ]);
+
+    // Cross-room token abuse: submitting Room B's reportTarget against Room A MUST be rejected with 404!
+    let receivedBridgeTarget = "";
+    const inspectingBridge: RoomReportBridge = {
+      async extractEvidence(req) {
+        receivedBridgeTarget = req.targetMemberId;
+        return makeBridge(bobId, { participants: new Set([aliceId, bobId, carolId]) }).extractEvidence({
+          ...req,
+          targetMemberId: req.targetMemberId === "m_bob_a" ? "m_bob" : req.targetMemberId,
+        });
+      },
+    };
+    const crossRoom = await call("/v1/rooms/ROOMPR0001/reports", {
+      method: "POST", token: "alice",
+      body: { reportTarget: bobTokB, reason: "abuse", operationId: crypto.randomUUID() },
+      bridge: inspectingBridge,
+    });
+    expect(crossRoom.status).toBe(404);
+    expect(receivedBridgeTarget).toBe("");
+
+    // Using Room A's valid reportTarget succeeds and resolves server-side to m_bob_a!
+    const validReport = await call("/v1/rooms/ROOMPR0001/reports", {
+      method: "POST", token: "alice",
+      body: { reportTarget: bobTokA, reason: "abuse", operationId: crypto.randomUUID() },
+      bridge: inspectingBridge,
+    });
+    expect(validReport.status).toBe(201);
+    expect(receivedBridgeTarget).toBe("m_bob_a");
+
+    // GET /v1/me/room-reports returns cardName (from room snapshot AND fallback from cards table)!
+    await env.DB.prepare(
+      "INSERT INTO cards(id, provider, source_role_id, zone, author_num_id, author_name, names, summaries, registered_at, last_synced_at) VALUES (100555, 'arkolink', 'role-555', 'public', 1, 'Author', '{\"zh\":\"星辰物語\",\"en\":\"Star Tale\",\"ja\":\"星\",\"ko\":\"별\"}', '{\"zh\":\"s\",\"en\":\"s\",\"ja\":\"s\",\"ko\":\"s\"}', 1, 1)",
+    ).run();
+    const cardFallbackBridge: RoomReportBridge = {
+      async extractEvidence({ roomCode }) {
+        return {
+          ok: true,
+          evidence: {
+            roomCode,
+            targetAccountKey: bobId,
+            cardId: 100555,
+            cardVersion: "1",
+            restricted: false,
+            roomEndedAt: null,
+            retentionMs: 86_400_000,
+            messages: [{ seq: 2, at: 2, speakerRole: "target", asLead: false, text: "bad" }],
+          },
+        };
+      },
+    };
+    const cardFallbackRes = await call("/v1/rooms/ROOMCARD55/reports", {
+      method: "POST", token: "alice",
+      body: { targetMemberId: "m_bob", reason: "spam", operationId: crypto.randomUUID() },
+      bridge: cardFallbackBridge,
+    });
+    expect(cardFallbackRes.status).toBe(201);
+
+    const myReportsRes = await call("/v1/me/room-reports", { token: "alice" });
+    expect(myReportsRes.status).toBe(200);
+    const myReports = await myReportsRes.json() as { items: Array<{ cardName: string | null; reason: string }> };
+    expect(myReports.items.map((x) => x.cardName)).toEqual(["星辰物語", "狼人殺六人局"]);
+
+    // Expired token is rejected (404) AND excluded from /v1/me/recent-rooms peers!
+    await env.DB.prepare("UPDATE member_recent_rooms SET report_until = ? WHERE member_id = ? AND room_code = 'ROOMPR0001'")
+      .bind(now - 1000, bobId).run();
+    const expiredRes = await call("/v1/rooms/ROOMPR0001/reports", {
+      method: "POST", token: "alice",
+      body: { reportTarget: bobTokA, reason: "abuse", operationId: crypto.randomUUID() },
+      bridge: inspectingBridge,
+    });
+    expect(expiredRes.status).toBe(404);
+    const recentAfterExpiry = await (await call("/v1/me/recent-rooms", { token: "alice" })).json() as {
+      items: Array<{ roomCode: string; peers: Array<{ reportTarget: string }> }>;
+    };
+    expect(recentAfterExpiry.items.find((x) => x.roomCode === "ROOMPR0001")!.peers.map((p) => p.reportTarget)).toEqual([carolTokA]);
+
+    // 409 room_report_snippet_limit oldest MUST skip minor reports and return oldest replaceable normal report!
+    const minorFirst = await call("/v1/rooms/ROOMOLD001/reports", {
+      method: "POST", token: "alice",
+      body: { targetMemberId: "m_bob", anchorSeq: 11, reason: "minor", operationId: crypto.randomUUID() },
+      bridge: makeBridge(bobId, { participants: new Set([aliceId, bobId]) }),
+    });
+    expect(minorFirst.status).toBe(201);
+    const n1 = await (await call("/v1/rooms/ROOMOLD001/reports", {
+      method: "POST", token: "alice",
+      body: { targetMemberId: "m_bob", anchorSeq: 11, reason: "privacy", operationId: crypto.randomUUID() },
+      bridge: makeBridge(bobId, { participants: new Set([aliceId, bobId]) }),
+    })).json() as { id: string };
+    await call("/v1/rooms/ROOMOLD001/reports", {
+      method: "POST", token: "alice",
+      body: { targetMemberId: "m_bob", anchorSeq: 12, reason: "abuse", operationId: crypto.randomUUID() },
+      bridge: makeBridge(bobId, { participants: new Set([aliceId, bobId]) }),
+    });
+    await call("/v1/rooms/ROOMOLD001/reports", {
+      method: "POST", token: "alice",
+      body: { targetMemberId: "m_bob", anchorSeq: 14, reason: "spam", operationId: crypto.randomUUID() },
+      bridge: makeBridge(bobId, { participants: new Set([aliceId, bobId]) }),
+    });
+    const limitHit = await call("/v1/rooms/ROOMOLD001/reports", {
+      method: "POST", token: "alice",
+      body: { targetMemberId: "m_bob", anchorSeq: 15, reason: "abuse", operationId: crypto.randomUUID() },
+      bridge: makeBridge(bobId, { participants: new Set([aliceId, bobId]) }),
+    });
+    expect(limitHit.status).toBe(409);
+    expect(await limitHit.json()).toMatchObject({
+      error: "room_report_snippet_limit",
+      oldest: { id: n1.id, reason: "privacy" },
+    });
   });
 });

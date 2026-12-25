@@ -54,6 +54,7 @@ CREATE TABLE room_report_groups (
  target_member_id TEXT NOT NULL,
  target_account_class TEXT NOT NULL DEFAULT 'normal' CHECK(target_account_class IN ('normal','test')),
  card_id INTEGER,
+ card_name TEXT NOT NULL DEFAULT '',
  card_version TEXT NOT NULL DEFAULT '',
  restricted INTEGER NOT NULL DEFAULT 0 CHECK(restricted IN (0,1)),
  room_ended_at INTEGER,
@@ -182,6 +183,10 @@ CREATE TABLE member_recent_rooms (
  room_code TEXT NOT NULL,
  card_id INTEGER,
  card_name TEXT NOT NULL DEFAULT '',
+ room_member_id TEXT NOT NULL DEFAULT '',
+ report_token TEXT NOT NULL DEFAULT '',
+ room_nickname TEXT NOT NULL DEFAULT '',
+ room_avatar TEXT NOT NULL DEFAULT '',
  joined_at INTEGER NOT NULL,
  ended_at INTEGER,
  report_until INTEGER,
@@ -189,6 +194,7 @@ CREATE TABLE member_recent_rooms (
 );
 CREATE INDEX member_recent_rooms_recent ON member_recent_rooms(member_id, joined_at DESC, room_code);
 CREATE INDEX member_recent_rooms_room ON member_recent_rooms(room_code, member_id);
+CREATE UNIQUE INDEX member_recent_rooms_report_token ON member_recent_rooms(room_code, report_token) WHERE report_token <> '';
 CREATE INDEX member_recent_rooms_expire ON member_recent_rooms(report_until) WHERE report_until IS NOT NULL;
 
 -- Multiplayer master feature gate (default OFF until full room-service wiring & launch signoff).
