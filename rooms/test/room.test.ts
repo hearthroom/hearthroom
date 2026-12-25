@@ -97,6 +97,36 @@ it("移出人時通知不到下一間：這一間也不算移出，再按一次�
   expect([await b.preview(old), await b.preview(next)]).toEqual([null, null]);
 });
 
+it("沒有人動作時很少醒來：有人連著每小時最多 120 次，沒人連著就只等著結束", async () => {
+  const rooms = harness();
+  const people = ["A", "B", "C"].map((n) => rooms.person(n));
+  const { code } = await people[0].sdk.room.create({ capacity: 3 });
+  for (const p of people.slice(1)) await p.sdk.room.join({ code });
+  await rooms.settle();
+  // 照鬧鐘的時間一次一次往前撥，數一小時內響幾次；兩次之間至少隔多久也看，連續馬上再響就是空轉
+  const hour = async () => {
+    const end = Date.now() + 3_600_000;
+    const at: number[] = [];
+    for (;;) {
+      const next = await runInDurableObject(stubOf(code), (_o, state) => state.storage.getAlarm());
+      if (next === null || next > end || at.length > 500) return at;
+      at.push(next);
+      vi.setSystemTime(Math.max(next, Date.now()));
+      await runDurableObjectAlarm(stubOf(code));
+    }
+  };
+  const gaps = (at: number[]) => at.slice(1).map((t, i) => t - at[i]);
+  const idle = await hour();
+  expect(idle.length).toBeGreaterThan(100);
+  expect(idle.length).toBeLessThanOrEqual(125);
+  expect(Math.min(...gaps(idle).slice(5))).toBeGreaterThanOrEqual(30_000);
+  for (const p of people) p.disconnect();
+  await wait(50);
+  const empty = await hour();
+  expect(empty.length).toBeLessThanOrEqual(6);
+  expect(await people[0].preview(code)).toBe(null);
+}, 20_000);
+
 it("存不進去就整間重建：沒存成的內容不會留在記憶體裡，重建後還能用", async () => {
   const code = "CCCCCCCCCC";
   const who = { accountKey: "a", name: "A", avatarUrl: "" };
