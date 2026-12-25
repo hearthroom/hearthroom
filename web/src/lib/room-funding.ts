@@ -11,7 +11,7 @@ import { UPSTREAM_API } from "./config";
 /** 房間那一側給的：哪一間、支付狀態第幾版。每次重新連上都換一個新的物件。 */
 export interface RoomFundingLink { roomId: string; revision: number }
 
-/** 「由我支付」與「積分說明」是哪一版。改了那兩處的意思，要和計費伺服器一起換。 */
+/** 「由我支付」與「積分說明」是哪一版。改了面板或說明頁（RoomCreditsPage）的意思，要和計費伺服器一起換。 */
 export const FUNDING_TERMS = "2026-12-26";
 export type FundingAi = "ready" | "needs_payer" | "payer_short" | "card_unavailable" | "off";
 export interface FundingPayer { memberId: string; isSelf: boolean }

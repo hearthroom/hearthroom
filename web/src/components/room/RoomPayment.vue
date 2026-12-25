@@ -4,8 +4,8 @@ import RoomRow from "./RoomRow.vue";
 import { monthDayTime, whole } from "@/lib/format";
 import type { FundingState } from "@/lib/room-funding";
 
-defineProps<{ mine: NonNullable<FundingState["mine"]>; busy: boolean }>();
-const emit = defineEmits<{ stop: []; limit: []; about: [] }>();
+defineProps<{ mine: NonNullable<FundingState["mine"]>; busy: boolean; aboutHref: string }>();
+const emit = defineEmits<{ stop: []; limit: [] }>();
 </script>
 
 <template>
@@ -15,7 +15,7 @@ const emit = defineEmits<{ stop: []; limit: []; about: [] }>();
   </dl>
   <div class="payment__more">
     <RoomRow action :title="$t('rooms.pay.limit')" :note="mine.creditLimit === null ? $t('rooms.pay.limitNone') : $t('rooms.pay.credits', { n: whole(mine.creditLimit) })" data-testid="payment-limit" @click="emit('limit')" />
-    <RoomRow action :title="$t('rooms.pay.about')" data-testid="payment-about" @click="emit('about')" />
+    <RoomRow :to="aboutHref" :title="$t('rooms.pay.about')" data-testid="payment-about" />
   </div>
   <div class="modal__actions">
     <button type="button" class="btn" :disabled="busy" data-testid="payment-stop" @click="emit('stop')">{{ $t("rooms.pay.stop") }}</button>

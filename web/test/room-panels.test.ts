@@ -704,12 +704,16 @@ describe("AI 積分", () => {
     expect(byId("payment-limit")!.textContent).toContain("未設定");
   });
 
-  it("積分說明有四句，包含整理前面的內容也會計入", async () => {
+  it("按下由我支付之前與支付中，都能另開分頁看積分說明，不離開房間", async () => {
     const { panels } = await start(mineNow());
     panels.value.open("payment"); await flush();
-    await click("payment-about");
-    expect(byId("pay-about")!.querySelectorAll("li")).toHaveLength(4);
-    expect(byId("pay-about")!.textContent).toContain("整理前面的內容也會計入。");
+    const link = byId("payment-about") as HTMLAnchorElement;
+    expect(new URL(link.href).pathname).toBe("/room-credits");
+    expect(link.target).toBe("_blank");
+    app!.unmount(); document.body.innerHTML = "";
+    const next = await start(none);
+    next.panels.value.open("payment"); await flush();
+    expect(new URL((byId("pay-about") as HTMLAnchorElement).href).pathname).toBe("/room-credits");
   });
 
   it("上限不夠下一則：本人看到調整上限；還是不夠會再說一次", async () => {
