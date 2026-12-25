@@ -1,5 +1,6 @@
 import { stageSite } from "@stage-site";
 import { previousProviderNamespace } from './provider-compatibility';
+import { clearUnsentSaves } from './save-replay';
 
 /**
  * 舞台存在瀏覽器裡、跟帳號有關的資料：作者規則的定稿快取（IndexedDB，內容是聊天原文與套完的 HTML）。
@@ -49,6 +50,7 @@ export async function clearStageStorage(timeoutMs = 2000): Promise<void> {
     }
     for (const key of keys) localStorage.removeItem(key);
   } catch { /* Storage can be unavailable. */ }
+  try { clearUnsentSaves(localStorage); } catch { /* Storage can be unavailable. */ }
   try { sessionStorage.removeItem("moonstage-composer-draft"); } catch { /* Storage can be unavailable. */ }
   const work = Promise.allSettled([
     ...Array.from(hooks, (fn) => Promise.resolve().then(fn)),

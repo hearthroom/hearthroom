@@ -1,6 +1,6 @@
 /** 離頁沒送完的存檔：頁面怎麼記、什麼時候送（docs：D-20261223-34）。伺服器的判斷在 test/save-replay.test.ts。 */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearUnsentSaves, createSaveReplay, type Replayed, type ReplayItem } from "../src/lib/save-replay";
+import { clearUnsentSaves, createSaveReplay, type Locks, type Replayed, type ReplayItem } from "../src/lib/save-replay";
 
 const base = { owner: "aaaaaaaaaaaaaaaa", card: "card:7" };
 class Disk {
@@ -26,7 +26,7 @@ function browserLocks() {
       const mine = before.then(() => { if (options.signal?.aborted) return; given = true; return Promise.race([work(), closed]); });
       tails.set(name, mine.catch(() => {}));
       return Promise.race([mine, aborted]);
-    }) as unknown as LockManager["request"];
+    }) as unknown as Locks["request"];
     return { request, close };
   };
 }

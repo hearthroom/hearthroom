@@ -5,7 +5,7 @@
  */
 import { env } from "cloudflare:test";
 import { beforeEach, expect, it } from "vitest";
-import { createSaveReplay, type ReplayItem as PageItem } from "../web/src/lib/save-replay";
+import { createSaveReplay, type Locks, type ReplayItem as PageItem } from "../web/src/lib/save-replay";
 import { replayBase, replaySaves } from "../src/save-replay";
 import { checkedSave, putSave, removeSave, saveSnapshot } from "../src/saves";
 import { resetDb } from "./helpers";
@@ -34,7 +34,7 @@ async function round(seed: number, broken: Break, stat: Record<string, number>):
       const out = (b ?? a)();
       if (b) try { return await out; } finally { held.delete(name); }
       return out;
-    }) as unknown as LockManager["request"];
+    }) as unknown as Locks["request"];
     const sends: { items: PageItem[]; keepalive: boolean }[] = [];
     const pack = async (items: PageItem[]) => {
       const before = await now();

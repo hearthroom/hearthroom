@@ -1,3 +1,4 @@
+import type { Replayed, ReplayBase, ReplayItem } from "./save-replay";
 import {formatReviewLength} from './review-length';
 import type {ReviewLength, ReviewLengthStatus} from '../../../shared/review-length';
 import {parseUpdateIntent,type UpdateIntent} from '../../../shared/card-update';
@@ -1231,14 +1232,29 @@ export async function updateSiteSettings(input: { showNsfw?: boolean; birthdate?
  * 沙箱卡的存檔（舞台代作者腳本讀寫）：每個成員每張卡最多 10 個 key、所有 key 合計 1 MB（單一 key 可以用滿）。
  * 錯誤碼 key_invalid／value_too_large／saves_full 由舞台那側翻成 sdk 的 INVALID_ARGS。
  */
-export interface CardSaves { saves: Record<string, unknown>; versions: Record<string, string> | null }
+export interface CardSaves { saves: Record<string, unknown>; versions: Record<string, string> | null; replay?: ReplayBase }
 
 /** versions 是 null：網站沒有附每一格的版本，這次不能附條件存檔。fresh：寫入結果不明時的重讀，一定是最新的，也一定附版本。 */
 export async function fetchCardSaves(roleId: string, token: string, provider: ProviderId = currentProvider(), fresh = false): Promise<CardSaves> {
   const body = await json<Partial<CardSaves>>(
     await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves${fresh ? "?fresh=1" : ""}`, { headers: { ...from(), "X-Provider": provider, ...authHeaders(token) } }),
   );
-  return { saves: body.saves ?? {}, versions: body.versions ?? null };
+  // replay 是網站自己補送離頁沒送完的存檔用的（save-replay.ts），不交給卡片
+  return { saves: body.saves ?? {}, versions: body.versions ?? null, ...(body.replay ? { replay: body.replay } : {}) };
+}
+
+/** 離頁沒送完的存檔整包補送。keepalive：離開的當下送，關頁之後瀏覽器仍會送完。 */
+export async function replayCardSaves(roleId: string, items: ReplayItem[], keepalive: boolean, token: string, provider: ProviderId = currentProvider()): Promise<Replayed> {
+  const body = await json<Partial<Replayed>>(
+    await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves/replay`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...from(), "X-Provider": provider, "X-Device-Token": deviceToken(), ...authHeaders(token) },
+      body: JSON.stringify({ items }),
+      keepalive,
+    }),
+  );
+  if (!body.result || !body.saves || !body.versions) throw new Error("unexpected replay response");
+  return body as Replayed;
 }
 
 /**
@@ -1270,12 +1286,13 @@ export async function fetchSandboxSources(roleId: string, token: string, provide
   return Array.isArray(body.roleIds) ? body.roleIds.filter((v): v is string => typeof v === "string") : [];
 }
 
-export async function putCardSave(roleId: string, key: string, value: unknown, token: string, provider: ProviderId = currentProvider()): Promise<void> {
+/** rev：這一筆的版本，由頁面產生；補送時才認得它寫成了沒有。沒給就由網站產生。 */
+export async function putCardSave(roleId: string, key: string, value: unknown, token: string, provider: ProviderId = currentProvider(), rev?: string): Promise<void> {
   await json(
     await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves/${encodeURIComponent(key)}`, {
       method: "PUT",
       headers: { "Content-Type": "application/json", ...from(), "X-Provider": provider, "X-Device-Token": deviceToken(), ...authHeaders(token) },
-      body: JSON.stringify({ value }),
+      body: JSON.stringify({ value, rev }),
     }),
   );
 }

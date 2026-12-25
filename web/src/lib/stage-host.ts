@@ -2,7 +2,7 @@ import { API_PROXY_PREFIX } from '../../../shared/api-proxy';
 import { chatDraftRestoreReason } from "../../../shared/chat-draft-restore";
 import { stageWayBack } from "../../../shared/stage-way-back";
 import { siteRootOf } from '../../../shared/site-hosts';
-import { track, trackMissingReplyBody } from "./track";
+import { track, track as reportEvent, trackMissingReplyBody } from "./track";
 import { deviceToken } from "./reward-device";
 /**
  * 舞台（Moonstage）的宿主接線。
@@ -23,7 +23,8 @@ import { recordConversation } from '@/lib/library';
 import { DEFAULT_PROVIDER, apiBaseOf, can, currentProvider, type ProviderId } from '@/lib/provider';
 import type { Me } from '@/lib/api';
 import { UPSTREAM_API } from "@/lib/config";
-import { deleteCardSave, fetchCardSaves, fetchSandboxSources, putCardSave, writeCardSaveChecked } from "@/lib/api";
+import { deleteCardSave, fetchCardSaves, fetchSandboxSources, putCardSave, replayCardSaves, writeCardSaveChecked } from "@/lib/api";
+import { createSaveReplay, type SaveReplay } from "@/lib/save-replay";
 import { confirmDialog } from "@/lib/confirm";
 import { askAdult } from "@/lib/adult-ask";
 import { useAppearance } from "@/lib/appearance";
@@ -155,6 +156,8 @@ function movedOrigins(provider: ProviderId, card: string): Set<string> {
   } catch { return new Set(); }
 }
 
+const safeLocalStorage = (): Storage | null => { try { return globalThis.localStorage ?? null; } catch { return null; } };
+
 /**
  * 新版沙箱卡的殼在哪裡。正式站每張卡一個子網域 `c<卡號>.hearthroom.club`（Worker 出殼頁、補 CSP）：
  * 草稿試玩、審核與各公開版共用，過審換版不換網址，作者存在 localStorage 的東西才留得住。
@@ -170,9 +173,11 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
   const root = siteRootOf(hostname);
   const production = !!root;
   const token = () => session.accessToken();
+  let lastToken: string | null = null;
   const withToken = async <T>(fn: (t: string) => Promise<T>): Promise<T> => {
     const t = await token();
     if (!t) throw new Error("not signed in");
+    lastToken = t;
     return fn(t);
   };
   // 進頁只讀一次存檔，讀不到的話這張卡整場都不能存檔：站方暫時答不出來（5xx）就再試兩次。
@@ -203,14 +208,43 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
     write.then(done, done);
     return write;
   };
+  const sayIfSlow = async <T>(work: Promise<T>): Promise<T> => {
+    let close = () => {};
+    const slow = setTimeout(() => { close = pushStageToast(i18n.global.t('play.readingSave'), 'info', 5000); }, 1000);
+    try { return await work; } finally { clearTimeout(slow); close(); }
+  };
   const written = async (roleId: string): Promise<void> => {
     const sent = writing.get(roleId);
     if (!sent) return;
-    let close = () => {};
-    const slow = setTimeout(() => { close = pushStageToast(i18n.global.t('play.readingSave'), 'info', 5000); }, 1000);
     let limit: ReturnType<typeof setTimeout> | undefined;
-    await Promise.race([Promise.allSettled([...sent]), new Promise((done) => { limit = setTimeout(done, 4000); })]);
-    clearTimeout(slow); clearTimeout(limit); close();
+    await sayIfSlow(Promise.race([Promise.allSettled([...sent]), new Promise((done) => { limit = setTimeout(done, 4000); })]));
+    clearTimeout(limit);
+  };
+  // 離頁沒送完的存檔，下次打開時補（save-replay.ts）。遊客與審核沒有存檔，不建。
+  const replay: SaveReplay | null = guest || review ? null : createSaveReplay({
+    storage: safeLocalStorage(),
+    locks: globalThis.navigator?.locks ?? null,
+    // 離開的當下沒有時間再要憑證，用上一次的
+    send: (roleId, items, keepalive) => keepalive
+      ? (lastToken ? replayCardSaves(roleId, items, true, lastToken, provider) : Promise.reject(new Error("not signed in")))
+      : withToken((t) => replayCardSaves(roleId, items, false, t, provider)),
+    reread: (roleId) => withToken(async (t) => {
+      const { saves, versions } = await fetchCardSaves(roleId, t, provider, true);
+      if (!versions) throw new Error("saves came without versions");
+      return { saves, versions };
+    }),
+    dropped: () => reportEvent("card_save_replay", { detail: "dropped" }),
+  });
+  if (replay) {
+    window.addEventListener("pagehide", () => replay.leave());
+    onStageSignOut(() => { lastToken = null; replay.forget(); });
+  }
+  const plainWrite = <T>(roleId: string, key: string, change: { value: unknown } | { remove: true }, send: (t: string, rev?: string) => Promise<T>): Promise<T> => {
+    invalidate();
+    const noted = replay?.write(roleId, key, change);
+    const write = withToken((t) => send(t, noted?.rev));
+    if (noted) write.then(() => noted.done(), (e) => noted.done(e ?? new Error("failed")));
+    return track(roleId, write);
   };
   // 玩過哪些舊版本，掛殼時才問會讓卡片多等一趟；這個瀏覽器搬過這張卡就知道它是沙箱卡，跟存檔一起先問。
   // 沒搬過的不先問：一般卡用不到，不替它們多一次查詢。同一份只用一次，重新掛殼會重問。
@@ -262,7 +296,7 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
     const first = entry && entry.roleId === roleId && entry.token === t && Date.now() - entry.started < 30_000
       ? entry.value : fetchCardSaves(roleId, t, provider);
     return retrySavesRead(first, () => fetchCardSaves(roleId, t, provider));
-  }));
+  })).then((read) => replay ? sayIfSlow(replay.opened(roleId, read)) : read);
   const reviewSaves=new Map<string,Record<string,unknown>>();
   return {
     prefetch: review ? async (_roleId:string)=>{} : prefetch,
@@ -309,8 +343,8 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
       remove: async (_roleId: string, _key: string) => {},
     } : {
       load: async (roleId: string) => (await readSaves(roleId)).saves,
-      set: (roleId: string, key: string, value: unknown) => { invalidate(); return track(roleId, withToken((t) => putCardSave(roleId, key, value, t, provider))); },
-      remove: (roleId: string, key: string) => { invalidate(); return track(roleId, withToken((t) => deleteCardSave(roleId, key, t, provider))); },
+      set: (roleId: string, key: string, value: unknown) => plainWrite(roleId, key, { value }, (t, rev) => putCardSave(roleId, key, value, t, provider, rev)),
+      remove: (roleId: string, key: string) => plainWrite(roleId, key, { remove: true }, (t) => deleteCardSave(roleId, key, t, provider)),
       // 附版本的存檔：平台上那一格不是卡片看過的那一版就不寫（舞台的 versioned-saves 決定怎麼送）
       versions: {
         open: readSaves,
@@ -322,7 +356,10 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
         }),
         write: (roleId: string, key: string, change: Parameters<typeof writeCardSaveChecked>[2], wanted: (string | null)[], options?: { keepalive?: boolean }) => {
           invalidate();
-          return withToken((t) => writeCardSaveChecked(roleId, key, change, wanted, !!options?.keepalive, t, provider));
+          replay?.versioned(roleId, key);
+          const write = withToken((t) => writeCardSaveChecked(roleId, key, change, wanted, !!options?.keepalive, t, provider));
+          write.then(({ versions }) => replay?.versioned(roleId, key, versions[key] ?? null), () => {});
+          return write;
         },
       },
     },

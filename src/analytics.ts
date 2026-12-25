@@ -219,6 +219,8 @@ export const BEACON_EVENTS = new Set([
   "chat_draft_restored",
   // 遊玩畫布：玩家用返回關掉卡片的全螢幕（detail 是誰給回去的入口 card／platform／none）。不帶卡、對話或帳號
   "stage_left_full",
+  // 離頁沒送完的卡片存檔補了三次都沒有結果，丟掉了（detail 是 dropped）。補成、不符、放不下由服務端記（card_save 的 replay_*）
+  "card_save_replay",
   // 線路（換網域）：慢的時候的提示卡（detail 是 shown／switch／all／dismissed）、線路清單（opened／switched／failed）、
   // 換手過場頁（arrived／issue_failed／complete_failed）。subject 只放線路編號 1–4，不放任何帳號或網址
   "routes_prompt", "routes_dialog", "routes_handoff",
@@ -258,6 +260,8 @@ export const BEACON_DETAILS = new Set([
   "switch", "all", "opened", "switched", "failed", "arrived", "issue_failed", "complete_failed",
   // 卡內分享情境：情境碼送到卡片、格式不對沒送、平台開關關著沒送
   "delivered", "invalid", "disabled",
+  // 離頁補送試了幾次都不成
+  "dropped",
   // 介紹頁的行動鈕與閱讀訊號（清單在 shared/landing-events.ts）
   ...LANDING_CTA, ...LANDING_SIGNALS,
 ]);
