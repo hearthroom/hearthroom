@@ -58,7 +58,7 @@ it("打開：寫入帶著自己的版本，離開時整包送一次；重開先�
   leave();
   const put = s.calls[1], pack = s.calls[2];
   expect(put.body).toEqual({ value: 2, rev: expect.stringMatching(/^[0-9a-f-]{36}$/) });
-  expect(pack).toEqual({ call: "POST /r1/saves/replay", body: { items: [{ key: "a", accept: ["v1"], value: 2, rev: put.body.rev }] }, keepalive: true });
+  expect(pack).toEqual({ call: "POST /r1/saves/replay", body: { owner: "aaaaaaaaaaaaaaaa", items: [{ key: "a", accept: ["v1"], value: 2, rev: put.body.rev }] }, keepalive: true });
   expect(kept()).toHaveLength(1);
 
   release.forEach((done) => done()); // 頁面不見了

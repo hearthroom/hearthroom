@@ -38,11 +38,14 @@ export function parseReplay(raw: unknown): ReplayItem[] {
   });
 }
 
-/** 頁面用來分辨「同一位玩家的同一張卡」：card 是存檔實際落在哪一份，過審換版也不變；owner 不透明，換帳號就不同。 */
-export async function replayBase(memberId: string, card: string, versions: Record<string, string>) {
+/** 頁面用來分辨「同一位玩家」的代號：不透明，換帳號就不同。 */
+export async function replayOwner(memberId: string): Promise<string> {
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`save-replay:${memberId}`)));
-  return { owner: Array.from(digest.slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join(""), card, versions };
+  return Array.from(digest.slice(0, 8), (b) => b.toString(16).padStart(2, "0")).join("");
 }
+
+/** card 是存檔實際落在哪一份，過審換版也不變。 */
+export const replayBase = async (memberId: string, card: string, versions: Record<string, string>) => ({ owner: await replayOwner(memberId), card, versions });
 
 export async function replaySaves(db: D1Database, memberId: string, roleId: string, items: ReplayItem[], now: number): Promise<ReplayResult> {
   const scope = await saveScope(db, roleId);

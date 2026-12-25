@@ -1244,13 +1244,13 @@ export async function fetchCardSaves(roleId: string, token: string, provider: Pr
 }
 
 /** 離頁沒送完的存檔整包補送。keepalive：離開的當下送，關頁之後瀏覽器仍會送完。 */
-export async function replayCardSaves(roleId: string, items: ReplayItem[], keepalive: boolean, token: string, provider: ProviderId = currentProvider()): Promise<Replayed> {
+export async function replayCardSaves(roleId: string, pack: { owner: string; items: ReplayItem[] }, how: { keepalive?: boolean; signal?: AbortSignal }, token: string, provider: ProviderId = currentProvider()): Promise<Replayed> {
   const body = await json<Partial<Replayed>>(
     await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves/replay`, {
       method: "POST",
       headers: { "Content-Type": "application/json", ...from(), "X-Provider": provider, "X-Device-Token": deviceToken(), ...authHeaders(token) },
-      body: JSON.stringify({ items }),
-      keepalive,
+      body: JSON.stringify(pack),
+      ...how,
     }),
   );
   if (!body.result || !body.saves || !body.versions) throw new Error("unexpected replay response");

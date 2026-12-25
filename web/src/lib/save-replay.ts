@@ -5,6 +5,9 @@
  * 離開的當下整包送一次，同一位玩家下次在這個瀏覽器打開這張卡、把存檔交給卡片之前再送一次。伺服器核對每一格的版本，
  * 有一格別處存過就整包放棄。
  *
+ * 留下不只一份時新的先補：它們多半從同一版開始，先到的會讓後到的被判成別處存過。
+ * 補不成而玩家接著往下存，之前那幾份就作廢：核對只看包裡的格子，之後才補會把舊的一格插進新的進度。
+ *
  * - 一個頁面一份紀錄，不合併：兩個分頁共用一份會互相蓋掉。
  * - 頁面開著時握著一把鎖，別的頁面拿不到就不碰它的紀錄。分頁被直接殺掉時瀏覽器會放開鎖，所以不靠離頁通知。
  * - 伺服器說這張卡是誰的哪一張（owner、card），同時也是開關：沒有附就不記也不補。
@@ -20,12 +23,13 @@ export interface Replayed { result: "stored" | "same" | "outdated" | "full"; sav
 /** navigator.locks 用得到的那一點。 */
 export interface Locks {
   request<T>(name: string, work: () => Promise<T>): Promise<T>;
-  request<T>(name: string, options: { signal: AbortSignal }, work: () => Promise<T>): Promise<T>;
+  request<T>(name: string, options: { signal: AbortSignal } | { ifAvailable: true }, work: (lock: unknown) => Promise<T>): Promise<T>;
 }
 export interface SaveReplayDeps {
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem" | "key" | "length"> | null;
   locks: Locks | null;
-  send(roleId: string, items: ReplayItem[], keepalive: boolean): Promise<Replayed>;
+  /** owner 要跟著送：登入的人在這段時間可能換過，網站認出不是同一位就拒絕（409）。 */
+  send(roleId: string, pack: { owner: string; items: ReplayItem[] }, how: { keepalive: true } | { signal: AbortSignal }): Promise<Replayed>;
   /** 補送沒有結果時重讀：可能其實寫成了。 */
   reread(roleId: string): Promise<{ saves: Record<string, unknown>; versions: Record<string, string> }>;
   /** 試了幾次都不成，丟掉了。 */
@@ -38,9 +42,10 @@ const PREFIX = "hearthroom.saves.unsent.";
 const LOCK = "hearthroom.saves.page.";
 const KEEP_MS = 7 * 24 * 60 * 60_000;
 const TRIES = 3;
-/** 補送最多等多久；不能因為它一直沒回應，卡片就打不開。 */
+/** 補送、與沒有結果時的重讀，各最多等多久；不能因為一直沒回應，卡片就打不開。 */
 const SEND_MS = 6_000;
-/** 重新整理時，上一頁的鎖可能晚一點才放開。 */
+const READ_MS = 3_000;
+/** 重新整理時，上一頁的鎖可能晚一點才放開。整次開卡只等這一回，其餘的當場看。 */
 const LOCK_MS = 1_000;
 /** 瀏覽器規定關頁後仍會送的請求合計不超過 64 KB；留一點給標頭與別的請求。 */
 const LEAVE_BYTES = 60 * 1024;
@@ -54,12 +59,15 @@ const LOST_MS = 3_000;
 interface Write { rev: Version; change: Change; state: "sent" | "ok" | "lost" | "refused" }
 /** 一格從「上次大家都有結果」到現在的寫入。base：開始之前可能是哪幾版。 */
 interface Cell { base: Version[]; writes: Write[] }
-interface Open { owner: string; card: string; roleId: string; known: Map<string, Version[]>; cells: Map<string, Cell> }
+/** passed：這次沒補成、那一頁也確定關了的紀錄。 */
+interface Open { owner: string; card: string; roleId: string; known: Map<string, Version[]>; cells: Map<string, Cell>; passed: string[] }
 interface Unsent { v: 1; at: number; tries: number; items: ReplayItem[] }
 
-const within = <T>(work: Promise<T>): Promise<T> => {
+/** 時間到就中斷，不讓它在卡片打開之後才寫成。 */
+const within = <T>(ms: number, work: (signal: AbortSignal) => Promise<T>): Promise<T> => {
+  const stop = new AbortController();
   let timer: ReturnType<typeof setTimeout> | undefined;
-  return Promise.race([work, new Promise<never>((_, no) => { timer = setTimeout(() => no(new Error("timed out")), SEND_MS); })]).finally(() => clearTimeout(timer));
+  return Promise.race([work(stop.signal), new Promise<never>((_, no) => { timer = setTimeout(() => { no(new Error("timed out")); stop.abort(); }, ms); })]).finally(() => clearTimeout(timer));
 };
 const uniq = <T>(list: T[]) => [...new Set(list)];
 const recent = (list: Version[]) => (list.length > MAX_ACCEPT ? [list[0], ...list.slice(1 - MAX_ACCEPT)] : list);
@@ -72,9 +80,22 @@ function keysOf(storage: SaveReplayDeps["storage"], prefix = PREFIX): string[] {
   return out;
 }
 
-/** 登出時清掉：沒確認的存檔內容不留給下一個用這個瀏覽器的人。 */
+const drop = (storage: SaveReplayDeps["storage"], key: string) => { try { storage!.removeItem(key); } catch { /* 下次再清 */ } };
+/** 過期或壞掉的當作沒有。 */
+function load(storage: SaveReplayDeps["storage"], key: string): Unsent | null {
+  try {
+    const one = JSON.parse(storage!.getItem(key) ?? "null") as Unsent | null;
+    return one?.v === 1 && Array.isArray(one.items) && Date.now() - one.at < KEEP_MS ? one : null;
+  } catch { return null; }
+}
+
+/** 登出時全部清掉：沒確認的存檔內容不留給下一個用這個瀏覽器的人。 */
 export function clearUnsentSaves(storage: SaveReplayDeps["storage"]): void {
-  for (const key of keysOf(storage)) try { storage!.removeItem(key); } catch { /* 清不掉的七天後不再使用 */ }
+  for (const key of keysOf(storage)) drop(storage, key);
+}
+/** 打開網站任何一頁都清過期的：不必等玩家再開那張卡，開關關掉之後也照清。 */
+export function clearExpiredSaves(storage: SaveReplayDeps["storage"]): void {
+  for (const key of keysOf(storage)) if (!load(storage, key)) drop(storage, key);
 }
 
 /** 這一格要補哪一筆：最後一筆沒被拒絕、也沒告訴卡片失敗的。比它更早的自己的寫入都認得，更晚的不認。 */
@@ -105,49 +126,65 @@ export function createSaveReplay({ storage, locks, send, reread, dropped, later 
     locks!.request(LOCK + page, () => { granted(); return new Promise<never>(() => {}); }).catch(failed);
   });
   const cardPrefix = (one: { owner: string; card: string }) => `${PREFIX}${one.owner}.${encodeURIComponent(one.card).replaceAll(".", "%2E")}.`;
-  const load = (key: string): Unsent | null => {
-    try {
-      const one = JSON.parse(storage!.getItem(key) ?? "null") as Unsent | null;
-      return one?.v === 1 && Array.isArray(one.items) && Date.now() - one.at < KEEP_MS ? one : null;
-    } catch { return null; }
-  };
-  const drop = (key: string) => { try { storage!.removeItem(key); } catch { /* 下次再清 */ } };
 
   const itemsOf = (one: Open) => [...one.cells].flatMap(([key, cell]) => itemOf(key, cell) ?? []);
   const keep = (one: Open) => {
     const key = cardPrefix(one) + page;
     const items = itemsOf(one);
-    if (!items.length) return drop(key);
+    if (!items.length) return drop(storage, key);
     // 放不下就整份不記：留著舊的那一份，補回來的會是更早的內容
-    try { storage!.setItem(key, JSON.stringify({ v: 1, at: Date.now(), tries: 0, items } satisfies Unsent)); } catch { drop(key); }
+    try { storage!.setItem(key, JSON.stringify({ v: 1, at: Date.now(), tries: 0, items } satisfies Unsent)); } catch { drop(storage, key); }
   };
 
   const newer = (before: OpenedSaves, now: { saves: Record<string, unknown>; versions: Record<string, string> }): OpenedSaves =>
     ({ saves: now.saves, versions: before.versions && now.versions, replay: { ...before.replay!, versions: now.versions } });
-  const again = (roleId: string, before: OpenedSaves) => within(reread(roleId)).then((now) => newer(before, now), () => before);
+  const again = (roleId: string, before: OpenedSaves) => within(READ_MS, () => reread(roleId)).then((now) => newer(before, now), () => before);
 
-  /** 補送別的頁面留下的紀錄。那一頁還開著就不碰。failed：這次補不成，紀錄留著下次再試。 */
-  const takeOver = async (roleId: string, key: string, saves: OpenedSaves): Promise<OpenedSaves & { failed?: boolean }> => {
+  /** 拿到那一頁的鎖才做：拿得到就是它已經不在了。wait：重新整理時等上一頁放開。 */
+  const ifClosed = async (key: string, wait: boolean, work: () => Promise<void>): Promise<boolean> => {
+    const name = LOCK + key.slice(key.lastIndexOf(".") + 1);
+    let closed = false;
+    const run = async () => { closed = true; await work(); };
+    if (!wait) { await locks!.request(name, { ifAvailable: true }, async (lock) => { if (lock) await run(); }); return closed; }
     const waiting = new AbortController();
     const limit = setTimeout(() => waiting.abort(), LOCK_MS);
-    try {
-      return await locks!.request(LOCK + key.slice(key.lastIndexOf(".") + 1), { signal: waiting.signal }, async () => {
-        clearTimeout(limit);
-        const one = load(key);
-        // 剛才還在：別的分頁先補了，這裡讀到的是補之前的
-        if (!one) { drop(key); return await again(roleId, saves); }
-        try {
-          const done = await within(send(roleId, one.items, false));
-          drop(key);
-          return newer(saves, done);
-        } catch {
-          if (one.tries + 1 >= TRIES) { drop(key); dropped?.(); }
-          else try { storage!.setItem(key, JSON.stringify({ ...one, tries: one.tries + 1 })); } catch { drop(key); }
-          return { ...await again(roleId, saves), failed: true };
-        }
-      });
-    } catch { return saves; } finally { clearTimeout(limit); }
+    try { await locks!.request(name, { signal: waiting.signal }, async () => { clearTimeout(limit); await run(); }); }
+    catch (error) { if (closed) throw error; } finally { clearTimeout(limit); }
+    return closed;
   };
+
+  /** 補送別的頁面留下的紀錄，新的先送。那一頁還開著就不碰。passed 是這次沒補成的。 */
+  const takeOver = async (roleId: string, read: OpenedSaves): Promise<{ now: OpenedSaves; passed: string[] }> => {
+    const { owner } = read.replay!;
+    const theirs = keysOf(storage, cardPrefix(read.replay!)).filter((key) => !key.endsWith(`.${page}`))
+      .map((key) => ({ key, at: load(storage, key)?.at ?? 0 })).sort((a, b) => b.at - a.at);
+    let now = read, wait = true;
+    const passed: string[] = [];
+    for (const { key } of theirs) {
+      const closed = await ifClosed(key, wait && !passed.length, async () => {
+        const one = load(storage, key);
+        // 剛才還在：別的分頁先補了，手上讀到的是補之前的
+        if (!one) { drop(storage, key); now = await again(roleId, now); return; }
+        // 一份補不成，其餘的多半也不成：留到下次，不讓卡片一直等
+        if (passed.length) { passed.push(key); return; }
+        try {
+          const done = await within(SEND_MS, (signal) => send(roleId, { owner, items: one.items }, { signal }));
+          drop(storage, key);
+          now = newer(now, done);
+        } catch (error) {
+          // 登入的人換過了：不是這位的存檔，丟掉
+          if ((error as { status?: unknown } | null)?.status === 409) drop(storage, key);
+          else if (one.tries + 1 >= TRIES) { drop(storage, key); dropped?.(); }
+          else { try { storage!.setItem(key, JSON.stringify({ ...one, tries: one.tries + 1 })); passed.push(key); } catch { drop(storage, key); } }
+          now = await again(roleId, now);
+        }
+      }).catch(() => false);
+      if (!closed) wait = false;
+    }
+    return { now, passed };
+  };
+  /** 玩家從沒補到的進度往下存了：之前沒補成的不能再補。 */
+  const moveOn = (one: Open) => { for (const key of one.passed.splice(0)) if (load(storage, key)) { drop(storage, key); dropped?.(); } };
 
   return {
     /** 讀到存檔之後、交給卡片之前。有要補的就先補，回補完的那一份。 */
@@ -156,15 +193,12 @@ export function createSaveReplay({ storage, locks, send, reread, dropped, later 
       if (!read.replay || !storage || !locks) return { saves: read.saves, versions: read.versions };
       const { owner, card } = read.replay;
       try { await hold(); } catch { return { saves: read.saves, versions: read.versions }; }
-      for (const key of keysOf(storage)) if (!key.startsWith(`${PREFIX}${owner}.`) || !load(key)) drop(key);
-      const theirs = keysOf(storage, cardPrefix({ owner, card })).filter((key) => !key.endsWith(`.${page}`))
-        .map((key) => ({ key, at: load(key)?.at ?? 0 })).sort((a, b) => a.at - b.at);
-      let now: OpenedSaves & { failed?: boolean } = read;
-      // 一份補不成，其餘的多半也不成：留到下次，不讓卡片一直等
-      for (const { key } of theirs) if (!now.failed) now = await takeOver(roleId, key, now);
+      for (const key of keysOf(storage)) if (!key.startsWith(`${PREFIX}${owner}.`) || !load(storage, key)) drop(storage, key);
+      const { now, passed } = await takeOver(roleId, read);
       const id = `${owner}.${card}`;
-      const one = byCard.get(id) ?? { owner, card, roleId, known: new Map(), cells: new Map() };
+      const one = byCard.get(id) ?? { owner, card, roleId, known: new Map(), cells: new Map(), passed: [] };
       one.roleId = roleId;
+      one.passed = passed;
       // 還有寫入在路上的那幾格，由那一串自己接著算
       one.known = new Map(Object.entries(now.replay!.versions).map(([key, version]) => [key, [version]]));
       byCard.set(id, one);
@@ -176,6 +210,7 @@ export function createSaveReplay({ storage, locks, send, reread, dropped, later 
     write(roleId: string, key: string, change: Change): { rev: string | undefined; done(error?: unknown): void } | null {
       const one = byRole.get(roleId);
       if (!one) return null;
+      moveOn(one);
       const rev = "remove" in change ? null : crypto.randomUUID();
       const cell = one.cells.get(key) ?? { base: one.known.get(key) ?? [null], writes: [] };
       const write: Write = { rev, change, state: "sent" };
@@ -206,6 +241,7 @@ export function createSaveReplay({ storage, locks, send, reread, dropped, later 
       const one = byRole.get(roleId);
       if (!one) return;
       if (answer !== undefined) { if (!one.cells.has(key)) one.known.set(key, [answer]); return; }
+      moveOn(one);
       if (one.cells.delete(key)) keep(one);
     },
 
@@ -220,7 +256,7 @@ export function createSaveReplay({ storage, locks, send, reread, dropped, later 
         if (!items.length) continue;
         left -= new TextEncoder().encode(JSON.stringify(items)).length;
         if (left < 0) return;
-        void send(one.roleId, items, true).catch(() => {});
+        void send(one.roleId, { owner: one.owner, items }, { keepalive: true }).catch(() => {});
       }
     },
   };

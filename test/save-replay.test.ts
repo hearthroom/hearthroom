@@ -7,7 +7,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { BEACON_DETAILS, BEACON_EVENTS } from "../src/analytics";
 import worker from "../src/index";
 import { upstream } from "../src/upstream";
-import { replaySaves, type ReplayItem } from "../src/save-replay";
+import { replayOwner, replaySaves, type ReplayItem } from "../src/save-replay";
 import { checkedSave, putSave, removeSave, saveSnapshot, type SaveVersion } from "../src/saves";
 import { bearer, envWithAssets, identities, resetDb } from "./helpers";
 
@@ -130,6 +130,17 @@ describe("網站路徑", () => {
     return { status: res.status, body: (await res.json()) as Record<string, any> };
   };
 
+  const me = async () => {
+    await call("GET", "");
+    return (await env.DB.prepare("SELECT member_id AS id FROM member_identities WHERE external_id = '10001'").first<{ id: string }>())!.id;
+  };
+
+  it("紀錄是別的帳號留下的：不寫，連格子空著也不寫", async () => {
+    const items = [{ key: "a", accept: [null], value: 1, rev: "page-made-version-1" }];
+    for (const owner of [await replayOwner("someone-else"), undefined, 5]) expect(await call("POST", "/replay", { owner, items })).toMatchObject({ status: 409, body: { error: "account_changed" } });
+    expect((await call("GET", "")).body.saves).toEqual({});
+  });
+
   it("開關關著：進頁的讀取跟以前一樣；打開才另外附上補送要用的版本，卡片看的 versions 照舊不附", async () => {
     await call("PUT", "/a", { value: 1, rev: "page-made-version-1" });
     expect((await call("GET", "", undefined, envWithAssets())).body).toEqual({ saves: { a: 1 } });
@@ -146,14 +157,14 @@ describe("網站路徑", () => {
 
   it("補成、不符、放不下：狀態碼與內容", async () => {
     await call("PUT", "/a", { value: 1, rev: "page-made-version-1" });
-    const ok = await call("POST", "/replay", { items: [{ key: "a", accept: ["page-made-version-1"], value: 2, rev: "page-made-version-2" }] });
+    const ok = await call("POST", "/replay", { owner: await replayOwner(await me()), items: [{ key: "a", accept: ["page-made-version-1"], value: 2, rev: "page-made-version-2" }] });
     expect(ok).toEqual({ status: 200, body: { result: "stored", saves: { a: 2 }, versions: { a: "page-made-version-2" } } });
-    const no = await call("POST", "/replay", { items: [{ key: "a", accept: ["page-made-version-1"], value: 3, rev: "page-made-version-3" }] });
+    const no = await call("POST", "/replay", { owner: await replayOwner(await me()), items: [{ key: "a", accept: ["page-made-version-1"], value: 3, rev: "page-made-version-3" }] });
     expect(no).toEqual({ status: 200, body: { result: "outdated", saves: { a: 2 }, versions: { a: "page-made-version-2" } } });
   });
 
   it("開關關掉之後仍收得下：已經開著的頁面還會送", async () => {
-    expect((await call("POST", "/replay", { items: [{ key: "a", accept: [null], value: 2, rev: "page-made-version-2" }] }, envWithAssets())).body.result).toBe("stored");
+    expect((await call("POST", "/replay", { owner: await replayOwner(await me()), items: [{ key: "a", accept: [null], value: 2, rev: "page-made-version-2" }] }, envWithAssets())).body.result).toBe("stored");
   });
 
   it("格式不對就不寫：沒有條件、同一格兩次、自己接自己、鍵名不合、太多格", async () => {
@@ -161,7 +172,7 @@ describe("網站路徑", () => {
     for (const items of [[], null, [{ ...good, accept: [] }], [{ ...good, accept: undefined }], [good, { ...good, rev: "page-made-version-2" }], [{ ...good, accept: ["page-made-version-1"] }],
       [{ ...good, key: "a:b" }], [{ ...good, rev: "short" }], [{ key: "a", accept: [null], rev: "page-made-version-1" }], [{ ...good, accept: Array(65).fill("page-made-version-0") }],
       Array.from({ length: 21 }, (_, i) => ({ ...good, key: `k${i}` }))]) {
-      expect((await call("POST", "/replay", { items })).status, JSON.stringify(items)?.slice(0, 80)).toBe(400);
+      expect((await call("POST", "/replay", { owner: await replayOwner(await me()), items })).status, JSON.stringify(items)?.slice(0, 80)).toBe(400);
     }
     expect((await now()).saves).toEqual({});
   });

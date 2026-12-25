@@ -193,7 +193,7 @@ import { EVENT_API, FEATURES, GAME_API, ROOM_API, ROOM_INVITE_PATH, carriesGameF
 import { gameSubmissionNotice, pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
 import { checkedSave, openSaves, parseSaveCondition, parseSaveRev, putSave, removeSave, sandboxSources, SAVE_MAX_VALUE_BYTES } from "./saves";
-import { parseReplay, replayBase, replaySaves } from "./save-replay";
+import { parseReplay, replayBase, replayOwner, replaySaves } from "./save-replay";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, requireCommentViewer, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
 import { livePost, publicPostById } from "./blog";
 import { reportComment } from "./comment-moderation";
@@ -2406,15 +2406,17 @@ app.post("/v1/me/cards/:roleId/saves/:key/checked", saveBodyLimit, async (c) => 
 });
 
 /**
- * 離頁沒送完的存檔整包補送（save-replay.ts）：{items: [{key, accept, value, rev} | {key, accept, remove: true}]}。
+ * 離頁沒送完的存檔整包補送（save-replay.ts）：{owner, items: [{key, accept, value, rev} | {key, accept, remove: true}]}。
+ * owner 是讀存檔時給的代號：另一個分頁換過帳號，這一頁留下的就不是現在這位的，不寫。
  * 四種結果都是 200 並帶回整份存檔；頁面拿它當進頁讀到的那一份。開關關掉之後仍收，已經開著的頁面還會送。
  */
 const replayBodyLimit = bodyLimit({ maxSize: SAVE_MAX_VALUE_BYTES + 64 * 1024, onError: (c) => c.json({ error: "value_too_large" }, 400) });
 app.post("/v1/me/cards/:roleId/saves/replay", replayBodyLimit, async (c) => {
   const member = await requireMember(c);
-  const body = (await c.req.json().catch(() => null)) as { items?: unknown } | null;
+  const body = (await c.req.json().catch(() => null)) as { owner?: unknown; items?: unknown } | null;
   const items = parseReplay(body?.items);
   const memberId = await saveMemberId(c.env.DB, member);
+  if (body?.owner !== await replayOwner(memberId)) throw new HttpError(409, "account_changed");
   await limitSaveWrites(c, memberId);
   const done = await replaySaves(c.env.DB, memberId, c.req.param("roleId"), items, Date.now());
   note(c, { event: "card_save", detail: `replay_${done.result}` });

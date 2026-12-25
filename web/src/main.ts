@@ -1,3 +1,4 @@
+import { clearExpiredSaves } from './lib/save-replay';
 import "./lib/community-return";
 import { currentProvider, providerFromAlias, setProvider } from "./lib/provider";
 import { useProviderUpstream } from "./lib/config";
@@ -82,5 +83,7 @@ void applyLocale(initialLocale).then(async () => {
   watch(() => maintenance.state.value.enabled, enabled => { if (!enabled) void startSite(); });
   maintenance.start();
 });
+// 不靠任何一張卡或開關：打開網站哪一頁都清掉過期的
+try { clearExpiredSaves(localStorage); } catch { /* 瀏覽器不給用儲存 */ }
 window.addEventListener('pagehide', () => maintenance.stop());
 window.addEventListener('pageshow', () => maintenance.start());

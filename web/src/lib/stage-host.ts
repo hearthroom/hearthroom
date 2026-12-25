@@ -225,9 +225,9 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
     storage: safeLocalStorage(),
     locks: globalThis.navigator?.locks ?? null,
     // 離開的當下沒有時間再要憑證，用上一次的
-    send: (roleId, items, keepalive) => keepalive
-      ? (lastToken ? replayCardSaves(roleId, items, true, lastToken, provider) : Promise.reject(new Error("not signed in")))
-      : withToken((t) => replayCardSaves(roleId, items, false, t, provider)),
+    send: (roleId, pack, how) => "keepalive" in how
+      ? (lastToken ? replayCardSaves(roleId, pack, how, lastToken, provider) : Promise.reject(new Error("not signed in")))
+      : withToken((t) => replayCardSaves(roleId, pack, how, t, provider)),
     reread: (roleId) => withToken(async (t) => {
       const { saves, versions } = await fetchCardSaves(roleId, t, provider, true);
       if (!versions) throw new Error("saves came without versions");

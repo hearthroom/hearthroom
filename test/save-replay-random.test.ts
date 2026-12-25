@@ -29,9 +29,9 @@ async function round(seed: number, broken: Break, stat: Record<string, number>):
   const tab = () => {
     const mine: string[] = [];
     const request = (async (name: string, a: any, b?: any) => {
-      if (held.has(name)) throw new DOMException("aborted", "AbortError"); // 那一頁還開著：等到時間到
+      if (held.has(name)) { if (a.ifAvailable) return b(null); throw new DOMException("aborted", "AbortError"); } // 那一頁還開著：等到時間到
       held.add(name); mine.push(name);
-      const out = (b ?? a)();
+      const out = (b ?? a)({});
       if (b) try { return await out; } finally { held.delete(name); }
       return out;
     }) as unknown as Locks["request"];
@@ -52,7 +52,7 @@ async function round(seed: number, broken: Break, stat: Record<string, number>):
       return done;
     };
     // 沒有答覆的失敗晚一點才算數：有時來得及，有時頁面先走了
-    const page = createSaveReplay({ storage, locks: { request }, later: (work) => { if (rnd(2)) work(); }, send: async (_role, items, keepalive) => { sends.push({ items, keepalive }); if (keepalive) throw new Error("left"); return pack(items); }, reread: () => now() });
+    const page = createSaveReplay({ storage, locks: { request }, later: (work) => { if (rnd(2)) work(); }, send: async (_role, { items }, how) => { const keepalive = "keepalive" in how; sends.push({ items, keepalive }); if (keepalive) throw new Error("left"); return pack(items); }, reread: () => now() });
     const open = async () => { const s = await now(); return page.opened(ROLE, { saves: s.saves, versions: null, replay: await replayBase(M, ROLE, s.versions) }); };
     return { page, open, sends, pack, close: () => { for (const name of mine) held.delete(name); } };
   };
@@ -107,6 +107,93 @@ async function round(seed: number, broken: Break, stat: Record<string, number>):
   if (!theirs.size) for (const key of KEYS) if (!loose.has(key) && again.saves[key] !== seen[key]) fail(`重開後 ${key} 是 ${again.saves[key]}，離開時是 ${seen[key]}`);
   return wrong;
 }
+
+/**
+ * 同一個瀏覽器一頁接一頁地玩，沒有別台：補送有時送不到，玩家就從手上的進度繼續。
+ * 重開時每一格都要是「最後往下存的那一頁」看過或寫過的值，不能插進更早那一頁的；補送送得到時，就是它離開時的樣子。
+ */
+async function chain(seed: number, stat: Record<string, number>, together = false): Promise<string | null> {
+  const r = random(seed), rnd = (n: number) => Math.floor(r() * n), M = `chain-${seed}`, log: string[] = [], disk = new Map<string, string>(), held = new Set<string>();
+  const now = () => saveSnapshot(env.DB, M, ROLE);
+  const storage = { get length() { return disk.size; }, key: (i: number) => [...disk.keys()][i] ?? null, getItem: (k: string) => disk.get(k) ?? null, setItem: (k: string, v: string) => void disk.set(k, v), removeItem: (k: string) => void disk.delete(k) };
+  let clock = 1_000, id = 0, at = Date.now() - 86_400_000;
+  const realNow = Date.now;
+  Date.now = () => ++at;
+  const page = async (down: boolean) => {
+    const mine: string[] = [];
+    const request = (async (name: string, a: any, b?: any) => {
+      if (held.has(name)) { if (a.ifAvailable) return b(null); throw new DOMException("aborted", "AbortError"); }
+      held.add(name); mine.push(name);
+      const out = (b ?? a)({});
+      if (b) try { return await out; } finally { held.delete(name); }
+      return out;
+    }) as unknown as Locks["request"];
+    const p = createSaveReplay({ storage, locks: { request }, later: (work) => work(), reread: () => now(), send: async (_role, { items }, how) => {
+      if (down || "keepalive" in how) { stat.down = (stat.down ?? 0) + 1; throw new Error("offline"); }
+      const done = await replaySaves(env.DB, M, ROLE, items, ++clock);
+      stat[done.result] = (stat[done.result] ?? 0) + 1;
+      return done;
+    } });
+    const s = await now(), read = await p.opened(ROLE, { saves: s.saves, versions: null, replay: await replayBase(M, ROLE, s.versions) });
+    const view = { ...read.saves } as Record<string, unknown>, seen = new Map(KEYS.map((k) => [k, new Set<unknown>([view[k]])]));
+    return { view, seen, wrote: false, close: () => { for (const name of mine) held.delete(name); }, async play(name: string, times = rnd(3)) {
+      for (let n = times; n > 0; n--) {
+        const key = KEYS[rnd(2)], value = `${name}${++id}`, sure = !together && !!rnd(2);
+        this.wrote = true; view[key] = value; seen.get(key)!.add(value);
+        const w = p.write(ROLE, key, { value })!;
+        if (sure) { await putSave(env.DB, M, ROLE, key, value, ++clock, w.rev); w.done(); }
+        log.push(`${name}存${key}${id}${sure ? "" : "沒送完"}`);
+      }
+    } };
+  };
+  try {
+    for (const key of KEYS) await putSave(env.DB, M, ROLE, key, "舊", ++clock);
+    if (together) {
+      // 兩頁同時開著，輪流存、都沒送完就關：後存的那一頁整份留下，先存的只有沒撞到同一格才補得進來
+      const two = [await page(false), await page(false)], keys = [new Set<string>(), new Set<string>()];
+      let later = 0;
+      for (let n = 2 + rnd(4); n > 0; n--) {
+        later = rnd(2);
+        const before = { ...two[later].view };
+        await two[later].play(`第${later}頁`, 1);
+        for (const key of KEYS) if (two[later].view[key] !== before[key]) keys[later].add(key);
+      }
+      for (const p of two) p.close();
+      const got = (await page(false)).view, clash = KEYS.some((key) => keys[0].has(key) && keys[1].has(key));
+      for (const key of KEYS) {
+        const want = keys[later].has(key) ? two[later].view[key] : !clash && keys[1 - later].has(key) ? two[1 - later].view[key] : "舊";
+        if (got[key] !== want) return `${seed}：${key} 是 ${got[key]}，應該是 ${want}｜${log.join(" ")}`;
+      }
+      return null;
+    }
+    let last: Awaited<ReturnType<typeof page>> | null = null;
+    for (let n = 0; n < 4; n++) {
+      const down = n < 3 && !!rnd(2), p = await page(down);
+      log.push(`開${n}${down ? "補送不通" : ""}`);
+      if (last) for (const key of KEYS) {
+        if (!last.seen.get(key)!.has(p.view[key])) return `${seed}：${key} 變成 ${p.view[key]}，不是最後那一頁的｜${log.join(" ")}`;
+        if (!down && p.view[key] !== last.view[key]) return `${seed}：${key} 是 ${p.view[key]}，離開時是 ${last.view[key]}｜${log.join(" ")}`;
+      }
+      await p.play(`第${n}頁`);
+      p.close();
+      if (p.wrote || !last || !down) last = p;
+    }
+    return null;
+  } finally { Date.now = realNow; }
+}
+
+it("一頁接一頁地玩、補送有時不通：留下的都是最後往下存的那一頁的進度", async () => {
+  const stat: Record<string, number> = {}, bad: string[] = [];
+  for (let seed = 1; seed <= 300; seed++) { const why = await chain(seed, stat); if (why) bad.push(why); }
+  expect(bad.slice(0, 5)).toEqual([]);
+  expect(Math.min(stat.stored, stat.down)).toBeGreaterThan(30);
+}, 120_000);
+
+it("兩頁同時開著、都沒送完就關：留後存的那一頁", async () => {
+  const bad: string[] = [];
+  for (let seed = 1; seed <= 150; seed++) { const why = await chain(seed, {}, true); if (why) bad.push(why); }
+  expect(bad.slice(0, 5)).toEqual([]);
+}, 120_000);
 
 it("亂數三百組：不蓋別台、不補一半、沒有別人寫過就都接得回來", async () => {
   const stat: Record<string, number> = {}, bad: string[] = [];

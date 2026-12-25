@@ -1,6 +1,6 @@
 /** 離頁沒送完的存檔：頁面怎麼記、什麼時候送（docs：D-20261223-34）。伺服器的判斷在 test/save-replay.test.ts。 */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearUnsentSaves, createSaveReplay, type Locks, type Replayed, type ReplayItem } from "../src/lib/save-replay";
+import { clearExpiredSaves, clearUnsentSaves, createSaveReplay, type Locks, type Replayed, type ReplayItem } from "../src/lib/save-replay";
 
 const base = { owner: "aaaaaaaaaaaaaaaa", card: "card:7" };
 class Disk {
@@ -14,16 +14,17 @@ class Disk {
 }
 /** 瀏覽器的鎖：同名的排隊；close 是分頁不見了，它的鎖全部放開。 */
 function browserLocks() {
-  const tails = new Map<string, Promise<unknown>>();
+  const tails = new Map<string, Promise<unknown>>(), busy = new Set<string>();
   return () => {
     let close = () => {};
     const closed = new Promise<void>((done) => { close = done; });
     const request = ((name: string, a: unknown, b?: unknown) => {
-      const options = (b ? a : {}) as { signal?: AbortSignal }, work = (b ?? a) as () => Promise<unknown>;
+      const options = (b ? a : {}) as { signal?: AbortSignal; ifAvailable?: boolean }, work = (b ?? a) as (lock?: unknown) => Promise<unknown>;
+      if (options.ifAvailable && busy.has(name)) return work(null);
       const before = tails.get(name) ?? Promise.resolve();
       let given = false;
       const aborted = new Promise<never>((_, no) => options.signal?.addEventListener("abort", () => { if (!given) no(new DOMException("aborted", "AbortError")); }));
-      const mine = before.then(() => { if (options.signal?.aborted) return; given = true; return Promise.race([work(), closed]); });
+      const mine = before.then(() => { if (options.signal?.aborted) return; given = true; busy.add(name); return Promise.race([work({}), closed]).finally(() => busy.delete(name)); });
       tails.set(name, mine.catch(() => {}));
       return Promise.race([mine, aborted]);
     }) as unknown as Locks["request"];
@@ -35,14 +36,14 @@ function browser() {
   return {
     disk,
     tab(send: (items: ReplayItem[], keepalive: boolean) => Promise<Replayed> = async () => { throw new Error("offline"); }, o: { reread?: () => Promise<any>; locks?: null; later?: (work: () => void) => void } = {}) {
-      const mine = locks(), dropped = vi.fn(), sent: { items: ReplayItem[]; keepalive: boolean }[] = [];
+      const mine = locks(), dropped = vi.fn(), sent: { items: ReplayItem[]; keepalive: boolean }[] = [], owners: string[] = [], signals: AbortSignal[] = [];
       const replay = createSaveReplay({
         storage: disk, locks: o.locks === null ? null : mine, dropped, later: o.later ?? ((work) => work()),
-        send: (_role, items, keepalive) => { sent.push({ items, keepalive }); return send(items, keepalive); },
+        send: (_role, { owner, items }, how) => { sent.push({ items, keepalive: "keepalive" in how }); owners.push(owner); if ("signal" in how) signals.push(how.signal); return send(items, "keepalive" in how); },
         reread: o.reread ?? (async () => { throw new Error("offline"); }),
       });
       const open = (versions: Record<string, string> = {}, saves: Record<string, unknown> = {}, who = base) => replay.opened("r1", { saves, versions: null, replay: { ...who, versions } });
-      return { replay, open, dropped, sent, close: mine.close };
+      return { replay, open, dropped, sent, owners, signals, close: mine.close };
     },
   };
 }
@@ -223,6 +224,34 @@ describe("補", () => {
     const opening = t.open({ a: "v0" }, { a: 0 });
     await vi.advanceTimersByTimeAsync(6_100);
     expect((await opening).saves).toEqual({ a: 1 });
+    // 時間到就中斷，不讓它在卡片打開之後才寫成
+    expect(t.signals[0].aborted).toBe(true);
+  });
+
+  it("補送和重讀都沒有回應：一共最多九秒", async () => {
+    const b = browser(); (await left(b)).close();
+    vi.useFakeTimers();
+    const t = b.tab(() => new Promise(() => {}), { reread: () => new Promise(() => {}) });
+    const opening = t.open({ a: "v0" }, { a: 0 });
+    await vi.advanceTimersByTimeAsync(9_100);
+    expect((await opening).saves).toEqual({ a: 0 });
+  });
+
+  it("紀錄跟著帳號送；網站說登入的人換過了就丟掉，不再試", async () => {
+    const b = browser(); (await left(b)).close();
+    const t = b.tab(async () => { throw Object.assign(new Error("account_changed"), { status: 409 }); });
+    expect((await t.open({ a: "v0" }, { a: 0 })).saves).toEqual({ a: 0 });
+    expect([t.owners, b.disk.map.size, t.dropped.mock.calls.length]).toEqual([[base.owner], 0, 0]);
+  });
+
+  it("打開網站任何一頁：清掉過期和壞掉的，沒過期的留著", async () => {
+    const b = browser(); (await left(b)).close();
+    const [fresh] = [...b.disk.map.keys()];
+    b.disk.map.set(fresh + "old", JSON.stringify({ ...JSON.parse(b.disk.map.get(fresh)!), at: Date.now() - 8 * 86_400_000 }));
+    b.disk.map.set(fresh + "bad", "{");
+    b.disk.map.set("unrelated", "1");
+    clearExpiredSaves(b.disk);
+    expect([...b.disk.map.keys()]).toEqual([fresh, "unrelated"]);
   });
 
   it("換帳號、超過七天、壞掉的紀錄都清掉；同一位玩家別張卡的留著", async () => {
@@ -245,6 +274,84 @@ describe("補", () => {
     b.disk.map.set("unrelated", "1");
     clearUnsentSaves(b.disk);
     expect([...b.disk.map.keys()]).toEqual(["unrelated"]);
+  });
+});
+
+describe("留下不只一份、或補不成之後又往下玩", () => {
+  /** 會核對版本的假網站；down 時補送送不到，重讀照常。 */
+  const site = () => {
+    const at: Record<string, { v: unknown; r: string }> = {};
+    const all = (f: "v" | "r") => Object.fromEntries(Object.entries(at).map(([k, c]) => [k, c[f]]));
+    const s = {
+      down: false, put(key: string, v: unknown, r: string) { at[key] = { v, r }; },
+      saves: () => all("v"), versions: () => all("r") as Record<string, string>,
+      send: async (items: ReplayItem[]): Promise<Replayed> => {
+        if (s.down) throw new Error("offline");
+        const ok = items.every((i) => i.accept.includes(at[i.key]?.r ?? null) || at[i.key]?.r === (i as { rev?: string }).rev);
+        if (ok) for (const i of items) if ("rev" in i) s.put(i.key, i.value, i.rev); else delete at[i.key];
+        return { result: ok ? "stored" : "outdated", saves: s.saves(), versions: s.versions() };
+      },
+    };
+    return s;
+  };
+  const start = () => {
+    const b = browser(), net = site();
+    let clock = 1_000;
+    vi.spyOn(Date, "now").mockImplementation(() => ++clock);
+    const page = async () => { const t = b.tab(net.send, { reread: async () => ({ saves: net.saves(), versions: net.versions() }) }); return { ...t, saves: (await t.open(net.versions(), net.saves())).saves }; };
+    return { b, net, page };
+  };
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("補不成、又往下玩、又沒送完：補回後來的那一份", async () => {
+    const { b, net, page } = start();
+    net.put("day", 1, "v0");
+    const one = await page(); one.replay.write("r1", "day", { value: 2 }); one.close();
+    net.down = true;
+    const two = await page(); expect(two.saves).toEqual({ day: 1 }); two.replay.write("r1", "day", { value: 3 }); two.close();
+    net.down = false;
+    expect((await page()).saves).toEqual({ day: 3 });
+    expect(b.disk.map.size).toBe(0);
+  });
+
+  it("兩個分頁都沒送完就關：留較晚的那一份", async () => {
+    const { net, page } = start();
+    net.put("day", 1, "v0");
+    const one = await page(), two = await page();
+    one.replay.write("r1", "day", { value: "earlier" }); two.replay.write("r1", "day", { value: "later" });
+    one.close(); two.close();
+    expect((await page()).saves).toEqual({ day: "later" });
+  });
+
+  it("補不成之後，玩家從沒補到的進度往下存：之前那幾份作廢，不會再插進來", async () => {
+    for (const how of ["plain", "versioned"] as const) {
+      const { b, net, page } = start();
+      net.put("bag", "old", "v0"); net.put("map", "old", "v1");
+      const other = await page(), one = await page();
+      other.replay.write("r1", "bag", { value: "other" }); other.close();
+      one.replay.write("r1", "bag", { value: "one" }); one.close();
+      net.down = true;
+      const two = await page();
+      expect(b.disk.map.size).toBe(2);
+      if (how === "plain") { const w = two.replay.write("r1", "map", { value: "two" })!; net.put("map", "two", w.rev!); w.done(); }
+      else { two.replay.versioned("r1", "map"); net.put("map", "two", "v2"); }
+      expect([b.disk.map.size, two.dropped.mock.calls.length]).toEqual([0, 2]);
+      two.close(); net.down = false;
+      expect((await page()).saves).toEqual({ bag: "old", map: "two" });
+    }
+  });
+
+  it("補不成、但沒有往下存：紀錄留著，下次補得回；還開著的那一頁的不丟", async () => {
+    const { b, net, page } = start();
+    net.put("bag", "old", "v0");
+    const open = await page(), one = await page(); one.replay.write("r1", "bag", { value: "one" }); one.close();
+    open.replay.write("r1", "map", { value: "still open" });
+    net.down = true;
+    const two = await page();
+    expect(b.disk.map.size).toBe(2);
+    two.close(); net.down = false;
+    expect((await page()).saves.bag).toBe("one");
+    expect(b.disk.map.size).toBe(1);
   });
 });
 
