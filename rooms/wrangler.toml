@@ -34,6 +34,12 @@ ROOMS_OPEN = "off"
 binding = "ROOM_EVENTS"
 dataset = "hearthroom_rooms"
 
+# 房間的異常次數交給主站的告警。主站要先上線有這個入口的版本，不然這個 Worker 部署會失敗。
+[[services]]
+binding = "SITE_TELEMETRY"
+service = "hearthroom"
+entrypoint = "RoomTelemetryEntrypoint"
+
 # 同一張憑證（入場券或續連憑證）一分鐘最多連幾次，在叫醒房間之前就擋。namespace_id 跟同帳號其他 Worker 不能撞號。
 [[ratelimits]]
 name = "ROOM_DIALS"
