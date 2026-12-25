@@ -311,6 +311,73 @@ describe("rooms gate OFF: reporting carve-out & permission boundary", () => {
     expect(doExpired.json?.error).toBe("room_report_unavailable");
   });
 
+  it("allows reporters with past reports to keep reading ONLY their own results even after all rooms expire, while keeping recent-rooms/submit 404 and isolating other users", async () => {
+    const now = Date.now();
+    await recordMemberRoomParticipation(env.DB, {
+      memberId: alice, roomCode: ROOM_EXPIRED, cardId: null, cardName: "已結束房",
+      roomMemberId: "m_alice", nickname: "Alice", avatarUrl: "", now, reportUntil: now + 3_600_000,
+    });
+    // Alice submits a report while gate is ON; reviewer later closes it with upheld + mute_1d + internal note.
+    const submitted = await req(`/v1/rooms/${ROOM_EXPIRED}/reports`, {
+      token: "alice",
+      body: { targetMemberId: "m_bob", anchorSeq: 2, reason: "abuse", operationId: crypto.randomUUID() },
+    });
+    expect(submitted.status).toBe(201);
+    const groupId = String(submitted.json!.groupId);
+    await env.DB.prepare(
+      "UPDATE room_report_groups SET closed_at = ?1, result = 'upheld', disposition = 'room_mute_1d', internal_note = 'secret-note' WHERE id = ?2",
+    ).bind(now + 1000, groupId).run();
+
+    // Expire Alice's room AND flip rooms gate OFF.
+    await env.DB.prepare("UPDATE member_recent_rooms SET report_until = ?1 WHERE member_id = ?2 AND room_code = ?3")
+      .bind(now - 1_000, alice, ROOM_EXPIRED).run();
+    await roomsGate("off");
+    doCalls = [];
+
+    // 1. Alice can still read her own report receipt (status & result only; NO evidence text, NO punishment details!).
+    const aliceReceipts = await req("/v1/me/room-reports", { token: "alice" });
+    expect(aliceReceipts.status).toBe(200);
+    expect(aliceReceipts.headers.get("Cache-Control")).toBe("private, no-store");
+    const items = (aliceReceipts.json?.items ?? []) as Array<Record<string, unknown>>;
+    expect(items).toHaveLength(1);
+    expect(items[0]).toEqual({
+      id: submitted.json!.id,
+      groupId,
+      cardName: "已結束房",
+      reason: "abuse",
+      createdAt: expect.any(Number),
+      closedAt: now + 1000,
+      result: "upheld",
+    });
+    expect(aliceReceipts.text).not.toContain("abusive message");
+    expect(aliceReceipts.text).not.toContain("room_mute_1d");
+    expect(aliceReceipts.text).not.toContain("secret-note");
+
+    // 2. recent-rooms and report submission STAY 404 (not relaxed!) with 0 DO calls.
+    expect((await req("/v1/me/recent-rooms", { token: "alice" })).status).toBe(404);
+    expect((await req(`/v1/rooms/${ROOM_EXPIRED}/reports`, {
+      token: "alice",
+      body: { targetMemberId: "m_bob", reason: "abuse", operationId: crypto.randomUUID() },
+    })).status).toBe(404);
+    expect(doCalls).toEqual([]);
+
+    // 3. Other users NEVER see Alice's report: Carol (no rooms, no reports) gets 404;
+    //    Bob (has an active room of his own) gets 200 with empty items (0 of Alice's reports).
+    expect((await req("/v1/me/room-reports", { token: "carol" })).status).toBe(404);
+    await recordMemberRoomParticipation(env.DB, {
+      memberId: bob, roomCode: ROOM_B, cardId: null, cardName: "別房",
+      roomMemberId: "m_bob", nickname: "Bob", avatarUrl: "", now, reportUntil: now + 3_600_000,
+    });
+    const bobReceipts = await req("/v1/me/room-reports", { token: "bob" });
+    expect(bobReceipts.status).toBe(200);
+    expect(bobReceipts.json?.items).toEqual([]);
+    expect(bobReceipts.text).not.toContain(String(submitted.json!.id));
+
+    // 4. Once Alice's report record is cleaned up (and all rooms expired), /v1/me/room-reports returns 404 again.
+    await env.DB.prepare("DELETE FROM room_reports WHERE reporter_member_id = ?").bind(alice).run();
+    expect((await req("/v1/me/room-reports", { token: "alice" })).status).toBe(404);
+  });
+
   it("allows a member removed from rooms test group to finish reporting within report_until, and uses indexed queries (no full scan)", async () => {
     const now = Date.now();
     await recordMemberRoomParticipation(env.DB, {
@@ -326,16 +393,24 @@ describe("rooms gate OFF: reporting carve-out & permission boundary", () => {
       body: { targetMemberId: "m_bob", anchorSeq: 2, reason: "abuse", operationId: crypto.randomUUID() },
     })).status).toBe(201);
 
-    // Verify EXPLAIN QUERY PLAN for both gate-off queries uses indexes (no SCAN).
+    // Verify EXPLAIN QUERY PLAN for all gate-off queries uses indexes (no SCAN).
     const plan1 = (await env.DB.prepare(
       "EXPLAIN QUERY PLAN SELECT 1 FROM member_recent_rooms WHERE member_id = ?1 AND room_code = ?2 AND report_until > ?3",
     ).bind(alice, ROOM_A, now).all<{ detail: string }>()).results.map((r) => r.detail).join(" | ");
     const plan2 = (await env.DB.prepare(
       "EXPLAIN QUERY PLAN SELECT 1 FROM member_recent_rooms WHERE member_id = ?1 AND report_until > ?2 LIMIT 1",
     ).bind(alice, now).all<{ detail: string }>()).results.map((r) => r.detail).join(" | ");
+    const plan3 = (await env.DB.prepare(
+      `EXPLAIN QUERY PLAN SELECT 1 WHERE
+        EXISTS (SELECT 1 FROM member_recent_rooms WHERE member_id = ?1 AND report_until > ?2)
+        OR EXISTS (SELECT 1 FROM room_reports WHERE reporter_member_id = ?1)`,
+    ).bind(alice, now).all<{ detail: string }>()).results.map((r) => r.detail).join(" | ");
     expect(plan1).toMatch(/SEARCH member_recent_rooms USING/i);
     expect(plan1).not.toMatch(/\bSCAN\b/i);
     expect(plan2).toMatch(/SEARCH member_recent_rooms USING/i);
     expect(plan2).not.toMatch(/\bSCAN\b/i);
+    expect(plan3).toMatch(/SEARCH member_recent_rooms USING/i);
+    expect(plan3).toMatch(/SEARCH room_reports USING.*room_reports_mine/i);
+    expect(plan3).not.toMatch(/\bSCAN (?!CONSTANT ROW\b)/i);
   });
 });
