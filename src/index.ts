@@ -8,7 +8,7 @@ import { cardReportRoutes } from "./card-report-routes";
 import { memberBlockRoutes } from "./member-block-routes";
 import { roomReportRoutes } from "./room-report-routes";
 import { roomModerationRoutes } from "./room-moderation-routes";
-import { deliverRoomReportAlerts, purgeExpiredRoomReportData } from "./room-reports";
+import { purgeExpiredRoomReportData } from "./room-reports";
 import { markCardReportsOverdue } from "./card-reports";
 import { CHAT_BODY_MISSING, chatBodyObservation } from "../shared/chat-body-observation";
 import { nextRankOutageExpiry, rankOutageExposureKey, type RankOutageExposure } from './rank-outage-exposure';
@@ -4426,7 +4426,6 @@ export default {
     }
     if(event.cron===RANK_RETRY_CRON){
       run(deliverCardReportAlerts(cronEnv.DB,cronEnv.CARD_REPORT_DISCORD_WEBHOOK,event.scheduledTime,fetch,cronEnv.COMMUNITY_SITE_URL).catch(() => console.warn("Card report reminder delivery unavailable")));
-      run(deliverRoomReportAlerts(cronEnv.DB,cronEnv.CARD_REPORT_DISCORD_WEBHOOK,event.scheduledTime,fetch,cronEnv.COMMUNITY_SITE_URL).catch(() => console.warn("Room report alert delivery unavailable")));
       run(markCardReportsOverdue(cronEnv.DB,event.scheduledTime).catch(() => console.warn("Card report SLA sweep unavailable")));
       run(refreshPublicCatalogProof(env,'cron'));
       if (cronEnv.PUBLIC_CATALOG_SYNC_ENABLED === "true") run(maintainCatalogCounts(cronEnv,event.scheduledTime).catch(() => console.warn('Public catalog counts sync unavailable')));

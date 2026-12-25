@@ -35,7 +35,7 @@ export async function resetDb(): Promise<void> {
   // D1 batch executes in order. Preserve dependency/trigger cleanup order while
   // resetting the database in one RPC instead of a round trip for every table.
   const statements:D1PreparedStatement[]=[env.DB.prepare('DELETE FROM announcements')];
-  statements.push(...["game_action_limits", "member_recent_rooms", "member_block_revisions", "room_report_alerts", "room_report_evidence", "room_reports", "room_report_group_participants", "room_report_groups", "room_mutes", "member_blocks", "moderation_operations", "moderation_proposals", "reviewer_card_deletions", "card_report_alerts", "card_reports", "card_report_groups", "card_moderation_receipts"].map(table => env.DB.prepare(`DELETE FROM ${table}`)));
+  statements.push(...["game_action_limits", "member_recent_rooms", "member_block_revisions", "room_report_evidence", "room_reports", "room_report_group_participants", "room_report_groups", "room_mute_history", "room_mutes", "member_blocks", "moderation_operations", "moderation_proposals", "reviewer_card_deletions", "card_report_alerts", "card_reports", "card_report_groups", "card_moderation_receipts"].map(table => env.DB.prepare(`DELETE FROM ${table}`)));
   statements.push(env.DB.prepare("UPDATE card_report_sla SET hours=CASE reason WHEN 'minor' THEN 12 ELSE 72 END"));
   statements.push(env.DB.prepare('DELETE FROM public_aggregate_proof'));
   statements.push(env.DB.prepare("UPDATE card_heat_sync_cursor SET last_id=0,high_water=0,started_at=0,scanned=0,failed_batches=0,lease='',lease_until=0 WHERE singleton=1"));

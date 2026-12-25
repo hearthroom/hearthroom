@@ -47,7 +47,6 @@ CREATE TRIGGER legacy_member_blocks_update BEFORE UPDATE ON member_blocks
  BEGIN SELECT RAISE(ABORT, 'legacy_account_retired'); END;
 
 -- Room report groups: merges open reports targeting the same member in the same room.
--- priority: 0 = normal, 1 = low-trust urgent (capped 24h SLA), 2 = normal urgent (minor safety).
 CREATE TABLE room_report_groups (
  id TEXT PRIMARY KEY,
  room_code TEXT NOT NULL,
@@ -60,21 +59,19 @@ CREATE TABLE room_report_groups (
  room_ended_at INTEGER,
  created_at INTEGER NOT NULL,
  due_at INTEGER NOT NULL,
- priority INTEGER NOT NULL DEFAULT 0 CHECK(priority IN (0,1,2)),
  count INTEGER NOT NULL DEFAULT 0,
- extra_urgent_count INTEGER NOT NULL DEFAULT 0,
  revision INTEGER NOT NULL DEFAULT 0,
  assigned_to TEXT,
  claimed_at INTEGER,
  closed_at INTEGER,
  result TEXT CHECK(result IN ('upheld','dismissed')),
- disposition TEXT CHECK(disposition IN ('none','room_mute_7d','room_mute_30d','room_mute_perm')),
+ disposition TEXT CHECK(disposition IN ('none','room_mute_1h','room_mute_6h','room_mute_1d','room_mute_3d','room_mute_7d')),
  internal_note TEXT,
  operation_id TEXT,
  evidence_purged_at INTEGER
 );
 CREATE UNIQUE INDEX room_report_groups_open_target ON room_report_groups(room_code, target_member_id) WHERE closed_at IS NULL;
-CREATE INDEX room_report_groups_open_due ON room_report_groups(due_at ASC, priority DESC, created_at ASC) WHERE closed_at IS NULL;
+CREATE INDEX room_report_groups_open_due ON room_report_groups(due_at ASC, created_at ASC) WHERE closed_at IS NULL;
 CREATE INDEX room_report_groups_closed ON room_report_groups(closed_at DESC, id) WHERE closed_at IS NOT NULL;
 CREATE INDEX room_report_groups_closed_unpurged ON room_report_groups(closed_at ASC) WHERE closed_at IS NOT NULL AND evidence_purged_at IS NULL;
 CREATE INDEX room_report_groups_target ON room_report_groups(target_member_id, created_at DESC);
@@ -88,8 +85,7 @@ CREATE TABLE room_report_group_participants (
 );
 CREATE INDEX room_report_group_participants_member ON room_report_group_participants(member_id, group_id);
 
--- Individual room reports. A reporter may append follow-up evidence (up to 3 snippets per room+target)
--- and escalate an open group to urgent ('minor') without being dropped as duplicate.
+-- Individual room reports. A reporter may append follow-up evidence (up to 3 snippets per room+target).
 CREATE TABLE room_reports (
  id TEXT PRIMARY KEY,
  group_id TEXT NOT NULL REFERENCES room_report_groups(id),
@@ -100,7 +96,7 @@ CREATE TABLE room_reports (
  target_room_member_id TEXT NOT NULL,
  anchor_seq INTEGER,
  evidence_hash TEXT,
- reason TEXT NOT NULL CHECK(reason IN ('spam','abuse','sexual','privacy','other','minor')),
+ reason TEXT NOT NULL CHECK(reason IN ('abuse','spam','other')),
  note TEXT NOT NULL DEFAULT '' CHECK(length(note) <= 300),
  operation_id TEXT NOT NULL,
  abusive_flag INTEGER NOT NULL DEFAULT 0 CHECK(abusive_flag IN (0,1)),
@@ -114,7 +110,6 @@ CREATE INDEX room_reports_mine ON room_reports(reporter_member_id, created_at DE
 CREATE INDEX room_reports_room_target_reporter ON room_reports(room_code, target_member_id, reporter_member_id);
 CREATE INDEX room_reports_room_reporter ON room_reports(room_code, reporter_member_id) WHERE reporter_member_id IS NOT NULL;
 CREATE INDEX room_reports_closed_hash ON room_reports(room_code, target_member_id, reporter_member_id, evidence_hash) WHERE closed_at IS NOT NULL AND evidence_hash IS NOT NULL AND reporter_member_id IS NOT NULL;
-CREATE UNIQUE INDEX room_reports_urgent_hash_dedup ON room_reports(group_id, reporter_member_id, evidence_hash) WHERE reason = 'minor' AND evidence_hash IS NOT NULL AND reporter_member_id IS NOT NULL;
 
 CREATE TRIGGER qa_room_reports_insert BEFORE INSERT ON room_reports
  WHEN NEW.reporter_member_id IS NOT NULL
@@ -141,22 +136,33 @@ CREATE INDEX room_report_evidence_group ON room_report_evidence(group_id, create
 CREATE INDEX room_report_evidence_expire ON room_report_evidence(expires_at) WHERE purged_at IS NULL;
 CREATE INDEX room_report_evidence_created ON room_report_evidence(created_at) WHERE purged_at IS NULL;
 
--- Coalesced urgent Discord alert queue (at most 1 alert per room report group; never includes text/nicknames/room code).
-CREATE TABLE room_report_alerts (
- group_id TEXT PRIMARY KEY REFERENCES room_report_groups(id),
- next_at INTEGER NOT NULL,
- sent_at INTEGER
-);
-CREATE INDEX room_report_alerts_ready ON room_report_alerts(next_at) WHERE sent_at IS NULL;
-
--- Room-only sanctions (7d / 30d / permanent). Restricts multiplayer rooms only, never single-player card play.
+-- Room-only sanctions (1h / 6h / 1d / 3d / 7d, owner 2026-12-25). Restricts multiplayer rooms only, never single-player card play.
 CREATE TABLE room_mutes (
  member_id TEXT PRIMARY KEY REFERENCES members(id) ON DELETE CASCADE,
- until INTEGER,
+ duration TEXT NOT NULL CHECK(duration IN ('1h','6h','1d','3d','7d')),
+ until INTEGER NOT NULL,
  reason TEXT NOT NULL,
  by_member_id TEXT NOT NULL,
  created_at INTEGER NOT NULL
 );
+
+-- Durable room-mute history so human reviewers see prior sanction count and last duration.
+CREATE TABLE room_mute_history (
+ id TEXT PRIMARY KEY,
+ member_id TEXT NOT NULL REFERENCES members(id) ON DELETE CASCADE,
+ duration TEXT NOT NULL CHECK(duration IN ('1h','6h','1d','3d','7d')),
+ until INTEGER NOT NULL,
+ reason TEXT NOT NULL,
+ by_member_id TEXT NOT NULL,
+ group_id TEXT,
+ created_at INTEGER NOT NULL
+);
+CREATE INDEX room_mute_history_member ON room_mute_history(member_id, created_at DESC, id DESC);
+
+CREATE TRIGGER qa_room_mute_history_insert BEFORE INSERT ON room_mute_history
+ WHEN (SELECT account_class FROM members WHERE id = NEW.member_id)
+   <> (SELECT account_class FROM members WHERE id = NEW.by_member_id)
+ BEGIN SELECT RAISE(ABORT, 'test_account_operation_not_allowed'); END;
 
 CREATE TRIGGER qa_room_mutes_insert BEFORE INSERT ON room_mutes
  WHEN (SELECT account_class FROM members WHERE id = NEW.member_id)

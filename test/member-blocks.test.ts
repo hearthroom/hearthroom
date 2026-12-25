@@ -255,7 +255,8 @@ describe("member blocks API & D1 semantics (Phase 1)", () => {
     await env.DB.batch([
       env.DB.prepare("INSERT INTO member_blocks (blocker_member_id, blocked_member_id, created_at) VALUES (?, ?, 10)").bind(aliceId, bobId),
       env.DB.prepare("INSERT INTO member_blocks (blocker_member_id, blocked_member_id, created_at) VALUES (?, ?, 11)").bind(carolId, aliceId),
-      env.DB.prepare("INSERT INTO room_mutes VALUES (?, NULL, 'abuse', 'mod1', 12)").bind(aliceId),
+      env.DB.prepare("INSERT INTO room_mutes(member_id, duration, until, reason, by_member_id, created_at) VALUES (?, '1d', 99999, 'abuse', 'mod1', 12)").bind(aliceId),
+      env.DB.prepare("INSERT INTO room_mute_history(id, member_id, duration, until, reason, by_member_id, group_id, created_at) VALUES ('mh1', ?, '1d', 99999, 'abuse', 'mod1', NULL, 12)").bind(aliceId),
       env.DB.prepare("INSERT INTO room_report_groups(id, room_code, target_member_id, created_at, due_at) VALUES ('g-open', 'ROOM111111', ?, 10, 100)").bind(bobId),
       env.DB.prepare("INSERT INTO room_report_groups(id, room_code, target_member_id, created_at, due_at, closed_at, result) VALUES ('g-closed', 'ROOM222222', ?, 10, 100, 50, 'dismissed')").bind(bobId),
       env.DB.prepare("INSERT INTO room_reports(id, group_id, room_code, reporter_member_id, reporter_code, target_member_id, target_room_member_id, reason, note, operation_id, created_at, due_at) VALUES ('r-open', 'g-open', 'ROOM111111', ?, 'code1', ?, 'm_bob', 'abuse', 'active note', 'op-open-00000001', 10, 100)").bind(aliceId, bobId),
@@ -266,6 +267,7 @@ describe("member blocks API & D1 semantics (Phase 1)", () => {
     // Both directions of member_blocks + room_mutes wiped
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM member_blocks WHERE blocker_member_id=? OR blocked_member_id=?").bind(aliceId, aliceId).first<{ n: number }>())?.n).toBe(0);
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM room_mutes WHERE member_id=?").bind(aliceId).first<{ n: number }>())?.n).toBe(0);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM room_mute_history WHERE member_id=?").bind(aliceId).first<{ n: number }>())?.n).toBe(0);
 
     // Open report stays for moderation (reporter anonymized); closed report clears note too
     const openRow = await env.DB.prepare("SELECT reporter_member_id, reporter_code, note FROM room_reports WHERE id='r-open'").first<{ reporter_member_id: string | null; reporter_code: string; note: string }>();
@@ -275,10 +277,12 @@ describe("member blocks API & D1 semantics (Phase 1)", () => {
 
     // Also verify FK ON DELETE CASCADE when deleting members directly
     await env.DB.prepare("INSERT INTO member_blocks (blocker_member_id, blocked_member_id, created_at) VALUES (?, ?, 20)").bind(bobId, carolId).run();
-    await env.DB.prepare("INSERT INTO room_mutes VALUES (?, NULL, 'abuse', 'mod1', 21)").bind(bobId).run();
+    await env.DB.prepare("INSERT INTO room_mutes(member_id, duration, until, reason, by_member_id, created_at) VALUES (?, '7d', 99999, 'abuse', 'mod1', 21)").bind(bobId).run();
+    await env.DB.prepare("INSERT INTO room_mute_history(id, member_id, duration, until, reason, by_member_id, group_id, created_at) VALUES ('mh2', ?, '7d', 99999, 'abuse', 'mod1', NULL, 21)").bind(bobId).run();
     await env.DB.prepare("DELETE FROM members WHERE id = ?").bind(bobId).run();
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM member_blocks WHERE blocker_member_id=? OR blocked_member_id=?").bind(bobId, bobId).first<{ n: number }>())?.n).toBe(0);
     expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM room_mutes WHERE member_id=?").bind(bobId).first<{ n: number }>())?.n).toBe(0);
+    expect((await env.DB.prepare("SELECT COUNT(*) AS n FROM room_mute_history WHERE member_id=?").bind(bobId).first<{ n: number }>())?.n).toBe(0);
   });
 
   it("uses indexed SEARCH (zero full table SCAN) on all hot member_blocks D1 queries", async () => {

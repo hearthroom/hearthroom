@@ -17,7 +17,6 @@ const unsetSettings = {
   commentRemovalReviewDays: null,
   memberBlockLimit: null,
   roomReportDailyLimit: null,
-  roomReportEvidenceLimit: null,
   roomReportEvidenceMaxDays: null,
 };
 

@@ -2,6 +2,7 @@ import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { opsMetrics } from "../src/ops-metrics";
 import {
+  readActiveRoomMute,
   roomMutedUntil,
 } from "../src/room-moderation";
 import {
@@ -109,10 +110,10 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       reporterId: aliceId,
       targetMemberId: "m_bob",
       anchorSeq: 2,
-      reason: "minor",
+      reason: "spam",
       operationId: crypto.randomUUID(),
       roomBridge: makeBridge(bobId, true),
-      now: Date.now(),
+      now: Date.now() + 1000,
     });
     // Record rev2 as a participant in ROOMMOD001 -> must be recused!
     await recordMemberRoomParticipation(env.DB, { memberId: rev2Id, roomCode: "ROOMMOD001", now: Date.now() });
@@ -139,22 +140,36 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       expect(await denied.text()).toContain("age_verification_required");
     }
 
-    // 4. rev1 sees both sorted by priority DESC (urgent ROOMMOD002 first!), opens detail, and logs evidence_viewed audit with NO verbatim chat text!
-    const q1 = await (await call("/v1/moderation/room-reports?tab=open", { token: "rev1" })).json() as { items: Array<{ id: string; priority: number }> };
-    expect(q1.items.map((x) => [x.id, x.priority])).toEqual([
-      [repRestricted.groupId, 2],
-      [repNormal.groupId, 0],
+    // 4. rev1 sees both ordered by due_at ASC with total=2 & cardNames, opens detail (with targetMuteHistory & canTakeOver), and logs evidence_viewed audit with NO verbatim chat text!
+    await env.DB.prepare(
+      "INSERT INTO cards (id, provider, source_role_id, names, summaries, tags, status, rating, author_num_id, registered_at, last_synced_at) VALUES (100001, 'harbor', 'r100001', '{\"zh\":\"六人狼人殺\",\"en\":\"Wolf 6\"}', '{}', '[]', 'approved', 'G', 1, 1, 1)",
+    ).run();
+    const q1 = await (await call("/v1/moderation/room-reports?tab=open", { token: "rev1" })).json() as {
+      total: number;
+      items: Array<{ id: string; cardNames: Record<string, string> | null }>;
+    };
+    expect(q1.total).toBe(2);
+    expect(q1.items.map((x) => x.id)).toEqual([
+      repNormal.groupId,
+      repRestricted.groupId,
     ]);
+    expect(q1.items[0].cardNames).toEqual({ zh: "六人狼人殺", en: "Wolf 6" });
 
     const detailRes = await call(`/v1/moderation/room-reports/${repNormal.groupId}`, { token: "rev1" });
     expect(detailRes.status).toBe(200);
     expect(detailRes.headers.get("Cache-Control")).toBe("private, no-store");
     const detail = await detailRes.json() as {
       id: string;
+      cardNames: Record<string, string> | null;
+      canTakeOver: boolean;
       targetHandle: string;
+      targetMuteHistory: { count: number; lastDuration: string | null; lastAt: number | null; lastUntil: number | null };
       reports: Array<{ reporterCode: string; evidence: { messages: Array<{ speakerRole: string; text: string }> } }>;
     };
+    expect(detail.cardNames).toEqual({ zh: "六人狼人殺", en: "Wolf 6" });
+    expect(detail.canTakeOver).toBe(false);
     expect(detail.targetHandle).toBe(await handleOf(bobId));
+    expect(detail.targetMuteHistory).toEqual({ count: 0, lastDuration: null, lastAt: null, lastUntil: null });
     expect(detail.reports[0].evidence.messages).toHaveLength(3);
     expect(detail.reports[0].evidence.messages[2].speakerRole).toBe("ai");
 
@@ -200,8 +215,11 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       method: "POST", token: "rev2",
       body: { revision: 2, operationId: crypto.randomUUID() },
     })).status).toBe(409);
-    // Once overdue, rev2 CAN take over!
+    // Once overdue, rev2 sees canTakeOver=true on detail AND CAN take over!
     await env.DB.prepare("UPDATE room_report_groups SET due_at = 1 WHERE id = ?").bind(repA.groupId).run();
+    const overdueDetail = await (await call(`/v1/moderation/room-reports/${repA.groupId}`, { token: "rev2" })).json() as { canTakeOver: boolean; cardNames: Record<string, string> | null };
+    expect(overdueDetail.canTakeOver).toBe(true);
+    expect(overdueDetail.cardNames).toBeNull(); // card 100001 not inserted in this test -> null
     const takeover = await call(`/v1/moderation/room-reports/${repA.groupId}/claim`, {
       method: "POST", token: "rev2",
       body: { revision: 2, operationId: crypto.randomUUID() },
@@ -214,19 +232,27 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       body: { result: "upheld", disposition: "room_mute_7d", internalNote: "   ", revision: 3, operationId: crypto.randomUUID() },
     })).status).toBe(400);
 
-    // Close upheld + room_mute_7d -> purges evidence immediately & applies 7-day room_mute & notifies reporter!
+    // Removed dispositions (`room_mute_30d`, `room_mute_perm`) MUST be rejected with 400!
+    for (const removedDisp of ["room_mute_30d", "room_mute_perm"]) {
+      expect((await call(`/v1/moderation/room-reports/${repA.groupId}/close`, {
+        method: "POST", token: "rev2",
+        body: { result: "upheld", disposition: removedDisp, internalNote: "invalid tier", revision: 3, operationId: crypto.randomUUID() },
+      })).status).toBe(400);
+    }
+
+    // Close upheld + room_mute_1h (lightest of 5 tiers) -> purges evidence immediately, applies 1h mute, records history!
     const closedA = await call(`/v1/moderation/room-reports/${repA.groupId}/close`, {
       method: "POST", token: "rev2",
       body: {
         result: "upheld",
-        disposition: "room_mute_7d",
-        internalNote: "Repeated personal insults verified across context; 7-day multiplayer room mute applied.",
+        disposition: "room_mute_1h",
+        internalNote: "First-time heated insult; 1-hour multiplayer room mute applied.",
         revision: 3,
         operationId: crypto.randomUUID(),
       },
     });
     expect(closedA.status).toBe(200);
-    expect(await closedA.json()).toMatchObject({ result: "upheld", disposition: "room_mute_7d", evidencePurged: true });
+    expect(await closedA.json()).toMatchObject({ result: "upheld", disposition: "room_mute_1h", evidencePurged: true });
 
     // Evidence is purged immediately and unreadable
     const evA = await env.DB.prepare("SELECT messages_json, purged_at FROM room_report_evidence WHERE group_id = ?")
@@ -234,9 +260,15 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     expect(evA?.messages_json).toBeNull();
     expect(evA?.purged_at).not.toBeNull();
 
-    // roomMutedUntil reflects active 7d mute; direct unmute clears it and logs audit!
-    const muted = await roomMutedUntil(env.DB, bobId, Date.now());
-    expect(typeof muted).toBe("number");
+    // readActiveRoomMute & roomMutedUntil expose exact expiry `until` so muted player sees when mute ends!
+    const activeMute = await readActiveRoomMute(env.DB, bobId, Date.now());
+    expect(activeMute.muted).toBe(true);
+    if (activeMute.muted) {
+      expect(activeMute.duration).toBe("1h");
+      expect(activeMute.until).toBeGreaterThan(Date.now());
+      expect(activeMute.until).toBeLessThanOrEqual(Date.now() + 3_600_000 + 5_000);
+    }
+    expect(typeof (await roomMutedUntil(env.DB, bobId, Date.now()))).toBe("number");
     const unmuteRes = await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
       method: "DELETE", token: "manager",
       body: { reason: "Appeal accepted after review", operationId: crypto.randomUUID() },
@@ -258,6 +290,14 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       roomBridge: makeBridge(bobId, false),
       now: Date.now(),
     });
+    // Reviewer opening Case B sees targetMuteHistory reflecting the prior 1h sanction!
+    const detailB = await (await call(`/v1/moderation/room-reports/${repB.groupId}`, { token: "rev1" })).json() as {
+      targetMuteHistory: { count: number; lastDuration: string | null; lastAt: number | null; lastUntil: number | null };
+    };
+    expect(detailB.targetMuteHistory.count).toBe(1);
+    expect(detailB.targetMuteHistory.lastDuration).toBe("1h");
+    expect(typeof detailB.targetMuteHistory.lastAt).toBe("number");
+
     // Simulate a transient DB failure during evidence purge in the close batch -> entire close rolls back!
     await env.DB.prepare(`
       CREATE TRIGGER test_fail_evidence_purge BEFORE UPDATE ON room_report_evidence
@@ -270,8 +310,8 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
         method: "POST", token: "rev1",
         body: {
           result: "upheld",
-          disposition: "room_mute_30d",
-          internalNote: "Escalated harassment; 30-day room mute.",
+          disposition: "room_mute_3d",
+          internalNote: "Repeated harassment; 3-day room mute.",
           revision: 1,
           operationId: closeBOp,
         },
@@ -294,16 +334,16 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       method: "POST", token: "rev1",
       body: {
         result: "upheld",
-        disposition: "room_mute_30d",
-        internalNote: "Escalated harassment; 30-day room mute.",
+        disposition: "room_mute_3d",
+        internalNote: "Repeated harassment; 3-day room mute.",
         revision: 1,
         operationId: closeBOp,
       },
     });
     expect(closedB.status).toBe(200);
-    expect(await closedB.json()).toMatchObject({ result: "upheld", disposition: "room_mute_30d", evidencePurged: true });
+    expect(await closedB.json()).toMatchObject({ result: "upheld", disposition: "room_mute_3d", evidencePurged: true });
 
-    // Confirm verbatim evidence is GONE immediately on close (NOT waiting for expires_at!)
+    // Confirm verbatim evidence is GONE immediately on close and targetMuteHistory now shows count=2, lastDuration='3d'!
     const evBAfter = await env.DB.prepare("SELECT messages_json, purged_at FROM room_report_evidence WHERE report_id = ?")
       .bind(repB.id).first<{ messages_json: string | null; purged_at: number | null }>();
     expect(evBAfter?.messages_json).toBeNull();
@@ -311,10 +351,12 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     const mgrDetail = await (await call(`/v1/moderation/room-reports/${repB.groupId}`, { token: "manager" })).json() as {
       evidencePurged: boolean;
       internalNote: string;
+      targetMuteHistory: { count: number; lastDuration: string | null };
       reports: Array<{ evidencePurged: boolean; evidence: unknown }>;
     };
     expect(mgrDetail.evidencePurged).toBe(true);
-    expect(mgrDetail.internalNote).toBe("Escalated harassment; 30-day room mute.");
+    expect(mgrDetail.internalNote).toBe("Repeated harassment; 3-day room mute.");
+    expect(mgrDetail.targetMuteHistory).toMatchObject({ count: 2, lastDuration: "3d" });
     expect(mgrDetail.reports[0].evidencePurged).toBe(true);
     expect(mgrDetail.reports[0].evidence).toBeNull();
 
@@ -509,7 +551,7 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       reporterId: qa1,
       targetMemberId: "m_qa2",
       anchorSeq: 2,
-      reason: "minor",
+      reason: "abuse",
       operationId: crypto.randomUUID(),
       roomBridge: makeBridge(qa2, false),
       now,
@@ -524,28 +566,42 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     const hardPurge = await purgeExpiredRoomReportData(env.DB, now + 8 * 86_400_000);
     expect(hardPurge.evidencePurged).toBeGreaterThanOrEqual(2);
 
-    // 6. room-mute RBAC: regular reviewer cannot mute another reviewer, nor downgrade/clear a permanent mute; manager CAN!
+    // 6. room-mute RBAC & 5 fixed durations (1h, 6h, 1d, 3d, 7d): rejects 30d/perm/null, regular reviewer cannot direct-mute or clear; manager CAN!
     const rev1Handle = (await env.DB.prepare("SELECT handle FROM members WHERE id = ?").bind(rev1Id).first<{ handle: string }>())!.handle;
     const bobHandle = (await env.DB.prepare("SELECT handle FROM members WHERE id = ?").bind(bobId).first<{ handle: string }>())!.handle;
+    for (const invalidDuration of ["30d", "perm", null, "2h", 7]) {
+      expect((await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
+        method: "PUT", token: "manager",
+        body: { duration: invalidDuration, reason: "invalid duration", operationId: crypto.randomUUID() },
+      })).status).toBe(400);
+    }
     expect((await call(`/v1/moderation/members/${rev1Handle}/room-mute`, {
       method: "PUT", token: "rev2",
-      body: { days: 7, reason: "trying to mute peer reviewer", operationId: crypto.randomUUID() },
+      body: { duration: "7d", reason: "trying to mute peer reviewer", operationId: crypto.randomUUID() },
     })).status).toBe(403);
-    // Manager places permanent room-mute on bob
-    expect((await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
+    // Manager places 6h then 7d room-mute on bob
+    const m6h = await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
       method: "PUT", token: "manager",
-      body: { days: null, reason: "Severe repeat abuse", operationId: crypto.randomUUID() },
-    })).status).toBe(200);
-    // Regular reviewer CANNOT downgrade permanent mute to 7d or clear it
+      body: { duration: "6h", reason: "Repeat abuse", operationId: crypto.randomUUID() },
+    });
+    expect(m6h.status).toBe(200);
+    expect(await m6h.json()).toMatchObject({ muted: true, duration: "6h" });
+    const m7d = await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
+      method: "PUT", token: "manager",
+      body: { duration: "7d", reason: "Escalated repeat abuse", operationId: crypto.randomUUID() },
+    });
+    expect(m7d.status).toBe(200);
+    expect(await m7d.json()).toMatchObject({ muted: true, duration: "7d" });
+    // Regular reviewer CANNOT downgrade or clear mute
     expect((await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
       method: "PUT", token: "rev1",
-      body: { days: 7, reason: "attempt downgrade", operationId: crypto.randomUUID() },
+      body: { duration: "1h", reason: "attempt downgrade", operationId: crypto.randomUUID() },
     })).status).toBe(403);
     expect((await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
       method: "DELETE", token: "rev1",
-      body: { reason: "attempt clear perm mute", operationId: crypto.randomUUID() },
+      body: { reason: "attempt clear mute", operationId: crypto.randomUUID() },
     })).status).toBe(403);
-    // Manager CAN clear permanent mute (and idempotent replay returns 200)
+    // Manager CAN clear mute (and idempotent replay returns 200)
     const unmuteOp = crypto.randomUUID();
     expect((await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
       method: "DELETE", token: "manager",
@@ -557,7 +613,7 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     })).json()).toMatchObject({ muted: false, replay: true });
   });
 
-  it("uses indexed access (zero full-table SCAN and zero TEMP B-TREE) on exact moderation queue, detail, and purge D1 queries", async () => {
+  it("uses indexed access (zero full-table SCAN and zero TEMP B-TREE) on exact moderation queue, detail, mute history, and purge D1 queries", async () => {
     const queries = [
       [
         "openQueue",
@@ -573,18 +629,8 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
-         ORDER BY g.due_at ASC, g.priority DESC, g.created_at ASC
+         ORDER BY g.due_at ASC, g.created_at ASC
          LIMIT 31 OFFSET 0`,
-        ["rev1"],
-      ],
-      [
-        "openQueueUrgent",
-        `EXPLAIN QUERY PLAN
-         SELECT g.id
-         FROM room_report_groups g
-         WHERE g.closed_at IS NULL AND g.priority >= 1 AND g.target_member_id <> ?1 AND g.target_account_class = 'normal'
-         ORDER BY g.due_at ASC, g.priority DESC, g.created_at ASC
-         LIMIT 31`,
         ["rev1"],
       ],
       [
@@ -626,7 +672,17 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       ],
       [
         "roomMutedUntil",
-        "EXPLAIN QUERY PLAN SELECT until FROM room_mutes WHERE member_id = ?",
+        "EXPLAIN QUERY PLAN SELECT duration, until FROM room_mutes WHERE member_id = ?",
+        ["m1"],
+      ],
+      [
+        "targetMuteHistoryCount",
+        "EXPLAIN QUERY PLAN SELECT COUNT(*) AS n FROM room_mute_history WHERE member_id = ?",
+        ["m1"],
+      ],
+      [
+        "targetMuteHistoryLatest",
+        "EXPLAIN QUERY PLAN SELECT duration, created_at, until FROM room_mute_history WHERE member_id = ? ORDER BY created_at DESC, id DESC LIMIT 1",
         ["m1"],
       ],
     ] as const;

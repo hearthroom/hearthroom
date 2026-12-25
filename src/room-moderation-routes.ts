@@ -9,6 +9,7 @@ import {
   closeRoomReportGroup,
   getRoomReportDetail,
   isRoomDisposition,
+  isRoomMuteDuration,
   listRoomReportQueue,
   setRoomMute,
   type RoomReportResult,
@@ -65,13 +66,11 @@ roomModerationRoutes.get("/v1/moderation/room-reports", async (c) => {
     humanOnly(s.agent);
     const tab = (c.req.query("tab") ?? "open") as "open" | "closed";
     if (tab !== "open" && tab !== "closed") throw new HttpError(400, "invalid_arguments");
-    const priority = (c.req.query("priority") ?? "all") as "all" | "urgent";
-    if (priority !== "all" && priority !== "urgent") throw new HttpError(400, "invalid_arguments");
     const offset = Number(c.req.query("offset") ?? 0);
     const limit = c.req.query("limit") !== undefined ? Number(c.req.query("limit")) : undefined;
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 30_000) throw new HttpError(400, "invalid_arguments");
     if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 50)) throw new HttpError(400, "invalid_arguments");
-    const out = await listRoomReportQueue(c.env.DB, s.member.id, { tab, priority, offset, limit, now: Date.now() });
+    const out = await listRoomReportQueue(c.env.DB, s.member.id, { tab, offset, limit, now: Date.now() });
     outcome = "success";
     return c.json(out);
   } catch (err) {
@@ -182,10 +181,10 @@ roomModerationRoutes.put("/v1/moderation/members/:handle/room-mute", async (c) =
     const s = await staff(c);
     humanOnly(s.agent);
     const b = await jsonBody(c);
-    if (b.days !== 7 && b.days !== 30 && b.days !== null) throw new HttpError(400, "invalid_arguments");
+    if (!isRoomMuteDuration(b.duration)) throw new HttpError(400, "invalid_arguments");
     const res = await setRoomMute(c.env.DB, {
       memberId: await targetMemberIdOf(c),
-      days: b.days,
+      duration: b.duration,
       reason: requiredReason(b.reason),
       actorId: s.member.id,
       operationId: operationOf(b.operationId),

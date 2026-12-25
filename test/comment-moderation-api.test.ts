@@ -237,7 +237,6 @@ describe("運營設定", () => {
         commentReportFoldThreshold: null,
         memberBlockLimit: null,
         roomReportDailyLimit: null,
-        roomReportEvidenceLimit: null,
         roomReportEvidenceMaxDays: null,
         ...settings,
       },

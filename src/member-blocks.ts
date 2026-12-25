@@ -525,6 +525,7 @@ export async function purgeMemberMultiplayerData(db: D1Database, memberId: strin
     db.prepare("DELETE FROM member_blocks WHERE blocked_member_id = ?").bind(memberId),
     db.prepare("DELETE FROM member_block_revisions WHERE member_id = ?").bind(memberId),
     db.prepare("DELETE FROM member_recent_rooms WHERE member_id = ?").bind(memberId),
+    db.prepare("DELETE FROM room_mute_history WHERE member_id = ?").bind(memberId),
     db.prepare("DELETE FROM room_mutes WHERE member_id = ?").bind(memberId),
     db.prepare(`
       UPDATE room_reports
