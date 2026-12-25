@@ -88,6 +88,8 @@ beforeEach(async () => {
 });
 afterEach(() => { app?.unmount(); app = null; document.body.innerHTML = ""; setRoomsForTest(null); vi.unstubAllGlobals(); });
 
+const packs = [{ id: "a", name: "雪山莊" }, { id: "b", name: "新身分包" }];
+
 describe("遊戲停住時誰能接手", () => {
   const paused = { leadPaused: true, leadSlipped: ["yu"] };
   it("房主能選在線、坐在位子上的人；離線與旁觀的不列", () => {
@@ -211,14 +213,21 @@ describe("成員與房主的動作", () => {
     expect(text()).not.toContain("擴充");
     await click(button("取消"));
     expect(await asked).toBe(false);
-    asked = panels.value.confirmStart(24, true);
+    asked = panels.value.confirmStart(24, packs);
     await flush();
     expect(text()).toContain("結束 24 小時後刪除");
-    expect(text()).toContain("房間裡暫時不使用擴充內容。");
+    expect(text()).toContain("這間房會用你開啟的 2 個擴充");
     await click("room-start");
     expect(await asked).toBe(true);
     expect(await panels.value.confirmStart()).toBe(true);
     expect(byId("room-panel")).toBeNull();
+    // 有開擴充：每次開房都列出來，但不再重念整份須知
+    asked = panels.value.confirmStart(24, packs);
+    await flush();
+    expect([...byId("room-extensions")!.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["雪山莊", "新身分包"]);
+    expect(text()).not.toContain("那個人有辦法看到隱藏的內容");
+    await click(button("取消"));
+    expect(await asked).toBe(false);
   });
   it("被處分的人開房：說到什麼時候，不說誰檢舉；沒在房間裡也看得到", async () => {
     const { host } = fakeHost(room("yu"));
@@ -402,12 +411,27 @@ describe("邀請頁", () => {
     await click("room-join");
     expect(enter).toHaveBeenCalledWith("K7WM2QHX4T", { spectator: false });
   });
-  it("這張卡有會改畫面的擴充時才說房間裡不使用", async () => {
+  it("列出房主的擴充；沒有就不提", async () => {
     await page(invited);
     expect(text()).not.toContain("擴充");
     app!.unmount(); document.body.innerHTML = "";
-    await page({ ...invited, extensionsOff: true });
-    expect(text()).toContain("房間裡暫時不使用擴充內容。");
+    await page({ ...invited, extensions: packs });
+    expect(text()).toContain("這間房使用房主的 2 個擴充");
+    expect(text()).toContain("新身分包");
+    expect(byId("room-join")).not.toBeNull();
+  });
+  it("有一個擴充不能用：進房前說是哪一個，加入與觀戰都收起", async () => {
+    await page({ ...invited, extensions: [packs[0], { ...packs[1], usable: false }] });
+    expect(byId("room-ext-blocked")!.textContent).toBe("你不能使用「新身分包」，所以不能加入這間房。可以請小羽關掉後重新開一間。");
+    expect(byId("room-join")).toBeNull(); expect(byId("room-watch")).toBeNull();
+  });
+  it("擴充只差成人內容沒開：在這頁確認，不叫人去找房主", async () => {
+    await page({ ...invited, extensions: [packs[0], { ...packs[1], usable: false, reason: "adult_content" }] });
+    expect(byId("room-ext-blocked")!.textContent).toContain("成人內容的擴充「新身分包」");
+    expect(document.querySelector(".gate")).not.toBeNull(); expect(byId("room-join")).toBeNull();
+    app!.unmount(); document.body.innerHTML = "";
+    await page({ ...invited, extensions: [{ ...packs[0], usable: false, reason: "region_unavailable" }, { ...packs[1], usable: false, reason: "adult_content" }] });
+    expect(document.querySelector(".gate")).toBeNull(); expect(text()).toContain("所以不能加入這間房");
   });
   it("看頁面時被處分：按加入後換成說明，看得到結束時間，不能再按加入", async () => {
     const load = vi.fn<() => Promise<RoomInvite>>(async () => invited);

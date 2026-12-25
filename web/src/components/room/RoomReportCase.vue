@@ -210,7 +210,7 @@ onMounted(load);
       </header>
 
       <div v-if="!data.closedAt && !data.mine" class="case__claim">
-        <p v-if="data.assignedTo" class="notice">{{ $t(takeOver ? "roomReview.overdue" : "roomReview.others", { name: data.assignedTo }) }}</p>
+        <p v-if="data.assignedTo" class="notice">{{ $t(overdue ? "roomReview.overdue" : takeOver ? "roomReview.othersManager" : "roomReview.others", { name: data.assignedTo }) }}</p>
         <button v-if="!data.assignedTo || takeOver" type="button" class="btn btn--primary" :disabled="busy" data-testid="room-case-claim" @click="claim">{{ $t(data.assignedTo ? "roomReview.takeOver" : "roomReview.claim") }}</button>
       </div>
       <div v-if="actionError" class="notice notice--error" role="alert">
