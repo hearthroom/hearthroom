@@ -102,7 +102,7 @@ describe("/v1/me/features", () => {
   });
 
   it("offers shared room AI only where rooms and its own switch are open and the billing server is connected", async () => {
-    const billed = { ROOM_BILLING_URL: "https://billing.test", ROOM_BILLING_SECRET: "k" };
+    const billed = { ROOM_BILLING_URL: "https://billing.test", ROOM_BILLING_SECRET: "k" } as unknown as Partial<Env>;
     await roomAiGate("on");
     expect((await call("/v1/me/features", MEMBER, "GET", billed)).json).toEqual({ games: true });
     await roomsGate("on");
