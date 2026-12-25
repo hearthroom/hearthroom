@@ -15,9 +15,11 @@
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import AdultConsentDialog from "@/components/AdultConsentDialog.vue";
+import RoomBlockList from "@/components/room/RoomBlockList.vue";
 import TagUnlockSwitch from "@/components/TagUnlockSwitch.vue";
 import { ApiError, fetchSiteMe, updateSiteSettings } from "@/lib/api";
 import { REGION_GROUPS, adultUnavailable } from "@/lib/country-region";
+import { roomsOpen } from "@/lib/features";
 import { adultTagsVisible, applyAdultSettings, needsAdultConsent } from "@/lib/adult-consent";
 import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
@@ -160,6 +162,8 @@ async function toggleHidden(key: string) {
     <p class="subtle" role="status">{{ hidden.length ? $t("settings.hidden.count", { n: hidden.length }) : $t("settings.hidden.none") }}</p>
     <p v-if="hiddenError" class="notice notice--error" role="alert">{{ hiddenError }}</p>
   </section>
+
+  <RoomBlockList v-if="roomsOpen" />
 </template>
 
 <style scoped>
