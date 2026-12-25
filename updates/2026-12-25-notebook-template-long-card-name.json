@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "卡片名稱很長時，手帳也能存成模板。",
+    "zh-Hans": "卡片名称很长时，笔记也能存成模板。",
+    "en": "You can now save a notebook as a template even when the card has a long name.",
+    "ja": "カード名が長くても、手帳をテンプレートに保存できます。",
+    "ko": "카드 이름이 길어도 메모장을 템플릿으로 저장할 수 있어요."
+  }
+}
