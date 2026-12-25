@@ -3007,7 +3007,8 @@
   "d29dc3c464cc3": "The lane was out of order and the message was not sent on.",
   "d9d79270eb39b": "Percent of replies where the model refused, 0-100. Refusals are not failures. A class of cards with too few records is absent; `all` is given only when neither class has enough.",
   "d93f87d734499": "The last 24 hours, oldest first; the last one is still running.",
-  "db8f1cbfacea9": "Success percent of the hour. Absent when the hour has fewer than 10 records; `state` is then `few`, or `no_data` when it has none.",
+  "db8f1cbfacea9": "Success percent of the hour. Absent when the hour has fewer than 5 records; `state` is then `few`, or `no_data` when it has none.",
+  "d494ee7267676": "True when `success` rests on fewer than 10 records. Omitted otherwise.",
   "d569596a28efb": "Color of the hour, by the same limits as `light`.",
   "dcc3c01601b9d": "When the figures were read, Unix milliseconds."
 }

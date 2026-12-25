@@ -29493,7 +29493,11 @@
                   "type": "integer",
                   "minimum": 0,
                   "maximum": 100,
-                  "description": "Success percent of the hour. Absent when the hour has fewer than 10 records; `state` is then `few`, or `no_data` when it has none."
+                  "description": "Success percent of the hour. Absent when the hour has fewer than 5 records; `state` is then `few`, or `no_data` when it has none."
+                },
+                "fewRecords": {
+                  "type": "boolean",
+                  "description": "True when `success` rests on fewer than 10 records. Omitted otherwise."
                 },
                 "state": {
                   "type": "string",
