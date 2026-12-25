@@ -1,6 +1,6 @@
 import spdxIds from "spdx-license-ids/index.json";
 import { isComponentManifest, isSourceManifest, projectComponentIndex, type SourceManifest } from "./game-contract";
-import { discardBody, encodeGitPath, githubBlockQuery, githubCommit, githubRepository, GITHUB_RAW } from "./game-github";
+import { discardBody, encodeGitPath, githubBlockQuery, githubCommit, githubRepository, GITHUB_RAW, isRepositoryId, rememberRepositoryId } from "./game-github";
 import { useGameRateLimit } from "./game-rate-limit";
 import { HttpError, type Env } from "./types";
 
@@ -106,9 +106,36 @@ async function fromGit<T>(input: Promise<string>, parse: (raw: string) => T, mis
 
 export async function defaultSourceCommit(env: Env, repository: GameRepository) {
   const info = await fromGit(requestGitHub(env, gitApi(repository), DATA_LIMIT), readJson, "source_missing", "not_a_source") as
-    { private?: unknown; default_branch?: unknown } | null;
+    { id?: unknown; private?: unknown; default_branch?: unknown } | null;
   if (info?.private !== false || typeof info.default_branch !== "string" || !info.default_branch.length) throw new HttpError(404, "source_missing");
+  if (isRepositoryId(info.id)) await env.DB.batch(rememberRepositoryId(env.DB, repository.owner, repository.repo, info.id));
   return resolveSourceRef(env, repository, `refs/heads/${info.default_branch}`);
+}
+
+/**
+ * 封鎖整個來源時查它的固定編號；審核員已附上就直接用。改過名的倉庫會回轉址，編號就在轉址網址裡。
+ * GitHub 讀不到時用先前記過的（只有一個才算數），再沒有就回 null，封鎖照樣按名字生效。
+ */
+export async function findRepositoryId(env: Env, repository: GameRepository, given?: number): Promise<number | null> {
+  let id: unknown = given;
+  if (given === undefined) try {
+    const response = await fetch(gitApi(repository), { redirect: "manual", signal: AbortSignal.timeout(8000), headers: {
+      "User-Agent": "Hearthroom component source",
+    } });
+    const moved = /^https:\/\/api\.github\.com\/repositories\/(\d+)$/.exec(response.headers.get("Location") ?? "");
+    if (response.status >= 300 && response.status < 400 && moved) {
+      await discardBody(response);
+      id = Number(moved[1]);
+    } else if (response.ok) id = (await response.json<{ id?: unknown } | null>())?.id;
+    else await discardBody(response);
+  } catch { /* 封鎖不等 GitHub。 */ }
+  if (isRepositoryId(id)) {
+    await env.DB.batch(rememberRepositoryId(env.DB, repository.owner, repository.repo, id));
+    return id;
+  }
+  const known = await env.DB.prepare("SELECT repo_id FROM game_source_identities WHERE owner=? AND repo=? LIMIT 2")
+    .bind(repository.owner, repository.repo).all<{ repo_id: number }>();
+  return known.results.length === 1 ? known.results[0]!.repo_id : null;
 }
 
 async function resolveSourceRef(env: Env, repository: GameRepository, ref: string) {
