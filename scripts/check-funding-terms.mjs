@@ -19,5 +19,7 @@ const panel = only("付款面板", readFileSync(fileURLToPath(new URL("../web/sr
 let source = "";
 try { source = execFileSync("git", ["-C", repo, "show", `${ref}:provider/internal/service/roomfund/roomfund.go`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); } catch { fail(`${ref} 讀不到計費伺服器的付款程式`); }
 const server = only("計費伺服器", source, /^const TermsVersion = "([^"]+)"$/gm);
+const drill = only("關閉演練", readFileSync(fileURLToPath(new URL("./drill-room-ai-killswitch.mjs", import.meta.url)), "utf8"), /^const TERMS = "([^"]+)";$/gm);
+if (drill !== panel) fail(`付款面板是 ${panel}，關閉演練是 ${drill}`);
 if (panel !== server) fail(`付款面板是 ${panel}，計費伺服器是 ${server}`);
 console.log(`條款版本一致：${panel}`);
