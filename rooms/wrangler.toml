@@ -1,0 +1,18 @@
+# 房間服務：每間房一個 Durable Object。跟主站分開部署，主站發版不會斷掉進行中的房間；
+# Durable Object 的類別異動之後主站也仍然能退版。
+# 沒有自己的公開 API：進房由主站驗過身分後以綁定呼叫，公開的只有帶一次性入場券的 WebSocket。
+name = "hearthroom-rooms"
+main = "src/index.ts"
+compatibility_date = "2026-08-22"
+
+[[durable_objects.bindings]]
+name = "ROOMS"
+class_name = "Room"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["Room"]
+
+[observability]
+enabled = true
+redact_query_string = true

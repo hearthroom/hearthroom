@@ -1,0 +1,206 @@
+/**
+ * 一間房間。規則全在 room-engine.ts（跟本機假房間同一份）；這裡只做落盤、連線與鬧鐘。
+ *
+ * 會休眠：沒有人說話時物件離開記憶體、連線還在，也不計時長。所以記憶體裡的東西隨時會不見，
+ * 醒來時從資料表與連線附帶的小資料重建。唯一不落盤的是限流配額，休眠過就等於重新算，影響很小。
+ */
+import { DurableObject } from "cloudflare:workers";
+import { roomError, type ClientFrame, type RoomCreateOptions } from "../../stage/src/common/room";
+import { RoomEngine, type RoomOutput, type RoomPerson, type RoomPreview, type RoomSnapshot, type RoomWrite } from "../../stage/src/common/room-engine";
+import { ROOM_CLOSE, ROOM_PROTOCOL } from "../../stage/src/common/room-socket";
+
+export interface Env { ROOMS: DurableObjectNamespace<Room> }
+export type EnterRequest = { create: Required<RoomCreateOptions> } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } };
+export type EnterResult = { ok: true; ticket: string; page: number } | { ok: false; code: string; data?: Record<string, unknown> };
+type Attachment = { conn: string; member: string; ready: boolean; at: number };
+
+/** 入場券多久內要用掉。 */
+const TICKET_MS = 30_000;
+/** 頁面每 5 秒 ping 一次（不會叫醒物件）；這麼久沒有 ping 就當作連線已死。背景分頁的計時器最慢一分鐘一次。 */
+const SILENT_MS = { visible: 12_000, hidden: 90_000 };
+/** 多久查一次死掉的連線。沒人動作時查得少：每查一次都會把休眠中的房間叫醒。 */
+const SWEEP_MS = { active: 10_000, idle: 30_000 };
+
+const id = () => crypto.randomUUID().replaceAll("-", "").slice(0, 16);
+const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+/** 邀請碼：32 個字取 10 位，猜不到。 */
+export const newRoomCode = () => [...crypto.getRandomValues(new Uint8Array(10))].map((n) => CODE_CHARS[n % 32]).join("");
+const MUTES_MAX = 1000;
+const RESERVED = /[\u0000-\u001f]/g;
+
+export class Room extends DurableObject<Env> {
+  private engine: RoomEngine | null = null;
+  /** 剛從資料表重建、還沒跟實際的連線對過帳。 */
+  private stale = false;
+  /** 上一次有人送東西的時間。休眠過就忘了，剛好等於「沒人動作」。 */
+  private activeAt = 0;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    this.load();
+  }
+
+  protected exec<T extends Record<string, SqlStorageValue>>(query: string, ...args: SqlStorageValue[]): T[] { return this.ctx.storage.sql.exec<T>(query, ...args).toArray(); }
+
+  private tables() {
+    this.exec("CREATE TABLE IF NOT EXISTS meta (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL)");
+    this.exec("CREATE TABLE IF NOT EXISTS members (id TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID");
+    this.exec("CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID");
+    this.exec("CREATE TABLE IF NOT EXISTS log (seq INTEGER PRIMARY KEY, json TEXT NOT NULL)");
+    this.exec("CREATE TABLE IF NOT EXISTS tickets (ticket TEXT PRIMARY KEY, member TEXT NOT NULL, page INTEGER NOT NULL, expires INTEGER NOT NULL) WITHOUT ROWID");
+  }
+
+  /** 從存下來的內容重建。沒有資料表＝從沒開過，或已經結束刪除；不為了讀而建表，亂猜邀請碼不會留下東西。 */
+  private load() {
+    if (!this.exec("SELECT 1 FROM sqlite_master WHERE name = 'meta'").length) return;
+    const meta = this.exec<{ json: string }>("SELECT json FROM meta")[0];
+    if (!meta) return;
+    const rows = <T>(query: string) => this.exec<{ json: string }>(query).map((r) => JSON.parse(r.json) as T);
+    const snapshot = { meta: JSON.parse(meta.json), members: rows("SELECT json FROM members"), entries: rows("SELECT json FROM entries"), log: rows("SELECT json FROM log ORDER BY seq") } as RoomSnapshot;
+    this.engine = new RoomEngine(snapshot, id, newRoomCode);
+    this.engine.restore(this.sockets().map(([, a]) => ({ id: a.conn, member: a.member, ready: a.ready })));
+    this.stale = true;
+  }
+
+  /** 每個入口先叫：醒來後的第一件事是對帳。 */
+  private async wake(): Promise<void> {
+    if (!this.stale || !this.engine) return;
+    this.stale = false;
+    await this.apply(this.engine.reconcile(Date.now()));
+  }
+
+  private sockets(): Array<[WebSocket, Attachment]> {
+    return this.ctx.getWebSockets().map((ws) => [ws, ws.deserializeAttachment() as Attachment | null] as const)
+      .filter((x): x is [WebSocket, Attachment] => !!x[1] && x[0].readyState === WebSocket.OPEN);
+  }
+
+  /** 主站驗過身分、卡片與地區之後才叫。回一次性的入場券，憑它開連線。 */
+  async enter(code: string, version: string, person: RoomPerson, request: EnterRequest): Promise<EnterResult> {
+    await this.wake();
+    try {
+      const now = Date.now();
+      const who = { accountKey: person.accountKey, name: person.name.replace(RESERVED, "").slice(0, 40), avatarUrl: person.avatarUrl, mutes: person.mutes?.slice(0, MUTES_MAX) };
+      let memberId: string;
+      let page = 1;
+      let out: RoomOutput;
+      if ("create" in request) {
+        if (this.engine) return { ok: false, code: "CONFLICT" };
+        this.tables();
+        const made = RoomEngine.create(code, version, who, request.create, id, newRoomCode, now);
+        this.engine = made.engine; memberId = made.memberId; out = made.out;
+      } else {
+        if (!this.engine) throw roomError("ROOM_UNAVAILABLE");
+        const admitted = this.engine.admit(who, request.join.spectator, version, now, request.join.resume);
+        memberId = admitted.memberId; page = admitted.page; out = admitted.out;
+      }
+      const ticket = crypto.randomUUID().replaceAll("-", "") + id();
+      await this.apply(out, () => {
+        this.exec("DELETE FROM tickets WHERE expires < ?", now);
+        this.exec("INSERT INTO tickets (ticket, member, page, expires) VALUES (?, ?, ?, ?)", ticket, memberId, page, now + TICKET_MS);
+      });
+      return { ok: true, ticket, page };
+    } catch (e) {
+      const err = e as { code?: string; data?: Record<string, unknown> };
+      if (typeof err.code !== "string") throw e;
+      return { ok: false, code: err.code, ...(err.data ? { data: err.data } : {}) };
+    }
+  }
+
+  /** 進房前的平台頁面用。進不去的一律 null。 */
+  async preview(accountKey: string): Promise<RoomPreview | null> { return this.engine?.preview(accountKey) ?? null; }
+
+  /** 他在房間裡封鎖或解除封鎖了人。 */
+  async setMutes(accountKey: string, mutes: string[]): Promise<void> {
+    await this.wake();
+    if (this.engine) await this.apply(this.engine.setMutes(accountKey, mutes.slice(0, MUTES_MAX), Date.now()));
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const [protocol, ticket] = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(",").map((s) => s.trim());
+    if (request.headers.get("Upgrade") !== "websocket" || protocol !== ROOM_PROTOCOL || !ticket || !this.engine) return new Response(null, { status: 404 });
+    const row = this.exec<{ member: string; page: number; expires: number }>("DELETE FROM tickets WHERE ticket = ? RETURNING member, page, expires", ticket)[0];
+    if (!row || row.expires < Date.now()) return new Response(null, { status: 404 });
+    await this.wake();
+    const { 0: client, 1: server } = new WebSocketPair();
+    const conn = id();
+    this.ctx.acceptWebSocket(server);
+    server.serializeAttachment({ conn, member: row.member, ready: false, at: Date.now() } satisfies Attachment);
+    await this.apply(this.engine.attach(row.member, conn, row.page, Date.now()));
+    return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": ROOM_PROTOCOL } });
+  }
+
+  async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    const at = ws.deserializeAttachment() as Attachment | null;
+    if (!at || !this.engine || typeof message !== "string" || message.length > 4 * 1024 * 1024) return;
+    await this.wake();
+    let frame: ClientFrame;
+    try { frame = JSON.parse(message); } catch { return; }
+    this.activeAt = Date.now();
+    const out = this.engine.receive(at.conn, frame, this.activeAt);
+    if (frame?.t === "hello" && !at.ready) ws.serializeAttachment({ ...at, ready: true });
+    await this.apply(out);
+  }
+
+  async webSocketClose(ws: WebSocket): Promise<void> { await this.gone(ws); }
+  async webSocketError(ws: WebSocket): Promise<void> { await this.gone(ws); }
+  private async gone(ws: WebSocket) {
+    await this.wake();
+    const at = ws.deserializeAttachment() as Attachment | null;
+    if (at && this.engine) await this.apply(this.engine.detach(at.conn, Date.now()));
+  }
+
+  async alarm(): Promise<void> {
+    if (!this.engine) return;
+    await this.wake();
+    const now = Date.now();
+    // 行動網路斷掉時常常收不到關閉通知：太久沒有 ping 的連線自己收掉
+    for (const [ws, at] of this.sockets()) {
+      const heard = this.heardAt(ws, at);
+      if (now - heard > SILENT_MS[this.engine.isHidden(at.member) ? "hidden" : "visible"]) { ws.close(1001); await this.apply(this.engine.detach(at.conn, now, heard)); }
+    }
+    await this.apply(this.engine.tick(now));
+  }
+  /** 最後一次聽到這條連線；還沒 ping 過的從連上那一刻算。 */
+  protected heardAt(ws: WebSocket, at: Attachment): number { return this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? at.at; }
+
+  /**
+   * 開下一間：先開好才記下來。期間擋住這一間的其他事件，送出的順序才不會亂。
+   * 開不成就重置這一間：還沒寫進去的不算，頁面自己接回來，按的人看到網路錯誤可以再按；多開的空房間會自己過期。
+   */
+  private async spawn({ code, version, person, options }: NonNullable<RoomOutput["spawn"]>): Promise<void> {
+    const made = await this.ctx.blockConcurrencyWhile(() => this.env.ROOMS.get(this.env.ROOMS.idFromName(code)).enter(code, version, person, { create: options }).catch(() => null));
+    if (!made?.ok) this.ctx.abort("next room could not be opened");
+  }
+
+  /** 先落盤、再送出、最後收線。寫入是同一個交易，做到一半不會留下半套。 */
+  private async apply(out: RoomOutput, also?: () => void): Promise<void> {
+    if (out.spawn) await this.spawn(out.spawn);
+    const destroyed = out.writes.some((w) => w.t === "destroy");
+    if (!destroyed && (out.writes.length || also)) this.ctx.storage.transactionSync(() => { for (const w of out.writes) this.write(w); also?.(); });
+    const byConn = new Map(this.sockets().map(([ws, a]) => [a.conn, ws]));
+    for (const { conn, frame } of out.sends) try { byConn.get(conn)?.send(JSON.stringify(frame)); } catch { /* 已經斷了，等關閉通知 */ }
+    for (const { conn, reason } of out.closes) byConn.get(conn)?.close(ROOM_CLOSE[reason], reason);
+    if (destroyed) {
+      this.engine = null;
+      await this.ctx.storage.deleteAlarm();
+      await this.ctx.storage.deleteAll();
+      return;
+    }
+    if (out.alarmAt === null) return;
+    const now = Date.now();
+    const next = this.engine?.connections().length ? Math.min(out.alarmAt, now + (now - this.activeAt < SWEEP_MS.idle ? SWEEP_MS.active : SWEEP_MS.idle)) : out.alarmAt;
+    const current = await this.ctx.storage.getAlarm();
+    // 只往前調：設鬧鐘算一次寫入，每則訊息都設會白花錢；早醒一次只是多看一眼
+    if (current === null || current > next || current < now) await this.ctx.storage.setAlarm(next);
+  }
+
+  private write(w: RoomWrite) {
+    if (w.t === "meta") this.exec("INSERT INTO meta (id, json) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json", JSON.stringify(w.meta));
+    else if (w.t === "member") this.exec("INSERT INTO members (id, json) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json", w.member.id, JSON.stringify(w.member));
+    else if (w.t === "entry") this.exec("INSERT INTO entries (key, json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET json = excluded.json", w.entry.key, JSON.stringify(w.entry));
+    else if (w.t === "entry.remove") this.exec("DELETE FROM entries WHERE key = ?", w.key);
+    else if (w.t === "message") this.exec("INSERT INTO log (seq, json) VALUES (?, ?)", w.message.seq, JSON.stringify(w.message));
+    else if (w.t === "log.trim") this.exec("DELETE FROM log WHERE seq <= ?", w.upTo);
+  }
+}
