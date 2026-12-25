@@ -76,7 +76,7 @@ function finish() { target.value = null; picking.value = false; }
           <strong>{{ $t(`rooms.reason.${item.reason}`) }}</strong>
           <p class="subtle"><template v-if="item.cardName">{{ item.cardName }}{{ $t("rooms.members.separator") }}</template><time :datetime="new Date(item.createdAt).toISOString()">{{ dateTime(item.createdAt) }}</time></p>
         </div>
-        <span class="chip room-reports__result" :class="{ 'room-reports__result--pending': !item.result, 'room-reports__result--upheld': item.result === 'upheld' }">{{ $t(`cardReports.result.${item.result ?? "pending"}`) }}</span>
+        <span class="chip room-reports__result" :class="{ 'room-reports__result--pending': !item.result, 'room-reports__result--upheld': item.result === 'upheld' }">{{ $t(`rooms.myReports.result.${item.result ?? "pending"}`) }}</span>
       </li>
     </ul>
     <button v-if="more" type="button" class="btn room-reports__more" :disabled="loading" @click="load(true)">{{ $t("res.more") }}</button>
