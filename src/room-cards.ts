@@ -4,12 +4,18 @@ import type { CardRow } from "./cards";
 import type { ProviderId } from "./providers";
 import type { RoomCard, RoomCards, RoomNamespace } from "./room-entry";
 import {
-  captureRoomCardVersion, checkRoomJoinCardEligibility, readActiveRoomCardVersion, releaseRoomCardVersion, setRoomMembershipGateway,
+  captureRoomCardVersion, checkRoomJoinCardEligibility, previewHostRoomExtensions, readActiveRoomCardVersion, releaseRoomCardVersion, setRoomMembershipGateway,
 } from "./room-version";
 import { HttpError, pickLocale, type Env } from "./types";
 
 type Ctx = Context<{ Bindings: Env }>;
 export const roomsOf = (env: Env) => (env.ROOMS as unknown as RoomNamespace | undefined) ?? null;
+
+/** 房間的錯誤碼只有固定幾種；卡片這邊的原因放在 reason，頁面才說得出是哪一種。 */
+function refusedCard(e: unknown): unknown {
+  if (!(e instanceof HttpError) || e.message === "VERSION_MISMATCH") return e;
+  return e.status >= 500 ? new HttpError(503, "NETWORK", undefined, { reason: e.message }) : new HttpError(403, "NOT_ALLOWED", undefined, { ...e.extra, reason: e.message });
+}
 
 export function roomCards(lang: (c: Ctx) => string): RoomCards {
   const shown = (c: Ctx, card: CardRow | null, id = 0): RoomCard => !card ? { id, name: "", coverUrl: null } : ({ id: Number(card.id), name: pickLocale(JSON.parse(card.names), lang(c)), coverUrl: card.background_url });
@@ -29,10 +35,7 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
         });
         return { version: made.versionToken, card: shown(c, made.card) };
       } catch (e) {
-        // 房間的錯誤碼只有固定幾種；卡片這邊的原因放在 reason，頁面才說得出是哪一種
-        if (!(e instanceof HttpError) || e.message === "VERSION_MISMATCH") throw e;
-        if (e.status >= 500) throw new HttpError(503, "NETWORK", undefined, { reason: e.message });
-        throw new HttpError(403, "NOT_ALLOWED", undefined, { ...e.extra, reason: e.message });
+        throw refusedCard(e);
       }
     },
     async check(c, roomId, viewer, joining) {
@@ -40,6 +43,11 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
       if (found.ok) return { ok: true, card: shown(c, found.card, found.room.card_id), version: found.room.version_token, extensions: found.extensions };
       if (found.error === "extension_unusable" && found.card) return { ok: false, reason: "extensions", card: shown(c, found.card), extensions: found.extensions ?? [] };
       return { ok: false, reason: found.error === "adult_content" ? "adult" : found.error === "region_unavailable" ? "region" : found.error === "card_private_unavailable" ? "closed" : "gone" };
+    },
+    async extensions(c, ref, viewer) {
+      try {
+        return (await previewHostRoomExtensions(c.env, { cardRef: ref, hostAuthorization: viewer.authorization || undefined, viewerAllowAdult: viewer.allowAdult, viewerCountryRegion: viewer.countryRegion })).extensions;
+      } catch (e) { throw refusedCard(e); }
     },
     async release(c, roomId) { await releaseRoomCardVersion(c.env, roomId); },
   };

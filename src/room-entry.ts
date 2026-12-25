@@ -56,6 +56,8 @@ export interface RoomCards {
   /** joining：第一次進來。已經在房裡的人（重新整理）只擋被撤回的卡，不擋作者後來改的公開設定。 */
   check(c: Ctx, roomId: string, viewer: RoomViewer, joining: boolean): Promise<RoomCardCheck>;
   release(c: Ctx, roomId: string): Promise<void>;
+  /** 這個人現在開房會用到哪些擴充：開房前給房主確認。 */
+  extensions(c: Ctx, ref: string, viewer: RoomViewer): Promise<RoomExtensionView[]>;
 }
 export interface RoomEntryDeps { rooms(env: Env): RoomNamespace | null; cards: RoomCards; newCode(): string }
 
@@ -71,7 +73,7 @@ const refuse = (code: string, extra?: Record<string, unknown>) => new HttpError(
 const failed = (f: Failure) => refuse(f.code, f.data);
 const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-type Operation = "open" | "invite" | "enter" | "next";
+type Operation = "open" | "extensions" | "invite" | "enter" | "next";
 
 export function createRoomEntryRoutes(deps: RoomEntryDeps) {
   const routes = new Hono<{ Bindings: Env }>();
@@ -168,6 +170,12 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     });
   }));
 
+  routes.get("/v1/rooms/extensions", entrance("extensions", async (c) => {
+    const ref = c.req.query("card") ?? "";
+    if (!ref || ref.length > 128) throw refuse("INVALID_ARGS");
+    return c.json({ extensions: await deps.cards.extensions(c, ref, await viewerOf(c)) });
+  }));
+
   routes.get("/v1/rooms/:code/invite", entrance("invite", async (c, member, at) => {
     const code = (c.req.param("code") ?? "").toUpperCase();
     if (!CODE.test(code)) return c.json({ kind: "unavailable" });
@@ -204,6 +212,8 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
       const asked = await room.enter(code, "", person, join);
       throw refuse("ROOM_UNAVAILABLE", !asked.ok && asked.code === "ROOM_UNAVAILABLE" ? asked.data : undefined);
     }
+    // 從一張卡裡輸入別張卡的邀請碼：不能加入，也不說那是哪一張
+    if (b.card !== undefined && b.card !== card.card.id) throw refuse("ROOM_UNAVAILABLE");
     const made = await room.enter(code, card.version, person, join);
     if (!made.ok) throw failed(made);
     if (!inside) await attend(c, member, person, room, code, card.card);
