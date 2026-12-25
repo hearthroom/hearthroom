@@ -516,6 +516,7 @@
   "wallet.reason.campaign": "Event reward",
   "wallet.reason.chat": "Character chat",
   "wallet.reason.memory": "Memory compaction",
+  "wallet.reason.room": "AI replies in a room",
   "wallet.reason.api": "API usage",
   "wallet.reason.image": "Image generation",
   "wallet.reason.speech": "Voice",

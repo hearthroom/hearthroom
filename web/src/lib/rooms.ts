@@ -7,9 +7,10 @@
  */
 import { communityRequest } from "./community";
 import { ApiError } from "./api";
+import type { RoomFundingLink } from "./room-funding";
 
 export type RoomPresence = "online" | "away" | "offline";
-export type RoomPanelName = "invite" | "members" | "member";
+export type RoomPanelName = "invite" | "members" | "member" | "payment";
 
 export interface RoomPanelMember {
   id: string;
@@ -42,6 +43,8 @@ export interface RoomPanelState {
   members: readonly RoomPanelMember[];
   /** 現任主控者。停住時是空著的，或是還沒回來的那一位。 */
   leadId: string | null;
+  /** 這間房能由一個人付 AI 的積分才有。每次重新連上都換一個新的物件，面板才會重讀。 */
+  funding?: RoomFundingLink | null;
 }
 
 /** 動作失敗時丟帶 code 的錯誤，code 照舞台的 RoomErrorCode。 */
@@ -53,6 +56,8 @@ export interface RoomPanelHost {
   setLocked(on: boolean): Promise<unknown>;
   remove(memberId: string): Promise<unknown>;
   end(): Promise<unknown>;
+  /** 計費伺服器還不認得這間房時，請主站補開局。 */
+  openFunding?(): Promise<unknown>;
 }
 
 /** 房間結束後聊天留幾小時供檢舉；跟房間服務的 ROOM_KEEP_MS 同一個數字，隱私頁照它寫。 */
@@ -215,6 +220,8 @@ export type RoomInvite =
       canSpectate: boolean;
       /** 沒有就不提。有一個不能用就不能加入：全房要用同一組。 */
       extensions?: readonly RoomExtension[];
+      /** 有人在付 AI 的積分時才有。 */
+      funding?: { status: string; payers: readonly { name: string; avatarUrl: string }[] } | null;
       self: { name: string; avatarUrl: string };
     }
   | { kind: "unavailable" }

@@ -8,12 +8,15 @@
  * 倒數的那一條看 info.closingAt 自己出現。
  * 停住的那一條只給旁觀的人：玩家在畫面前時系統一定已經挑了人接手，閃一下反而嚇到人。
  *
+ * 付款：房間給了 state.funding 才有。誰在付寫在成員面板，停下來等人接著付、要付款的人同意時各出一條，不蓋住遊戲。
+ *
  * 檢舉與封鎖不靠房間連線，所以房間結束時這兩張留著，其餘的關掉。
  */
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useSession } from "@/lib/session";
-import { dateTime } from "@/lib/format";
+import { dateTime, whole } from "@/lib/format";
+import { fundingCode, raiseFunding, stopFunding, useRoomFunding, type FundingEvent, type FundingResult, type RoomFundingLink } from "@/lib/room-funding";
 import { useLocalePath } from "@/lib/use-locale";
 import { useRoomsMessages } from "@/lib/games-messages";
 import { installPrompt } from "@/lib/pwa";
@@ -22,8 +25,11 @@ import PresetSheet from "@/components/preset/PresetSheet.vue";
 import ActionToast from "@/components/ActionToast.vue";
 import RoomClosing from "./RoomClosing.vue";
 import RoomInvite from "./RoomInvite.vue";
+import RoomPay from "./RoomPay.vue";
+import RoomPayment from "./RoomPayment.vue";
 import RoomReport from "./RoomReport.vue";
 import RoomRow from "./RoomRow.vue";
+import RoomSpending from "./RoomSpending.vue";
 
 const props = defineProps<{ host: RoomPanelHost; /** 封鎖名單的網址；卡片子網域沒有站內路由時由宿主給完整網址。 */ blocksHref?: string }>();
 const { t } = useI18n();
@@ -35,7 +41,9 @@ type Person = Pick<RoomPanelMember, "id" | "name" | "avatarUrl">;
 interface RoomRef { code: string; cardName: string }
 type View =
   | { name: "restricted"; until: number }
-  | { name: "invite" | "members" | "end" }
+  | { name: "invite" | "members" | "end" | "payment" }
+  | { name: "pay"; link: RoomFundingLink; segmentId?: string }
+  | { name: "spending"; roomId: string; segmentId: string; result: FundingResult }
   | { name: "member" | "remove"; who: Person }
   | { name: "blocksFull"; who: Person; room: RoomRef }
   | { name: "report"; who: Person; room: RoomRef; anchor?: RoomAnchor };
@@ -53,6 +61,7 @@ const isHost = computed(() => !!info.value && info.value.host === info.value.sel
 const busy = ref(false);
 const error = ref("");
 const reportTitle = ref("");
+const payTitle = ref("");
 const blocksUrl = computed(() => props.blocksHref ?? lp("/settings/content#blocked"));
 
 // ---- 面板的進出 ----
@@ -73,6 +82,7 @@ const closeAll = () => show([]);
 function open(panel: RoomPanelName, memberId?: string | null, anchor?: RoomAnchor): boolean {
   const now = state.value;
   if (!now) return false;
+  if (panel === "payment") { if (!payStep.value) return false; void show([payStep.value]); return true; }
   if (panel !== "member") { void show([{ name: panel }]); return true; }
   const who = now.members.find((m) => m.id === memberId);
   if (!who) return false;
@@ -91,7 +101,7 @@ defineExpose({ open, showRestricted, showWithdrawn });
 
 watch(state, (now) => {
   if (now) { withdrawn.value = false; return; }
-  const keep = stack.value.filter((v) => v.name === "report" || v.name === "blocksFull" || v.name === "restricted");
+  const keep = stack.value.filter((v) => v.name === "report" || v.name === "blocksFull" || v.name === "restricted" || v.name === "spending");
   if (keep.length !== stack.value.length) void show(keep);
 });
 
@@ -166,6 +176,80 @@ async function undoBlock(id: string, who: Person, room: RoomRef) {
   }
 }
 
+// ---- 付款 ----
+const funding = useRoomFunding({
+  link: () => state.value?.funding ?? null,
+  token: () => session.accessToken(),
+  reopen: async () => props.host.openFunding?.(),
+  told: toldFunding,
+});
+const money = funding.state;
+const nameOf = (id: string) => state.value?.members.find((m) => m.id === id)?.name ?? "";
+const payer = computed(() => money.value?.segment?.payers[0] ?? null);
+const payNote = computed(() => {
+  const now = money.value;
+  if (!now) return "";
+  if (!now.available || now.ai.status === "off") return t("rooms.pay.off");
+  if (now.ai.status === "card_unavailable") return t("rooms.pay.cardOff");
+  if (now.ai.status === "settling" || now.segment?.status === "closing") return t("rooms.pay.settling");
+  if (!payer.value) return t("rooms.pay.nobody");
+  return payer.value.isSelf ? t("rooms.pay.byYou") : t("rooms.pay.by", { name: nameOf(payer.value.memberId) });
+});
+/** 成員面板的「付款方式」點下去到哪裡；沒有他能做的就只是一列字。 */
+const payStep = computed<View | null>(() => {
+  const now = money.value, link = state.value?.funding;
+  if (!now || !link) return null;
+  if (payer.value?.isSelf && now.mine) return { name: "payment" };
+  if (now.available && now.ai.status === "needs_payer") return { name: "pay", link };
+  return now.mine?.result ? { name: "spending", roomId: link.roomId, segmentId: now.mine.segmentId, result: now.mine.result } : null;
+});
+const confirm = computed(() => payer.value?.isSelf ? money.value?.mine?.confirm ?? null : null);
+const payHidden = ref(false);
+/** 一次只出一條：要付款的人同意優先，其次才是請人接著付。房間要結束時都不出。 */
+const payBar = computed(() => !state.value || closing.value !== null || paused.value ? null : confirm.value ? "confirm" as const
+  : funding.dropped.value && money.value?.available && money.value.ai.status === "needs_payer" && !payHidden.value ? "dropped" as const : null);
+watch(funding.dropped, () => { payHidden.value = false; });
+// 自己付的那一段收尾了，或這時已經有別人在付：開著的付款面板不留著
+watch(payer, (now) => { if ((view.value?.name === "payment" && !now?.isSelf) || (view.value?.name === "pay" && !view.value.segmentId && now && !now.isSelf)) void closeAll(); });
+
+function toldFunding(event: FundingEvent) {
+  if (event.kind === "started") {
+    const name = nameOf(event.payer.memberId);
+    if (event.mine) toast.value = { message: t("rooms.pay.startedMine", { n: whole(event.mine.totalLimit) }) };
+    else if (name) toast.value = { message: t("rooms.pay.started", { name }) };
+    return;
+  }
+  const { roomId, segmentId, result } = event;
+  toast.value = { message: result.returned ? t("rooms.pay.ended", { n: whole(result.charged), back: whole(result.returned) }) : t("rooms.pay.endedAll", { n: whole(result.charged) }),
+    label: t("rooms.pay.detail"), act: () => { toast.value = null; void show([{ name: "spending", roomId, segmentId, result }]); } };
+}
+async function payAction(send: (token: string, at: { roomId: string; segmentId: string }) => ReturnType<typeof stopFunding>) {
+  const roomId = state.value?.funding?.roomId, segmentId = money.value?.mine?.segmentId;
+  if (busy.value || !roomId || !segmentId) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    const token = await session.accessToken();
+    if (!token) throw new Error("session required");
+    funding.apply(await send(token, { roomId, segmentId }));
+    if (view.value?.name === "payment") await closeAll();
+  } catch (err) {
+    // 那一段已經收尾：重讀就會換成現在的樣子，不算失敗
+    if (fundingCode(err) !== "room_funding_segment_closed") {
+      if (view.value) error.value = t("rooms.actionFailed"); else toast.value = { message: t("rooms.actionFailed") };
+    }
+    void funding.refresh();
+  } finally {
+    busy.value = false;
+  }
+}
+const stopPaying = () => payAction(stopFunding);
+const agree = () => payAction((token, at) => { const { totalLimit, perCallLimit, termsHash } = confirm.value!; return raiseFunding(token, { ...at, totalLimit: totalLimit.to, perCallLimit: perCallLimit.to, termsHash }); });
+const raise = (inside: boolean) => {
+  const link = state.value?.funding, segmentId = money.value?.mine?.segmentId;
+  if (link && segmentId) void show([...(inside ? stack.value : []), { name: "pay", link, segmentId }]);
+};
+
 // ---- 遊戲停住 ----
 const paused = computed(() => !!info.value?.leadPaused && !!selfMember.value?.spectator);
 const selfMember = computed(() => state.value?.members.find((m) => m.id === info.value?.self) ?? null);
@@ -174,6 +258,9 @@ const title = computed(() => {
   const v = view.value;
   switch (v?.name) {
     case "restricted": return t("rooms.restricted.title");
+    case "pay": return payTitle.value;
+    case "payment": return t("rooms.pay.byYou");
+    case "spending": return t("rooms.spending.title");
     case "invite": return t("rooms.invite.title");
     case "members": return t("rooms.members.title");
     case "end": return t("rooms.end.title");
@@ -199,6 +286,26 @@ const title = computed(() => {
       </section>
     </Teleport>
 
+    <Teleport v-if="payBar" to="body">
+      <section class="room-paused room-bar" :role="payBar === 'confirm' ? 'alert' : 'status'" :data-testid="`room-pay-${payBar}`">
+        <div class="room-bar__text">
+          <strong>{{ payBar === "dropped" ? $t("rooms.pay.dropped") : confirm!.kind === "total" ? $t("rooms.pay.used", { n: whole(confirm!.totalLimit.from) }) : $t("rooms.pay.confirm") }}</strong>
+          <p v-if="payBar === 'confirm' && confirm!.kind === 'per_call'">{{ $t("rooms.pay.confirmCall", { from: whole(confirm!.perCallLimit.from), to: whole(confirm!.perCallLimit.to), total: whole(confirm!.totalLimit.to) }) }}</p>
+        </div>
+        <div class="room-bar__actions">
+          <template v-if="payBar === 'dropped'">
+            <button type="button" class="btn" @click="payHidden = true">{{ $t("rooms.pay.close") }}</button>
+            <button type="button" class="btn btn--primary" data-testid="room-pay-open" @click="open('payment')">{{ $t("rooms.pay.title") }}</button>
+          </template>
+          <template v-else>
+            <button type="button" class="btn" :disabled="busy" data-testid="room-pay-stop" @click="stopPaying">{{ $t("rooms.pay.stop") }}</button>
+            <button v-if="confirm!.kind === 'total'" type="button" class="btn btn--primary" :disabled="busy" data-testid="room-pay-raise" @click="raise(false)">{{ $t("rooms.pay.raise") }}</button>
+            <button v-else type="button" class="btn btn--primary" :disabled="busy" data-testid="room-pay-agree" @click="agree">{{ $t("rooms.pay.agree") }}</button>
+          </template>
+        </div>
+      </section>
+    </Teleport>
+
     <PresetSheet v-if="view" :title="title" testid="room-panel" @close="back">
       <div ref="body" class="room-panel" :data-view="view.name">
         <template v-if="view.name === 'restricted'">
@@ -211,6 +318,9 @@ const title = computed(() => {
         <template v-else-if="view.name === 'members' && state">
           <div class="room-panel__rows">
             <RoomRow v-for="m in state.members" :key="m.id" person :title="display(m)" :avatar="m.avatarUrl" :note="memberNote(m)" :action="m.id !== state.info.self" @click="m.id !== state.info.self && push({ name: 'member', who: person(m) })" />
+          </div>
+          <div v-if="payNote" class="room-panel__rows room-panel__host">
+            <RoomRow :title="$t('rooms.pay.method')" :note="payNote" :action="!!payStep" data-testid="room-payment" @click="payStep && push(payStep)" />
           </div>
           <button v-if="closing === null" type="button" class="btn btn--lg" data-testid="room-invite" @click="push({ name: 'invite' })">{{ $t("rooms.invite.title") }}</button>
           <div v-if="isHost" class="room-panel__rows room-panel__host">
@@ -262,6 +372,13 @@ const title = computed(() => {
           </div>
         </template>
 
+        <RoomPay
+          v-else-if="view.name === 'pay'" :key="view.link.roomId + (view.segmentId ?? '')" v-model:title="payTitle" :link="view.link" :segment-id="view.segmentId"
+          @close="back" @done="(now) => { closeAll(); funding.apply(now); }" @gone="closeAll(); funding.refresh()"
+        />
+        <RoomPayment v-else-if="view.name === 'payment' && money?.mine" :mine="money.mine" :busy="busy" @stop="stopPaying" @raise="raise(true)" />
+        <RoomSpending v-else-if="view.name === 'spending'" :key="view.segmentId" :room-id="view.roomId" :segment-id="view.segmentId" :result="view.result" />
+
         <RoomReport
           v-else-if="view.name === 'report'" :key="view.who.id" v-model:title="reportTitle" :can-block="!live(view.who)?.muted"
           :target="{ roomCode: view.room.code, memberId: view.who.id, nickname: view.who.name, avatarUrl: view.who.avatarUrl, anchor: view.anchor }"
@@ -300,5 +417,12 @@ const title = computed(() => {
   width: min(560px, calc(100vw - 2 * var(--s-3))); padding: var(--s-3) var(--s-4);
   background: var(--surface); color: var(--text); border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--line), var(--shadow-md);
 }
+.room-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
+.room-bar__text { flex: 1 1 14em; min-width: 0; }
+.room-bar__actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-inline-start: auto; }
+.room-panel :deep(.room-sum) { display: grid; margin: 0; }
+.room-panel :deep(.room-sum div) { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-4); min-height: 32px; font-size: 14px; }
+.room-panel :deep(.room-sum dt) { color: var(--text-2); }
+.room-panel :deep(.room-sum dd) { margin: 0; font-weight: 500; text-align: end; font-variant-numeric: tabular-nums; }
 .room-paused p { margin: 2px 0 0; font-size: 14px; line-height: 1.5; color: var(--text-2); }
 </style>

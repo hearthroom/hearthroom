@@ -545,3 +545,98 @@ describe("文案", () => {
     }
   });
 });
+
+describe("付款", () => {
+  const limits = { shared: { totalLimit: 240, perCallLimit: 18 } };
+  let funding: Record<string, unknown>;
+  const none = { revision: 1, available: true, ai: { status: "needs_payer" }, segment: null, mine: null };
+  const mineNow = (more = {}) => ({ revision: 2, available: true, ai: { status: "ready" }, segment: { segmentId: "s1", mode: "host_pays", status: "active", payers: [{ memberId: "kai", isSelf: true }] }, mine: { segmentId: "s1", status: "active", limits, spent: null, latestEndAt: null, confirm: null, result: null, ...more } });
+  const quote = (more = {}) => ({ status: "ready", mode: "host_pays", termsHash: "h1", available: 1860, minTotalLimit: 90, maxTotalLimit: 1860, perCallLimit: 18, roundCredits: 240, options: [{ kind: "one_round", totalLimit: 240, rounds: 1, affordable: true, expiring: null }], defaultTotalLimit: 240, selected: null, previousTotalLimit: null, pollAfterMs: null, ...more });
+  const at = (path: string) => requests.filter((r) => r.path.startsWith(`/room-funding/${path}`));
+  async function start(first: Record<string, unknown>, self = "kai") {
+    await loadRoomsMessages("zh-Hant");
+    funding = first;
+    replies["GET /room-funding/state"] = () => ({ body: funding });
+    replies["POST /room-funding/quote"] = () => ({ body: quote() });
+    const { host } = fakeHost({ ...room(self), funding: { roomId: "r1", previousRoomId: null, revision: 1 } });
+    const panels = await mount(RoomPanels, { host });
+    const push = async (next: Record<string, unknown>) => { funding = next; host.state = { ...host.state!, funding: { roomId: "r1", previousRoomId: null, revision: Number(next.revision) } }; await flush(); };
+    return { panels, push };
+  }
+
+  it("房間沒有付款這回事：成員面板沒有這一列，也不打計費伺服器", async () => {
+    const panels = await mount(RoomPanels, { host: fakeHost(room("kai")).host });
+    panels.value.open("members"); await flush();
+    expect(byId("room-payment")).toBeNull();
+    expect(panels.value.open("payment")).toBe(false);
+    expect(at("")).toEqual([]);
+  });
+
+  it("從成員面板付款：按鈕寫最多多少，送出的就是畫面上的那一份報價", async () => {
+    const { panels } = await start(none);
+    panels.value.open("members"); await flush();
+    expect(byId("room-payment")!.textContent).toContain("目前沒有人付款");
+    await click("room-payment");
+    expect(byId("pay-submit")!.textContent).toBe("付款，最多 240 積分");
+    expect(text()).toContain("最多付 240 積分（大約 1 局）");
+    replies["POST /room-funding/start"] = () => ({ body: mineNow() });
+    await click("pay-submit");
+    expect(at("start").map((r) => r.body)).toEqual([{ roomId: "r1", previousRoomId: null, mode: "host_pays", totalLimit: 240, perCallLimit: 18, termsHash: "h1" }]);
+    expect(byId("pay-submit")).toBeNull();
+    expect(text()).toContain("由你付款，最多 240 積分");
+  });
+
+  it("費用剛好變了：換上新的數字要他再按一次，不會自動送出", async () => {
+    const { panels } = await start(none);
+    panels.value.open("payment"); await flush();
+    replies["POST /room-funding/start"] = () => ({ status: 409, body: { error: "room_funding_terms_changed", detail: { quote: quote({ termsHash: "h2", perCallLimit: 30, selected: { totalLimit: 240, rounds: 1, expiring: null } }) } } });
+    await click("pay-submit");
+    expect(text()).toContain("費用有更新");
+    expect(text()).toContain("每次回覆最多 30 積分");
+    replies["POST /room-funding/start"] = () => ({ body: mineNow() });
+    expect(at("start")).toHaveLength(1);
+    await click("pay-submit");
+    expect(at("start")[1]!.body.termsHash).toBe("h2");
+  });
+
+  it("別人先付了：面板收起來，不說失敗", async () => {
+    const { panels } = await start(none);
+    panels.value.open("payment"); await flush();
+    replies["POST /room-funding/start"] = () => ({ status: 409, body: { error: "room_funding_taken" } });
+    funding = { ...none, revision: 3, ai: { status: "ready" }, segment: { segmentId: "s9", mode: "host_pays", status: "active", payers: [{ memberId: "yu", isSelf: false }] } };
+    await click("pay-submit");
+    expect(byId("pay-submit")).toBeNull();
+    expect(text()).toContain("由小羽付款，你不用付積分");
+    expect(text()).not.toContain("請再試一次");
+  });
+
+  it("自己付款：按停止付款就停，不再問；結清後說花了多少", async () => {
+    const { panels } = await start(mineNow());
+    panels.value.open("payment"); await flush();
+    expect(text()).toContain("付款結束後顯示");
+    replies["POST /room-funding/stop"] = () => ({ body: { ...none, revision: 3, mine: { ...mineNow().mine, status: "settled", spent: 214, result: { charged: 214, returned: 26, expired: 0, refunded: 0 } } } });
+    await click("payment-stop");
+    expect(at("stop")).toHaveLength(1);
+    expect(byId("payment-stop")).toBeNull();
+    expect(text()).toContain("花了 214 積分，退回 26 積分");
+  });
+
+  it("每次最多付的變高：只有付款的人看到橫條，同意時送的是他看到的數字", async () => {
+    await start(mineNow({ confirm: { kind: "per_call", perCallLimit: { from: 18, to: 30 }, totalLimit: { from: 240, to: 240 }, expiresAt: "2026-12-26T00:00:00Z", termsHash: "h3" } }));
+    expect(byId("room-pay-confirm")!.textContent).toContain("18 → 30");
+    replies["POST /room-funding/limits"] = () => ({ body: { ...mineNow(), revision: 3 } });
+    await click("room-pay-agree");
+    expect(at("limits").map((r) => r.body)).toEqual([{ roomId: "r1", segmentId: "s1", totalLimit: 240, perCallLimit: 30, termsHash: "h3" }]);
+    expect(byId("room-pay-confirm")).toBeNull();
+  });
+
+  it("付款停下來才請人接著付，可以收起；從沒人付過的房間不出現", async () => {
+    const { push } = await start(none);
+    expect(byId("room-pay-dropped")).toBeNull();
+    await push({ ...none, revision: 2, ai: { status: "ready" }, segment: { segmentId: "s2", mode: "host_pays", status: "active", payers: [{ memberId: "yu", isSelf: false }] } });
+    await push({ ...none, revision: 3 });
+    expect(byId("room-pay-dropped")!.textContent).toContain("有人付款就能接著用 AI");
+    await click(button("關閉"));
+    expect(byId("room-pay-dropped")).toBeNull();
+  });
+});
