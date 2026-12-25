@@ -35,6 +35,11 @@ describe("generation models", () => {
     expect(await client().planEstimate()).toBeNull();
   });
 
+  it("passes on why a plan could not be used", async () => {
+    stub(() => json({ error: { code: "plan_unreadable", reason: "refused" } }, 422));
+    await expect(client().plan({ idea: "a", language: "en", hasReference: false, maxImages: 4 })).rejects.toMatchObject({ code: "plan_unreadable", reason: "refused" });
+  });
+
   it("keeps how many reference images each model takes, none when Harbor does not say", async () => {
     stub(() => json({ data: [
       { id: "gpt-image-2", name: "GPT Image 2", type: "image", pricing: { credits: { standard: 52 } }, capabilities: { sizes: ["1024x1024"], max_images: 4, max_reference_images: 4 } },

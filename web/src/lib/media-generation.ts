@@ -111,7 +111,7 @@ export function generationClient(provider: ProviderId, credentials: (rejectedTok
         && typeof amount === "number" && Number.isSafeInteger(amount) && amount >= 0) {
         throw new ImageCreditsError(message, amount);
       }
-      throw new ApiError(r.status, message, code);
+      throw new ApiError(r.status, message, code, undefined, String(body.error?.reason || ""));
     }
     return { status: r.status, body };
   }
@@ -162,7 +162,7 @@ export function generationClient(provider: ProviderId, credentials: (rejectedTok
     },
     /**
      * Agent 模式：把一句想法排成幾組生圖（只寫計畫、不生圖），照一般對話計價。
-     * 伺服器沒開 Agent 模式時是 404；排不出能用的計畫是 502 plan_unreadable（對話照扣）。
+     * 伺服器沒開 Agent 模式時是 404；排不出能用的計畫是 422 plan_unreadable（對話照扣），reason 是 refused 時是模型不寫這段內容。
      */
     async plan(input: { idea: string; language: string; hasReference: boolean; maxImages: number }): Promise<GenerationPlan> {
       const { body } = await post("/plan", { idea: input.idea, language: input.language, has_reference: input.hasReference, max_images: input.maxImages });

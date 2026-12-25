@@ -276,7 +276,7 @@ async function plan(input: { idea: string; references: string[]; model: string }
   } catch (e) {
     planError.value =
       e instanceof ApiError && e.code === "plan_unreadable"
-        ? t("studio.agent.error.unreadable")
+        ? t(e.reason === "refused" ? "studio.agent.error.refused" : "studio.agent.error.unreadable")
         : e instanceof ApiError && e.status === 402
           ? t("studio.agent.error.credits")
           : e instanceof ApiError && (e.status === 401 || e.status === 403)

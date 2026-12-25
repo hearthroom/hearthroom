@@ -4898,6 +4898,7 @@
   "studio.agent.run": "Generate all · about {n} credits",
   "studio.agent.running": "Generating…",
   "studio.agent.error.unreadable": "The plan came back unusable and the chat was still charged, so try rewording the idea.",
+  "studio.agent.error.refused": "The model declined to write this and the chat was still charged, so change the content and try again.",
   "studio.agent.error.credits": "You don’t have enough credits to write this plan.",
   "studio.agent.error.failed": "The plan didn’t come through, so please try again.",
   "studio.params.uses.tallBg": "Portrait background",

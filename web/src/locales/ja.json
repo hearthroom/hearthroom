@@ -4898,6 +4898,7 @@
   "studio.agent.run": "すべて生成 · 約 {n} ポイント",
   "studio.agent.running": "生成中…",
   "studio.agent.error.unreadable": "使える構成になりませんでしたが会話の料金はかかったので、言い方を変えてもう一度お試しください。",
+  "studio.agent.error.refused": "モデルがこの内容を断りましたが会話の料金はかかったので、内容を変えてお試しください。",
   "studio.agent.error.credits": "構成づくりに必要なポイントが足りません。",
   "studio.agent.error.failed": "構成を作れませんでした。もう一度お試しください。",
   "studio.params.uses.tallBg": "縦長の背景",

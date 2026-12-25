@@ -4898,6 +4898,7 @@
   "studio.agent.run": "全部生成 · 約 {n} 點",
   "studio.agent.running": "生成中…",
   "studio.agent.error.unreadable": "這次沒排出能用的計畫，寫計畫的對話已經扣點，換個說法再試。",
+  "studio.agent.error.refused": "模型拒絕寫這段描述，寫計畫的對話已經扣點，調整內容再試。",
   "studio.agent.error.credits": "點數不夠寫這份計畫。",
   "studio.agent.error.failed": "這次沒排出計畫，請再試一次。",
   "studio.params.uses.tallBg": "直式背景圖",
