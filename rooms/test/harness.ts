@@ -3,7 +3,7 @@ import { env, runDurableObjectAlarm, runInDurableObject, SELF, evictDurableObjec
 import { afterEach, beforeEach, vi } from "vitest";
 import { createRoomApi, roomError, type RoomEventName } from "../../stage/src/common/room";
 import { createRoomSocket, type RoomTicket, type RoomWebSocketClass } from "../../stage/src/common/room-socket";
-import type { LocalPerson, LocalPersonOptions } from "../../stage/src/common/room-local";
+import type { LocalPerson, LocalPersonOptions, LocalRooms } from "../../stage/src/common/room-local";
 import type { RoomHarness } from "../../stage/src/common/__tests__/room-conformance";
 import type { Env } from "../src/room";
 
@@ -38,7 +38,7 @@ function socketClass(up: () => boolean, live: Set<{ close(): void }>, touched: (
 const stops: Array<() => void> = [];
 /** 這條測試開過的房間。 */
 const used = new Set<string>();
-export function harness(evict = false): RoomHarness {
+export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<LocalRooms, "person"> {
   const codes = new Set<string>();
   const current = new Map<string, string>();
   const mutes = new Map<string, string[]>();
