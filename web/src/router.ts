@@ -185,6 +185,8 @@ const pages: RouteRecordRaw[] = [
       { path: "cases", component: () => import("./pages/ModerationPage.vue"), meta: { managementTab: "cases", petQuiet: true } },
       { path: "cards", component: () => import("./pages/ModerationPage.vue"), meta: { managementTab: "cards", petQuiet: true } },
       { path: "card-reports", component: () => import("./pages/ReviewCardReportsPage.vue"), meta: { managementTab: "reports", petQuiet: true } },
+      // 聯機房間的檢舉：站方審核不受 rooms 開關限制（開關關掉後，還沒處理的案件仍要結），權限由服務端判
+      { path: "rooms", component: () => import("./pages/ReviewRoomReportsPage.vue"), meta: { managementTab: "roomReports", petQuiet: true } },
       { path: "history", component: () => import("./pages/ModerationPage.vue"), meta: { managementTab: "history", petQuiet: true } },
       {path:'decisions',component:()=>import('./pages/ReviewDecisionsPage.vue'),meta:{managementTab:'reviews',petQuietOnPhone:true}},
       // 審核統計（審卡 V2，管理員）：要在 :id 之前，不然 stats 會被當成審核編號

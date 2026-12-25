@@ -10,7 +10,9 @@ import { siteName } from '../../../shared/site-name';
 import ReviewBadge from '@/components/ReviewBadge.vue';
 import { REPORT_QUEUE_API } from '@/lib/card-reports';
 import { communityRequest } from '@/lib/community';
-import { eventsOpen } from '@/lib/features';
+import { eventsOpen, roomsOpen } from '@/lib/features';
+import { useRoomModerationMessages } from '@/lib/games-messages';
+import { fetchRoomQueue } from '@/lib/room-moderation';
 import { revealInScroller } from '@/lib/scroll-reveal';
 const route = useRoute();
 const reviewer = useReviewer();
@@ -22,6 +24,7 @@ const { lp } = useLocalePath();
  * 「發放」只給真人應用管理員：canEdit 由活動列表帶回，進工作台時讀一次，讀不到就當沒有（服務端仍逐次檢查）。
  * 「賽事」只給賽事預覽成員裡的審核人；只有應用管理員能改（服務端判）。
  * 「運營設定」每個審核人都看得到，只有應用管理員能改（服務端判）。
+ * 「房間檢舉」給真人審核員：聯機房間開著，或還有沒處理完的案件時才出現（AI 帳號讀佇列會被拒，就不顯示）。
  * 「部落格」給供應商那邊本站應用的 owner／admin（不必是審核人；寫入時服務端每次再問一次）。
  */
 const sections = [
@@ -37,6 +40,9 @@ const sections = [
 ] as const;
 const canPay = ref(false);
 const pendingReports = ref<number | null>(null);
+/** 待處理的房間檢舉；null 是讀不到或沒有資格 */
+const pendingRooms = ref<number | null>(null);
+const roomTextReady = useRoomModerationMessages();
 watch([() => route.path, () => reviewer.reviewer, () => session.me?.accountNumId], async () => {
   if (!reviewer.reviewer) return;
   const routeKey = route.path;
@@ -47,6 +53,18 @@ watch([() => route.path, () => reviewer.reviewer, () => session.me?.accountNumId
     if (result && routeKey === route.path && account === session.me?.accountNumId) pendingReports.value = result.pending;
   } catch { /* The queue can still be opened. */ }
 }, { immediate: true });
+watch([() => route.path, () => reviewer.reviewer, () => session.me?.accountNumId], async () => {
+  if (!reviewer.reviewer) { pendingRooms.value = null; return; }
+  const routeKey = route.path;
+  const account = session.me?.accountNumId;
+  let next: number | null = null;
+  try {
+    const token = await session.accessToken();
+    const queue = token && await fetchRoomQueue(token, 'open', 0, 1);
+    if (queue) next = queue.total ?? queue.items.length;
+  } catch { /* 讀不到就不顯示；直接打網址時頁面會說明原因 */ }
+  if (routeKey === route.path && account === session.me?.accountNumId) pendingRooms.value = next;
+}, { immediate: true });
 onMounted(async () => {
   try { const token = await session.accessToken(); if (token) canPay.value = (await campaignsCached(token)).canEdit; } catch { /* 讀不到就不顯示發放分頁 */ }
 });
@@ -56,6 +74,8 @@ const blog = { key: 'blog', path: '/review/blog' } as const;
 // 不是審核人的應用管理員只看得到部落格：分享活動與發放的服務端閘門都要審核人身分，給了分頁也打不開。
 const visible = computed(() => {
   const list: { key: string; path: string }[] = reviewer.reviewer === false ? [] : [...sections];
+  if (list.length && roomTextReady.value && pendingRooms.value !== null && (roomsOpen.value || pendingRooms.value > 0 || route.meta.managementTab === 'roomReports'))
+    list.splice(list.findIndex((s) => s.key === 'reports') + 1, 0, { key: 'roomReports', path: '/review/rooms' });
   if (canPay.value && list.length) list.splice(list.findIndex((s) => s.key === 'campaign') + 1, 0, { key: 'payouts', path: '/review/payouts' });
   if (eventsOpen.value && reviewer.reviewer) list.splice(list.findIndex((s) => s.key === 'members'), 0, { key: 'events', path: '/review/events' });
   // 審核統計只給管理員；AI 仲裁給所有審核員（owner 2026-11-24「能審卡的人都能給 AI 打標」），兩格相鄰
@@ -93,7 +113,7 @@ onBeforeUnmount(() => navObserver?.disconnect());
 <template>
   <RouterView v-if="closed" />
   <!-- 卡片審核每天要進出很多次：手機上收起站名、大標與說明，只留分頁條，第一張卡不必捲（2026-11-02 體檢 R6） -->
-  <div v-else class="page community-management" :class="{ 'community-management--compact': ['reviews','reports','cases','history','cards'].includes(String(route.meta.managementTab)) }">
+  <div v-else class="page community-management" :class="{ 'community-management--compact': ['reviews','reports','roomReports','cases','history','cards'].includes(String(route.meta.managementTab)) }">
     <header class="management-head">
       <p class="eyebrow">{{ brand }}</p>
       <h1 class="display">{{ $t('moderation.title') }}</h1>
@@ -105,6 +125,7 @@ onBeforeUnmount(() => navObserver?.disconnect());
           {{ $t(`moderation.tab.${section.key}`) }}
           <ReviewBadge v-if="section.key === 'reviews'" :count="reviewer.pendingReviews" />
           <ReviewBadge v-if="section.key === 'reports'" :count="pendingReports ?? 0" />
+          <ReviewBadge v-if="section.key === 'roomReports'" :count="pendingRooms ?? 0" />
           <ReviewBadge v-if="section.key === 'cases'" :count="reviewer.pendingCases" />
           <ReviewBadge v-if="section.key === 'comments'" :count="reviewer.pendingComments" />
         </a>
