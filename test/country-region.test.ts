@@ -31,22 +31,31 @@ it('emits bounded setting save and denial counters without member or card labels
  expect(metrics).toContain('hearthroom_country_region_operations_total{operation="save",outcome="denied"} 1');
  expect(metrics).not.toContain('countryRegion=');
 });
-it('accepts every supported region, rejects invalid input without mutation, and never grants adult consent',async()=>{
- const headers={...bearer('viewer'),'Content-Type':'application/json'};
- const setting=(countryRegion:unknown,authenticated=true)=>SELF.fetch('https://c.test/v1/me/settings',{method:'POST',headers:authenticated?headers:{'Content-Type':'application/json'},body:JSON.stringify({countryRegion})});
- const profile=async()=>await (await SELF.fetch('https://c.test/v1/me',{headers:bearer('viewer')})).json() as any;
- for(const region of ['HK','MO','TW','SG','MY','CN','JP','KR','US','OTHER']){
-  expect((await setting(region)).status).toBe(200);
-  expect(await profile()).toMatchObject({countryRegion:region,showNsfw:false,ageVerified:false,adultConsent:false});
+const regionHeaders=()=>({...bearer('viewer'),'Content-Type':'application/json'});
+const saveRegion=(countryRegion:unknown,authenticated=true)=>SELF.fetch('https://c.test/v1/me/settings',{method:'POST',headers:authenticated?regionHeaders():{'Content-Type':'application/json'},body:JSON.stringify({countryRegion})});
+const readProfile=async()=>await (await SELF.fetch('https://c.test/v1/me',{headers:bearer('viewer')})).json() as any;
+
+it.each([
+ ['HK','MO','TW','SG','MY'],
+ ['CN','JP','KR','US','OTHER'],
+])('accepts every supported region and never grants adult consent (%j)',async(...regions)=>{
+ for(const region of regions){
+  expect((await saveRegion(region)).status).toBe(200);
+  expect(await readProfile()).toMatchObject({countryRegion:region,showNsfw:false,ageVerified:false,adultConsent:false});
  }
+});
+it('rejects invalid region input and unauthenticated saves without mutation',async()=>{
+ expect((await saveRegion('OTHER')).status).toBe(200);
  for(const invalid of [null,{},[],1,true,'FR','cn','']){
-  expect((await setting(invalid)).status).toBe(400);
-  expect(await profile()).toMatchObject({countryRegion:'OTHER'});
+  expect((await saveRegion(invalid)).status).toBe(400);
+  expect(await readProfile()).toMatchObject({countryRegion:'OTHER'});
  }
- expect((await setting('CN',false)).status).toBe(401);
- expect(await profile()).toMatchObject({countryRegion:'OTHER'});
- for(const region of ['CN','TW','CN','JP'])expect((await setting(region)).status).toBe(200);
- expect(await profile()).toMatchObject({countryRegion:'JP',showNsfw:false,adultConsent:false});
+ expect((await saveRegion('CN',false)).status).toBe(401);
+ expect(await readProfile()).toMatchObject({countryRegion:'OTHER'});
+});
+it('persists repeated region transitions without granting adult consent',async()=>{
+ for(const region of ['CN','TW','CN','JP'])expect((await saveRegion(region)).status).toBe(200);
+ expect(await readProfile()).toMatchObject({countryRegion:'JP',showNsfw:false,adultConsent:false});
 });
 it('uses the interface query locale for the first region default',async()=>{
  const response=await SELF.fetch('https://c.test/v1/me?lang=en',{headers:{...bearer('viewer'),'CF-IPCountry':'CN','Accept-Language':'zh-Hant'}});

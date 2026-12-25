@@ -1,6 +1,6 @@
 import { env, SELF } from "cloudflare:test";
 import { ADULT_TAG_KEYS } from "../shared/tag-catalog";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import type { Env } from "../src/types";
 import { type ListOptions, catalogAndRatingCounts, rankedFandoms, topTags, catalogTagCounts, getAuthor, listCardIds, ratingCounts, upsertCard } from "../src/cards";
@@ -55,32 +55,6 @@ describe("rank outage query costs", () => {
     expect(eligibility?.plan.join("\n")).toMatch(/rank_publications_at \(published_at>\? AND published_at<\?\)/);
   });
 
-  it.each(["day", "week", "month"] as const)("limits %s exposure evaluation to indexed candidates", async board => {
-    const outage = RANK_OUTAGES[1];
-    const duration = RANK_DURATION[board];
-    const now = outage.end + duration + 1_800_000;
-    await env.DB.batch([
-      env.DB.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2200)
-        INSERT INTO cards(id,provider,source_role_id,author_num_id,zone,registered_at,last_synced_at,status,heat)
-        SELECT 100000+i,'arkolink','historical-'||i,11,'zh',?,1,'approved',100 FROM n`).bind(outage.start - 90 * 86_400_000),
-      env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,author_num_id,zone,registered_at,last_synced_at,status,heat)
-        VALUES(102301,'arkolink','restored-by-publication',11,'zh',?,1,'approved',50),
-              (102302,'arkolink','ordinary',11,'zh',?,1,'approved',40),
-              (102303,'arkolink','outside',11,'zh',?,1,'approved',60)`).bind(outage.end + 600_000, now - 1000, outage.end + 600_000),
-      env.DB.prepare(`INSERT INTO rank_publications SELECT id,CASE id WHEN 102301 THEN ? ELSE registered_at END,registered_at FROM cards`).bind(outage.end - 1),
-    ]);
-    const tracked = instrumentReadsWrites(env.DB, true);
-    const options = { sort: "hot", zone: "zh", boardWindow: board, since: now - duration, limit: 5, offset: 0,
-      rankOutageExposure: [{ ...outage, startedAt: outage.end + 60_000, maxAdjustment: 0 }] } as const;
-    expect((await listCardIds(tracked.db, options)).rows).toEqual([{ id: "102301" }, { id: "102302" }]);
-    const selection = tracked.log.find(query => query.sql.includes("WITH RECURSIVE"));
-    if (board !== "month") {
-      expect(selection?.reads).toBeLessThan(100);
-      expect(selection?.plan.join("\n")).toMatch(/idx_cards_\w+ .*registered_at>\?/);
-    }
-    expect(selection?.plan.filter(step => /SEARCH p USING INTEGER PRIMARY KEY/.test(step))).toHaveLength(1);
-  });
-
   it("bounds reads for overlapping weekly registration ranges without changing eligibility or ties", async () => {
     const outage = RANK_OUTAGES[1];
     const now = outage.end + 2 * RANK_DURATION.day;
@@ -106,6 +80,46 @@ describe("rank outage query costs", () => {
     expect(await listCardIds(tracked.db, { ...options, indexedCatalog: true })).toEqual(first);
     const selection = tracked.log.find(query => query.sql.includes("WITH rank_candidates"));
     expect(selection?.reads).toBeLessThan(2_250);
+  });
+});
+
+describe("rank outage exposure evaluation bounds", () => {
+  const outage = RANK_OUTAGES[1];
+  beforeAll(async () => {
+    await resetDb();
+    await env.DB.batch([
+      env.DB.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<2200)
+        INSERT INTO cards(id,provider,source_role_id,author_num_id,zone,registered_at,last_synced_at,status,heat)
+        SELECT 100000+i,'arkolink','historical-'||i,11,'zh',?,1,'approved',100 FROM n`).bind(outage.start - 90 * 86_400_000),
+      env.DB.prepare("INSERT INTO rank_publications SELECT id,registered_at,registered_at FROM cards"),
+    ]);
+  });
+  afterAll(resetDb);
+
+  it.each(["day", "week", "month"] as const)("limits %s exposure evaluation to indexed candidates", async board => {
+    const duration = RANK_DURATION[board];
+    const now = outage.end + duration + 1_800_000;
+    await env.DB.batch([
+      env.DB.prepare("DELETE FROM rank_publications WHERE card_id IN (102301, 102302, 102303)"),
+      env.DB.prepare("DELETE FROM cards WHERE id IN (102301, 102302, 102303)"),
+      env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,author_num_id,zone,registered_at,last_synced_at,status,heat)
+        VALUES(102301,'arkolink','restored-by-publication',11,'zh',?,1,'approved',50),
+              (102302,'arkolink','ordinary',11,'zh',?,1,'approved',40),
+              (102303,'arkolink','outside',11,'zh',?,1,'approved',60)`).bind(outage.end + 600_000, now - 1000, outage.end + 600_000),
+      env.DB.prepare(`INSERT INTO rank_publications(card_id,published_at,captured_at)
+        VALUES(102301,?,?),(102302,?,?),(102303,?,?)`)
+        .bind(outage.end - 1, outage.end + 600_000, now - 1000, now - 1000, outage.end + 600_000, outage.end + 600_000),
+    ]);
+    const tracked = instrumentReadsWrites(env.DB, true);
+    const options = { sort: "hot", zone: "zh", boardWindow: board, since: now - duration, limit: 5, offset: 0,
+      rankOutageExposure: [{ ...outage, startedAt: outage.end + 60_000, maxAdjustment: 0 }] } as const;
+    expect((await listCardIds(tracked.db, options)).rows).toEqual([{ id: "102301" }, { id: "102302" }]);
+    const selection = tracked.log.find(query => query.sql.includes("WITH RECURSIVE"));
+    if (board !== "month") {
+      expect(selection?.reads).toBeLessThan(100);
+      expect(selection?.plan.join("\n")).toMatch(/idx_cards_\w+ .*registered_at>\?/);
+    }
+    expect(selection?.plan.filter(step => /SEARCH p USING INTEGER PRIMARY KEY/.test(step))).toHaveLength(1);
   });
 });
 
@@ -207,19 +221,16 @@ function instrumentReadsWrites(db: D1Database, explain = false): { db: D1Databas
   return { db: wrapDb(db), log };
 }
 
-describe("D1 read optimization (Batch 2)", () => {
-  beforeEach(async () => {
-    await resetDb();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
-    restoreUpstream();
-  });
+describe("D1 read optimization: author heat candidates", () => {
+  let author = "";
+  let linkedFrom = "";
+  let aliasMember = "";
 
-  it.each([true, false])("narrows author heat candidates before checking linked ownership (adult=%s)", async (allowNsfw) => {
-    const author = await makeMember(11);
-    const linkedFrom = await makeMember(22);
-    const aliasMember = await makeMember(33);
+  beforeAll(async () => {
+    await resetDb();
+    author = await makeMember(11);
+    linkedFrom = await makeMember(22);
+    aliasMember = await makeMember(33);
     await env.DB.batch([
       env.DB.prepare("INSERT INTO member_connections VALUES ('arkolink','22',?,1)").bind(author),
       env.DB.prepare("UPDATE member_identities SET external_id='00011' WHERE member_id=?").bind(aliasMember),
@@ -233,6 +244,10 @@ describe("D1 read optimization (Batch 2)", () => {
                (100004,'arkolink','unrelated-author','zh',44,'Other',1000,20,2000,2000,'approved','G',0)`),
     ]);
     await env.DB.prepare("UPDATE cards SET board_hidden=1 WHERE id=100003").run();
+  });
+  afterAll(resetDb);
+
+  it.each([true, false])("narrows author heat candidates before checking linked ownership (adult=%s)", async (allowNsfw) => {
     const { db, log } = instrumentReadsWrites(env.DB, true);
     const opts = { authorMemberId: author, allowNsfw, sort: "hot", offset: 0, limit: 1 } as const;
     const first = await listCardIds(db, opts);
@@ -251,6 +266,290 @@ describe("D1 read optimization (Batch 2)", () => {
     for (const member of [linkedFrom, aliasMember, "unknown-author"]) {
       expect((await listCardIds(db, { ...opts, authorMemberId: member })).rows).toEqual([]);
     }
+  });
+});
+
+describe("D1 read optimization: filtered and recent pages", () => {
+  beforeAll(async () => {
+    await resetDb();
+    await env.DB.prepare(`WITH RECURSIVE t(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM t WHERE i<3600)
+      INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,status,rating,tags,heat,talk_num,registered_at,last_synced_at)
+      SELECT 100000+i,'arkolink','x'||i,CASE i%21 WHEN 0 THEN 'all' WHEN 1 THEN 'en' ELSE 'zh' END,
+        77,'approved',CASE WHEN i%7=0 THEN 'R' ELSE 'G' END,CASE WHEN i%5=0 THEN '["a","hide"]' WHEN i%11=0 THEN '["a","b","R18G"]' ELSE '["a","b"]' END,
+        i/50,1,i/50,1 FROM t`).run();
+  });
+  afterAll(resetDb);
+
+  const outage = RANK_OUTAGES[1];
+  const filterCases: [string, Omit<ListOptions, "limit" | "offset">][] = [
+    ["hot with tag groups and exclusions", { sort: "hot", tagGroups: [["a"], ["b", "alias"]], excludeTags: ["hide"] }],
+    ["new", { sort: "new" }],
+    ["new with locked tags", { sort: "new", lockedTags: ["r18g"] }],
+    ["hot with locked tags and tag groups", { sort: "hot", lockedTags: ["r18g"], tagGroups: [["a"], ["b"]] }],
+    ["monthly hot with outage exposure", { sort: "hot", boardWindow: "month", since: 10, rankOutageExposure: [{ ...outage, startedAt: outage.end, maxAdjustment: 0 }] }],
+  ];
+
+  it.each(filterCases)("keeps filtered and recent pages in order with bounded zone reads (%s)", async (_label, filter) => {
+    const { db, log } = instrumentReadsWrites(env.DB, false);
+    for (const offset of [0, 200]) {
+      const page = { ...filter, skipCount: true, allowNsfw: false, zone: "zh", limit: 200, offset } as const;
+      const old = await listCardIds(db, page);
+      const baseline = log.at(-1)!;
+      expect(await listCardIds(db, { ...page, indexedCatalog: true })).toEqual(old);
+      const scan = log.at(-1)!;
+      if (filter.lockedTags) {
+        expect(old.rows).toHaveLength(200);
+        // Every 11th card carries the locked tag unless it is one of the "hide" rows.
+        expect(old.rows.some(({ id }) => { const i = Number(id) - 100000; return i % 11 === 0 && i % 5 !== 0; })).toBe(false);
+      }
+      if (!offset) {
+        console.log("bounded zone reads", filter.sort, baseline.reads, scan.reads);
+        expect(scan.reads).toBeLessThan(3000);
+      }
+    }
+  });
+});
+
+describe("D1 read optimization: author newest candidates", () => {
+  let author = "";
+  let linkedFrom = "";
+  let aliasMember = "";
+
+  beforeAll(async () => {
+    await resetDb();
+    author = await makeMember(51);
+    linkedFrom = await makeMember(52);
+    aliasMember = await makeMember(53);
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO member_connections VALUES ('arkolink','52',?,1)").bind(author),
+      env.DB.prepare("UPDATE member_identities SET external_id='0051' WHERE member_id=?").bind(aliasMember),
+      env.DB.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<12000)
+        INSERT INTO cards(id,provider,source_role_id,author_num_id,registered_at,last_synced_at,status)
+        SELECT 200000+n,'arkolink','other-'||n,999,n,n,'approved' FROM seq`),
+      env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,registered_at,last_synced_at,status,rating)
+        VALUES (100051,'arkolink','original','zh',51,300,1,'approved','G'),
+               (100052,'arkolink','linked','en',52,300,1,'approved','G'),
+               (100053,'arkolink','adult','ja',52,400,1,'approved','R'),
+               (100054,'arkolink','older','zh',51,200,1,'approved','G'),
+               (100055,'arkolink','draft','zh',51,500,1,'draft','G'),
+               (100056,'arkolink','blocked','zh',51,600,1,'approved','G')`),
+      env.DB.prepare("UPDATE cards SET public_blocked=1 WHERE id=100056"),
+    ]);
+  });
+  afterAll(resetDb);
+
+  it.each([true, false])("seeks author cards before sorting by newest (adult=%s)", async (allowNsfw) => {
+    const tracked = instrumentReadsWrites(env.DB, true);
+    const source = { authorMemberId: author, allowNsfw, sort: "new", offset: 0, limit: 2 } as const;
+    const scope = { ...env, DB: tracked.db };
+    const first = await publicCandidates(scope, source, 0);
+    expect(first.ids).toEqual(allowNsfw ? ["100053", "100052", "100051", "100054"] : ["100052", "100051", "100054"]);
+    const later = await publicCandidates(scope, source, 1);
+    expect(later.ids).toEqual(first.ids.slice(1));
+    for (const member of [linkedFrom, aliasMember, "unknown-author"]) {
+      expect((await publicCandidates(scope, { ...source, authorMemberId: member }, 0)).ids).toEqual([]);
+    }
+    console.log("author newest candidate reads", tracked.log.map(probe => probe.reads));
+    for (const probe of tracked.log) {
+      expect(probe.reads).toBeLessThan(100);
+      expect(probe.plan).toContainEqual(expect.stringContaining("idx_cards_author (author_num_id=?)"));
+    }
+  });
+});
+
+describe("D1 read optimization: regional hot candidates", () => {
+  beforeAll(async () => {
+    await resetDb();
+    const author = await makeMember(4011);
+    const testAuthor = await makeMember(4012);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE members SET account_class='test' WHERE id=?").bind(testAuthor),
+      env.DB.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<12000)
+        INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,author_name,heat,talk_num,registered_at,last_synced_at,status)
+        SELECT 200000+n,'arkolink','heat-'||n,
+          CASE WHEN n%10=0 THEN 'all' WHEN n%10<7 THEN 'zh' WHEN n%10<9 THEN 'en' ELSE 'ja' END,
+          4011,'Author',n%1100,n%7,n,n,'approved' FROM seq`),
+      env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,author_name,heat,talk_num,registered_at,last_synced_at,status,rating,board_hidden,public_blocked)
+        VALUES (100021,'arkolink','tied-zh-1','zh',4011,'Author',2000,100,5000,5000,'approved','G',0,0),
+               (100023,'arkolink','tied-all','all',4011,'Author',2000,100,5000,5000,'approved','G',0,0),
+               (100022,'arkolink','tied-zh-2','zh',4011,'Author',2000,100,5000,5000,'approved','G',0,0),
+               (100025,'arkolink','adult','all',4011,'Author',2500,100,5000,5000,'approved','R',0,0),
+               (100026,'arkolink','hidden','zh',4011,'Author',2500,100,5000,5000,'approved','G',1,0),
+               (100027,'arkolink','blocked','zh',4011,'Author',2500,100,5000,5000,'approved','G',0,1),
+               (100028,'arkolink','pending','zh',4011,'Author',2500,100,5000,5000,'pending','G',0,0),
+               (100029,'arkolink','test-account','zh',4012,'Test',2500,100,5000,5000,'approved','G',0,0),
+               (100030,'arkolink','private','zh',4011,'Author',2500,100,5000,5000,'approved','G',0,0),
+               (100031,'arkolink','copy','zh',4011,'Author',2500,100,5000,5000,'approved','G',0,0)`),
+      env.DB.prepare("UPDATE cards SET board_hidden=1 WHERE id=100026"),
+      env.DB.prepare("UPDATE cards SET public_blocked=1 WHERE id=100027"),
+      env.DB.prepare("INSERT INTO works(id,member_id,source_provider,source_role_id,created_at) VALUES('hot-private',?,'arkolink','private',1)").bind(author),
+      env.DB.prepare(`INSERT INTO managed_work_access(work_id,provider,source_role_id,access,epoch,restriction,sync_state,moderation_revision,confirmed_moderation_revision)
+        VALUES('hot-private','arkolink','private','private',1,'none','complete',1,1)`),
+      env.DB.prepare("INSERT INTO work_copies(work_id,provider,external_id,role_id,updated_at) VALUES('hot-private','arkolink',4011,'copy',1)"),
+    ]);
+    await env.DB.prepare(`UPDATE cards SET
+      tags=CASE WHEN id=100022 THEN '["rare","alias"]' WHEN id%3=0 AND id>200000 THEN '["other"]' ELSE '["common"]' END,
+      provider_public_blocked=(id=200999)`).run();
+  });
+  afterAll(resetDb);
+
+  const cases: readonly (readonly ["zh" | "en" | "ko", boolean])[] = [
+    ["zh", true], ["zh", false],
+    ["en", true], ["en", false],
+    ["ko", true], ["ko", false],
+  ];
+
+  it.each(cases)("bounds regional hot candidates and preserves public filtering and sequence (zone=%s, adult=%s)", async (zone, allowNsfw) => {
+    const { db, log } = instrumentReadsWrites(env.DB, true);
+    const { db: plainDb } = instrumentReadsWrites(env.DB, false);
+    // The redundant provider predicate keeps this call on the prior candidate shape.
+    // Pin the serving plan seen in production for equal-key order on the legacy side.
+    const pinLegacy = (base: D1Database) => new Proxy(base, {
+      get(target, key) {
+        if (key === "prepare") return (sql: string) => target.prepare(
+          sql.replace("FROM cards c LEFT JOIN", "FROM cards c INDEXED BY idx_cards_provider_zone LEFT JOIN"),
+        );
+        return Reflect.get(target, key);
+      },
+    });
+    const legacyDb = pinLegacy(db);
+    const legacyPlainDb = pinLegacy(plainDb);
+
+    const opts = { zone, allowNsfw, sort: "hot", limit: 200, offset: 0, skipCount: true } as const;
+    const legacy = await listCardIds(legacyDb, { ...opts, provider: "arkolink" });
+    const baseline = log.at(-1)!;
+    const candidate = await listCardIds(db, opts);
+    const optimized = log.at(-1)!;
+    console.log("zoned heat candidate reads", { zone, allowNsfw, baseline: baseline.reads, candidate: optimized.reads });
+    expect(candidate).toEqual(legacy);
+    const indexed = await listCardIds(db, { ...opts, indexedCatalog: true });
+    const scan = log.at(-1)!;
+    expect(indexed).toEqual(legacy);
+    expect(scan.plan.filter(step => step.includes("idx_cards_listed_heat"))).toHaveLength(2);
+    expect(scan.plan.join(" ")).toContain("idx_managed_unlisted");
+    expect(scan.plan.join(" ")).toContain("idx_members_test_ids");
+    expect(scan.reads).toBeLessThan(optimized.reads);
+    console.log("indexed candidate", { zone, allowNsfw, reads: scan.reads, previous: optimized.reads });
+    if (zone === "zh") {
+      expect(candidate.rows.slice(0, allowNsfw ? 4 : 3).map(({ id }) => id)).toEqual([
+        ...(allowNsfw ? ["100025"] : []), "100023", "100021", "100022",
+      ]);
+    }
+    expect(optimized.plan.filter(step => step.includes("idx_cards_zone_heat (zone=?)"))).toHaveLength(2);
+    expect(optimized.reads).toBeLessThan(baseline.reads * (zone === "ko" ? 0.8 : 0.35));
+    for (const group of [["common", "alias"], ["rare"]]) {
+      const tagged = { ...opts, tagGroups: [group] };
+      const original = await listCardIds(legacyDb, { ...tagged, provider: "arkolink" });
+      const before = log.at(-1)!;
+      const result = await listCardIds(db, tagged);
+      const after = log.at(-1)!;
+      console.log("tagged heat reads", zone, allowNsfw, group[0], before.reads, after.reads);
+      expect(result).toEqual(original);
+      expect(after.plan.filter(step => step.includes("idx_cards_zone_heat (zone=?)"))).toHaveLength(2);
+      if (group[0] === "rare") expect(result.rows).toEqual(zone === "zh" ? [{ id: "100022" }] : []);
+      if (zone === "zh") expect(after.reads).toBeLessThan(before.reads * 0.6);
+      for (const offset of [1, 200]) {
+        const page = { ...tagged, offset, limit: 2 };
+        const currentPage = await listCardIds(plainDb, page);
+        expect(await listCardIds(plainDb, { ...page, indexedCatalog: true })).toEqual(currentPage);
+        expect(currentPage).toEqual(await listCardIds(legacyPlainDb, { ...page, provider: "arkolink" }));
+      }
+    }
+    for (const offset of [1, 200, 12020]) {
+      const page = { ...opts, offset, limit: 2 };
+      const original = await listCardIds(legacyPlainDb, { ...page, provider: "arkolink" });
+      expect(await listCardIds(plainDb, page)).toEqual(original);
+      expect(await listCardIds(plainDb, { ...page, indexedCatalog: true })).toEqual(original);
+    }
+  });
+});
+
+describe("D1 read optimization: compensated daily candidates", () => {
+  const extension = 6 * 3600_000;
+  const since = NOV_20_OUTAGE_START + 2 * 3600_000;
+
+  beforeAll(async () => {
+    await resetDb();
+    await env.DB.batch([
+      env.DB.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<10000)
+        INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,author_name,heat,talk_num,registered_at,last_synced_at,status)
+        SELECT 200000+n,?,'old-'||n, CASE WHEN n%8=0 THEN 'all' ELSE 'zh' END,
+          1,'Author',900+n,5,?,?,'approved' FROM seq`).bind(DEFAULT_PROVIDER, since - extension - 1, since),
+      env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,author_name,heat,talk_num,registered_at,last_synced_at,status,rating,board_hidden)
+        VALUES (100101,?1,'tie-zh','zh',1,'Author',10,5,?,?,'approved','G',0),
+               (100102,?1,'tie-all','all',1,'Author',10,5,?,?,'approved','G',0),
+               (100103,?1,'outage','zh',1,'Author',90,5,?,?,'approved','R',0),
+               (100104,?1,'moderated','zh',1,'Author',80,5,?,?,'approved','G',0),
+               (100105,?1,'outside','zh',1,'Author',100,5,?,?,'approved','G',0),
+               (100106,?1,'hidden','zh',1,'Author',120,5,?,?,'approved','G',1),
+               (100107,?1,'other-zone','en',1,'Author',130,5,?,?,'approved','G',0),
+               (100108,?1,'both-compensations','zh',1,'Author',70,5,?,?,'approved','G',0)`)
+        .bind(DEFAULT_PROVIDER, since, since, since, since, since - extension, since, since - extension - 10, since, since - extension, since, since, since, since, since, since - extension - 10, since),
+      env.DB.prepare("INSERT INTO rank_publications(card_id,published_at,captured_at) VALUES (100103,?,?),(100105,?,?),(100108,?,?)")
+        .bind(NOV_20_DAILY_COHORT_START, since, NOV_20_OUTAGE_START + 1, since, NOV_20_OUTAGE_START, since),
+      env.DB.prepare(`INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id) VALUES
+        ('daily-moderation-a',?1,'moderated','moderator','compensation','fixture','{}','{}',?,'a'),
+        ('daily-moderation-b',?1,'both-compensations','moderator','compensation','fixture','{}','{}',?,'b')`).bind(DEFAULT_PROVIDER, since, since),
+      env.DB.prepare(`INSERT INTO moderation_compensation VALUES
+        ('daily-moderation-a',?1,'moderated','day',?),
+        ('daily-moderation-b',?1,'both-compensations','day',10)`).bind(DEFAULT_PROVIDER, extension + 10),
+    ]);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE cards SET board_hidden=1 WHERE id=100106"),
+      env.DB.prepare(`UPDATE cards SET tags='["day"]' WHERE id<200000`),
+    ]);
+  });
+  afterAll(resetDb);
+
+  it.each([false, true])("reads compensated daily candidates by date and keeps eligibility and tie order (adult=%s)", async (allowNsfw) => {
+    const { db, log } = instrumentReadsWrites(env.DB, true);
+    const { db: plainDb, log: plainLog } = instrumentReadsWrites(env.DB, false);
+    const pinLegacy = (base: D1Database) => new Proxy(base, {
+      get(target, key) {
+        if (key === "prepare") return (sql: string) => target.prepare(
+          sql.replace("FROM cards c LEFT JOIN", "FROM cards c INDEXED BY idx_cards_provider_zone LEFT JOIN"),
+        );
+        return Reflect.get(target, key);
+      },
+    });
+    const legacyDb = pinLegacy(db);
+    const legacyPlainDb = pinLegacy(plainDb);
+    const options = { zone: "zh", allowNsfw, sort: "hot", since, boardWindow: "day", dailyRankExtension: extension, skipCount: true, offset: 0, limit: 2 } as const;
+    const filtered = { ...options, tagGroups: [["day"]] };
+    const oldPage = await listCardIds(legacyPlainDb, filtered);
+    expect(await listCardIds(plainDb, { ...filtered, indexedCatalog: true })).toEqual(oldPage);
+    console.log("filtered day reads", plainLog.at(-1)!.reads);
+    expect(plainLog.at(-1)!.reads).toBeLessThan(3000);
+    const expected = [...(allowNsfw ? ["100103"] : []), "100104", "100108", "100102", "100101"];
+    for (const offset of [0, 2, 4, 6]) {
+      const page = { ...options, offset };
+      const useExplain = offset === 0;
+      const targetDb = useExplain ? db : plainDb;
+      const targetLegacy = useExplain ? legacyDb : legacyPlainDb;
+      const targetLog = useExplain ? log : plainLog;
+      const old = await listCardIds(targetLegacy, { ...page, provider: DEFAULT_PROVIDER });
+      const baseline = targetLog.at(-1)!;
+      const current = await listCardIds(targetDb, page);
+      const candidate = targetLog.at(-1)!;
+      expect(current).toEqual(old);
+      expect(await listCardIds(plainDb, { ...page, indexedCatalog: true })).toEqual(old);
+      expect(current.rows.map(row => row.id)).toEqual(expected.slice(offset, offset + page.limit));
+      if (offset === 0) {
+        console.log("compensated daily reads", { allowNsfw, baseline: baseline.reads, candidate: candidate.reads });
+        expect(candidate.reads).toBeLessThan(baseline.reads * 0.25);
+        expect(candidate.plan).toContainEqual(expect.stringContaining("idx_cards_provider_zone (provider=? AND zone=? AND registered_at>?)"));
+      }
+    }
+  });
+});
+
+describe("D1 read optimization (Batch 2)", () => {
+  beforeEach(async () => {
+    await resetDb();
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    restoreUpstream();
   });
 
   it("seeks profile totals through both identities without crediting a replaced owner", async () => {
@@ -272,77 +571,6 @@ describe("D1 read optimization (Batch 2)", () => {
     for (const id of [prior, alias]) expect(await getAuthor(db, id, true)).toMatchObject({ card_count: 0 });
     console.log("single author reads", log[0].reads);
     expect(log[0].reads).toBeLessThan(100);
-  });
-
-  it("keeps filtered and recent pages in order with bounded zone reads", async () => {
-    await env.DB.prepare(`WITH RECURSIVE t(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM t WHERE i<3600)
-      INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,status,rating,tags,heat,talk_num,registered_at,last_synced_at)
-      SELECT 100000+i,'arkolink','x'||i,CASE i%21 WHEN 0 THEN 'all' WHEN 1 THEN 'en' ELSE 'zh' END,
-        77,'approved',CASE WHEN i%7=0 THEN 'R' ELSE 'G' END,CASE WHEN i%5=0 THEN '["a","hide"]' WHEN i%11=0 THEN '["a","b","R18G"]' ELSE '["a","b"]' END,
-        i/50,1,i/50,1 FROM t`).run();
-    const { db, log } = instrumentReadsWrites(env.DB, true);
-    const outage = RANK_OUTAGES[1];
-    const filters: Omit<ListOptions, "limit" | "offset">[] = [
-      { sort: "hot", tagGroups: [["a"], ["b","alias"]], excludeTags: ["hide"] },
-      { sort: "new" },
-      { sort: "new", lockedTags: ["r18g"] },
-      { sort: "hot", lockedTags: ["r18g"], tagGroups: [["a"], ["b"]] },
-      { sort: "hot", boardWindow: "month", since: 10, rankOutageExposure: [{ ...outage, startedAt: outage.end, maxAdjustment: 0 }] },
-    ];
-    for (const filter of filters) {
-      for (const offset of [0, 200]) {
-        const page = { ...filter, skipCount: true, allowNsfw: false, zone: "zh", limit: 200, offset } as const;
-        const old = await listCardIds(db, page);
-        const baseline = log.at(-1)!;
-        expect(await listCardIds(db, { ...page, indexedCatalog: true })).toEqual(old);
-        const scan = log.at(-1)!;
-        if (filter.lockedTags) {
-          expect(old.rows).toHaveLength(200);
-          // Every 11th card carries the locked tag unless it is one of the "hide" rows.
-          expect(old.rows.some(({ id }) => { const i = Number(id) - 100000; return i % 11 === 0 && i % 5 !== 0; })).toBe(false);
-        }
-        if (!offset) {
-          console.log("bounded zone reads", filter.sort, baseline.reads, scan.reads);
-          expect(scan.reads).toBeLessThan(3000);
-        }
-      }
-    }
-  });
-
-  it.each([true, false])("seeks author cards before sorting by newest (adult=%s)", async (allowNsfw) => {
-    const author = await makeMember(51);
-    const linkedFrom = await makeMember(52);
-    const aliasMember = await makeMember(53);
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO member_connections VALUES ('arkolink','52',?,1)").bind(author),
-      env.DB.prepare("UPDATE member_identities SET external_id='0051' WHERE member_id=?").bind(aliasMember),
-      env.DB.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<12000)
-        INSERT INTO cards(id,provider,source_role_id,author_num_id,registered_at,last_synced_at,status)
-        SELECT 200000+n,'arkolink','other-'||n,999,n,n,'approved' FROM seq`),
-      env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,registered_at,last_synced_at,status,rating)
-        VALUES (100051,'arkolink','original','zh',51,300,1,'approved','G'),
-               (100052,'arkolink','linked','en',52,300,1,'approved','G'),
-               (100053,'arkolink','adult','ja',52,400,1,'approved','R'),
-               (100054,'arkolink','older','zh',51,200,1,'approved','G'),
-               (100055,'arkolink','draft','zh',51,500,1,'draft','G'),
-               (100056,'arkolink','blocked','zh',51,600,1,'approved','G')`),
-      env.DB.prepare("UPDATE cards SET public_blocked=1 WHERE id=100056"),
-    ]);
-    const tracked = instrumentReadsWrites(env.DB, true);
-    const source = { authorMemberId: author, allowNsfw, sort: "new", offset: 0, limit: 2 } as const;
-    const scope = { ...env, DB: tracked.db };
-    const first = await publicCandidates(scope, source, 0);
-    expect(first.ids).toEqual(allowNsfw ? ["100053", "100052", "100051", "100054"] : ["100052", "100051", "100054"]);
-    const later = await publicCandidates(scope, source, 1);
-    expect(later.ids).toEqual(first.ids.slice(1));
-    for (const member of [linkedFrom, aliasMember, "unknown-author"]) {
-      expect((await publicCandidates(scope, { ...source, authorMemberId: member }, 0)).ids).toEqual([]);
-    }
-    console.log("author newest candidate reads", tracked.log.map(probe => probe.reads));
-    for (const probe of tracked.log) {
-      expect(probe.reads).toBeLessThan(100);
-      expect(probe.plan).toContainEqual(expect.stringContaining("idx_cards_author (author_num_id=?)"));
-    }
   });
 
   it("shares D1 bindings across zones with proof exclusions, hidden tags and the full tag budget", async () => {
@@ -441,159 +669,6 @@ describe("D1 read optimization (Batch 2)", () => {
     const scans = log.filter(q => q.sql.includes("FROM cards"));
     expect(scans).toHaveLength(5);
     for (const scan of scans) expect(scan.plan.join(" ")).toContain("idx_managed_unlisted");
-  });
-
-  it.each([true, false])("bounds regional hot candidates and preserves public filtering and sequence (adult=%s)", async (allowNsfw) => {
-    const author = await makeMember(4011);
-    const testAuthor = await makeMember(4012);
-    await env.DB.batch([
-      env.DB.prepare("UPDATE members SET account_class='test' WHERE id=?").bind(testAuthor),
-      env.DB.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<12000)
-        INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,author_name,heat,talk_num,registered_at,last_synced_at,status)
-        SELECT 200000+n,'arkolink','heat-'||n,
-          CASE WHEN n%10=0 THEN 'all' WHEN n%10<7 THEN 'zh' WHEN n%10<9 THEN 'en' ELSE 'ja' END,
-          4011,'Author',n%1100,n%7,n,n,'approved' FROM seq`),
-      env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,author_name,heat,talk_num,registered_at,last_synced_at,status,rating,board_hidden,public_blocked)
-        VALUES (100021,'arkolink','tied-zh-1','zh',4011,'Author',2000,100,5000,5000,'approved','G',0,0),
-               (100023,'arkolink','tied-all','all',4011,'Author',2000,100,5000,5000,'approved','G',0,0),
-               (100022,'arkolink','tied-zh-2','zh',4011,'Author',2000,100,5000,5000,'approved','G',0,0),
-               (100025,'arkolink','adult','all',4011,'Author',2500,100,5000,5000,'approved','R',0,0),
-               (100026,'arkolink','hidden','zh',4011,'Author',2500,100,5000,5000,'approved','G',1,0),
-               (100027,'arkolink','blocked','zh',4011,'Author',2500,100,5000,5000,'approved','G',0,1),
-               (100028,'arkolink','pending','zh',4011,'Author',2500,100,5000,5000,'pending','G',0,0),
-               (100029,'arkolink','test-account','zh',4012,'Test',2500,100,5000,5000,'approved','G',0,0),
-               (100030,'arkolink','private','zh',4011,'Author',2500,100,5000,5000,'approved','G',0,0),
-               (100031,'arkolink','copy','zh',4011,'Author',2500,100,5000,5000,'approved','G',0,0)`),
-      env.DB.prepare("UPDATE cards SET board_hidden=1 WHERE id=100026"),
-      env.DB.prepare("UPDATE cards SET public_blocked=1 WHERE id=100027"),
-      env.DB.prepare("INSERT INTO works(id,member_id,source_provider,source_role_id,created_at) VALUES('hot-private',?,'arkolink','private',1)").bind(author),
-      env.DB.prepare(`INSERT INTO managed_work_access(work_id,provider,source_role_id,access,epoch,restriction,sync_state,moderation_revision,confirmed_moderation_revision)
-        VALUES('hot-private','arkolink','private','private',1,'none','complete',1,1)`),
-      env.DB.prepare("INSERT INTO work_copies(work_id,provider,external_id,role_id,updated_at) VALUES('hot-private','arkolink',4011,'copy',1)"),
-    ]);
-    await env.DB.prepare(`UPDATE cards SET
-      tags=CASE WHEN id=100022 THEN '["rare","alias"]' WHEN id%3=0 AND id>200000 THEN '["other"]' ELSE '["common"]' END,
-      provider_public_blocked=(id=200999)`).run();
-    const { db, log } = instrumentReadsWrites(env.DB, true);
-    // The redundant provider predicate keeps this call on the prior candidate shape.
-    // Pin the serving plan seen in production for equal-key order on the legacy side.
-    const legacyDb = new Proxy(db, {
-      get(target, key) {
-        if (key === "prepare") return (sql: string) => target.prepare(
-          sql.replace("FROM cards c LEFT JOIN", "FROM cards c INDEXED BY idx_cards_provider_zone LEFT JOIN"),
-        );
-        return Reflect.get(target, key);
-      },
-    });
-    for (const zone of ["zh", "en", "ko"] as const) {
-      const opts = { zone, allowNsfw, sort: "hot", limit: 200, offset: 0, skipCount: true } as const;
-      const legacy = await listCardIds(legacyDb, { ...opts, provider: "arkolink" });
-      const baseline = log.at(-1)!;
-      const candidate = await listCardIds(db, opts);
-      const optimized = log.at(-1)!;
-      console.log("zoned heat candidate reads", { zone, allowNsfw, baseline: baseline.reads, candidate: optimized.reads });
-      expect(candidate).toEqual(legacy);
-      const indexed = await listCardIds(db, { ...opts, indexedCatalog: true });
-      const scan = log.at(-1)!;
-      expect(indexed).toEqual(legacy);
-      expect(scan.plan.filter(step => step.includes("idx_cards_listed_heat"))).toHaveLength(2);
-      expect(scan.plan.join(" ")).toContain("idx_managed_unlisted");
-      expect(scan.plan.join(" ")).toContain("idx_members_test_ids");
-      expect(scan.reads).toBeLessThan(optimized.reads);
-      console.log("indexed candidate", { zone, allowNsfw, reads: scan.reads, previous: optimized.reads });
-      if (zone === "zh") {
-        expect(candidate.rows.slice(0, allowNsfw ? 4 : 3).map(({ id }) => id)).toEqual([
-          ...(allowNsfw ? ["100025"] : []), "100023", "100021", "100022",
-        ]);
-      }
-      expect(optimized.plan.filter(step => step.includes("idx_cards_zone_heat (zone=?)"))).toHaveLength(2);
-      expect(optimized.reads).toBeLessThan(baseline.reads * (zone === "ko" ? 0.8 : 0.35));
-      for (const group of [["common", "alias"], ["rare"]]) {
-        const tagged = { ...opts, tagGroups: [group] };
-        const original = await listCardIds(legacyDb, { ...tagged, provider: "arkolink" });
-        const before = log.at(-1)!;
-        const result = await listCardIds(db, tagged);
-        const after = log.at(-1)!;
-        console.log("tagged heat reads", zone, allowNsfw, group[0], before.reads, after.reads);
-        expect(result).toEqual(original);
-        expect(after.plan.filter(step => step.includes("idx_cards_zone_heat (zone=?)"))).toHaveLength(2);
-        if (group[0] === "rare") expect(result.rows).toEqual(zone === "zh" ? [{ id: "100022" }] : []);
-        if (zone === "zh") expect(after.reads).toBeLessThan(before.reads * 0.6);
-        for (const offset of [1, 200]) {
-          const page = { ...tagged, offset, limit: 2 };
-          expect(await listCardIds(db, { ...page, indexedCatalog: true })).toEqual(await listCardIds(db, page));
-          expect(await listCardIds(db, page)).toEqual(await listCardIds(legacyDb, { ...page, provider: "arkolink" }));
-        }
-      }
-      for (const offset of [1, 200, 12020]) {
-        const page = { ...opts, offset, limit: 2 };
-        const original = await listCardIds(legacyDb, { ...page, provider: "arkolink" });
-        expect(await listCardIds(db, page)).toEqual(original);
-        expect(await listCardIds(db, { ...page, indexedCatalog: true })).toEqual(original);
-      }
-    }
-  });
-
-  it.each([false, true])("reads compensated daily candidates by date and keeps eligibility and tie order (adult=%s)", async (allowNsfw) => {
-    const extension = 6 * 3600_000;
-    const since = NOV_20_OUTAGE_START + 2 * 3600_000;
-    await env.DB.batch([
-      env.DB.prepare(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<10000)
-        INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,author_name,heat,talk_num,registered_at,last_synced_at,status)
-        SELECT 200000+n,?,'old-'||n, CASE WHEN n%8=0 THEN 'all' ELSE 'zh' END,
-          1,'Author',900+n,5,?,?,'approved' FROM seq`).bind(DEFAULT_PROVIDER,since-extension-1,since),
-      env.DB.prepare(`INSERT INTO cards(id,provider,source_role_id,zone,author_num_id,author_name,heat,talk_num,registered_at,last_synced_at,status,rating,board_hidden)
-        VALUES (100101,?1,'tie-zh','zh',1,'Author',10,5,?,?,'approved','G',0),
-               (100102,?1,'tie-all','all',1,'Author',10,5,?,?,'approved','G',0),
-               (100103,?1,'outage','zh',1,'Author',90,5,?,?,'approved','R',0),
-               (100104,?1,'moderated','zh',1,'Author',80,5,?,?,'approved','G',0),
-               (100105,?1,'outside','zh',1,'Author',100,5,?,?,'approved','G',0),
-               (100106,?1,'hidden','zh',1,'Author',120,5,?,?,'approved','G',1),
-               (100107,?1,'other-zone','en',1,'Author',130,5,?,?,'approved','G',0),
-               (100108,?1,'both-compensations','zh',1,'Author',70,5,?,?,'approved','G',0)`)
-        .bind(DEFAULT_PROVIDER,since,since,since,since,since-extension,since,since-extension-10,since,since-extension,since,since,since,since,since,since-extension-10,since),
-      env.DB.prepare("INSERT INTO rank_publications(card_id,published_at,captured_at) VALUES (100103,?,?),(100105,?,?),(100108,?,?)")
-        .bind(NOV_20_DAILY_COHORT_START,since,NOV_20_OUTAGE_START+1,since,NOV_20_OUTAGE_START,since),
-      env.DB.prepare(`INSERT INTO moderation_events(id,provider,source_role_id,actor,action,reason,before_value,after_value,created_at,operation_id) VALUES
-        ('daily-moderation-a',?1,'moderated','moderator','compensation','fixture','{}','{}',?,'a'),
-        ('daily-moderation-b',?1,'both-compensations','moderator','compensation','fixture','{}','{}',?,'b')`).bind(DEFAULT_PROVIDER,since,since),
-      env.DB.prepare(`INSERT INTO moderation_compensation VALUES
-        ('daily-moderation-a',?1,'moderated','day',?),
-        ('daily-moderation-b',?1,'both-compensations','day',10)`).bind(DEFAULT_PROVIDER,extension+10),
-    ]);
-    await env.DB.prepare("UPDATE cards SET board_hidden=1 WHERE id=100106").run();
-    const { db, log } = instrumentReadsWrites(env.DB, true);
-    const legacyDb = new Proxy(db, {
-      get(target, key) {
-        if (key === "prepare") return (sql: string) => target.prepare(
-          sql.replace("FROM cards c LEFT JOIN", "FROM cards c INDEXED BY idx_cards_provider_zone LEFT JOIN"),
-        );
-        return Reflect.get(target, key);
-      },
-    });
-    const options = { zone: "zh", allowNsfw, sort: "hot", since, boardWindow: "day", dailyRankExtension: extension, skipCount: true, offset: 0, limit: 2 } as const;
-    await env.DB.prepare(`UPDATE cards SET tags='["day"]' WHERE id<200000`).run();
-    const filtered = { ...options, tagGroups: [["day"]] };
-    const oldPage = await listCardIds(legacyDb, filtered);
-    expect(await listCardIds(db, { ...filtered, indexedCatalog: true })).toEqual(oldPage);
-    console.log("filtered day reads", log.at(-1)!.reads);
-    expect(log.at(-1)!.reads).toBeLessThan(3000);
-    const expected = [...(allowNsfw ? ["100103"] : []), "100104", "100108", "100102", "100101"];
-    for (const offset of [0, 2, 4, 6]) {
-      const page = { ...options, offset };
-      const old = await listCardIds(legacyDb, { ...page, provider: DEFAULT_PROVIDER });
-      const baseline = log.at(-1)!;
-      const current = await listCardIds(db, page);
-      const candidate = log.at(-1)!;
-      expect(current).toEqual(old);
-      expect(await listCardIds(db, { ...page, indexedCatalog: true })).toEqual(old);
-      expect(current.rows.map(row => row.id)).toEqual(expected.slice(offset, offset + page.limit));
-      if (offset === 0) {
-        console.log("compensated daily reads", { allowNsfw, baseline: baseline.reads, candidate: candidate.reads });
-        expect(candidate.reads).toBeLessThan(baseline.reads * 0.25);
-        expect(candidate.plan).toContainEqual(expect.stringContaining("idx_cards_provider_zone (provider=? AND zone=? AND registered_at>?)"));
-      }
-    }
   });
 
   it("#2 comments index: eliminates full table scan for COUNT and newest pagination on normal and hot cards while preserving removed-with-replies and pinned semantics", async () => {
