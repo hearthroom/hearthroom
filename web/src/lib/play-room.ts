@@ -101,6 +101,8 @@ export function createPlayRoom(gate: RoomGate) {
   /** 已經確定進得去下一間，正在離開原本那一間：它的結束不算離開房間。 */
   let moving = false;
   let skew = 0;
+  /** 房間開出來的下一間。 */
+  const onwards = new Set<string>();
   /** 這一次進房拿到的；重連拿的不算，它可能在換房間的途中才回來。 */
   let lastPass: RoomPass | null = null;
 
@@ -184,7 +186,11 @@ export function createPlayRoom(gate: RoomGate) {
         if (!code) throw failure("ROOM_UNAVAILABLE");
         try {
           const pass = await call<RoomPass>(`/rooms/${code}/enter`, { card: at.number, spectator: request.join.spectator, ...(resume === undefined ? {} : { resume }) });
-          if (resume === undefined) lastPass = pass;
+          if (resume === undefined) {
+            lastPass = pass;
+            // 平常載入的這一頁有玩家自己的對話：去卡片指定的別間一定整頁重載，開過房、版本一樣也不例外
+            if (!at.room && code !== bound && !onwards.has(code)) version = null;
+          }
           return pass;
         } catch (err) {
           // 這一頁在等的那一間已經沒有了；斷線重連的由連線那一層說結束
@@ -192,7 +198,7 @@ export function createPlayRoom(gate: RoomGate) {
           throw err;
         }
       },
-      next: (code, options) => call<{ code: string }>(`/rooms/${code}/next`, { options }),
+      next: async (code, options) => { const made = await call<{ code: string }>(`/rooms/${code}/next`, { options }); onwards.add(made.code); return made; },
     });
     socket?.stop();
     socket = line;

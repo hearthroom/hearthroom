@@ -110,6 +110,18 @@ describe("進房與換房", () => {
     await vi.waitFor(() => expect(page.load).toHaveBeenCalledWith(CODE));
   });
 
+  it("平常的頁面開過房、版本一樣，再去卡片指定的別間還是整頁重載；自己開的下一間不用", async () => {
+    const { port, open, page, tell } = rig();
+    await open(create); tell(sync(CODE));
+    replies[`/rooms/${CODE}/next`] = { body: { code: NEXT } };
+    await port!.next(null);
+    await open(join(NEXT)); tell(sync(NEXT));
+    expect(page.load).not.toHaveBeenCalled();
+    replies["/rooms/CCCCCCCCCC/enter"] = { body: pass("CCCCCCCCCC") };
+    void open(join("CCCCCCCCCC"));
+    await vi.waitFor(() => expect(page.load).toHaveBeenCalledWith("CCCCCCCCCC"));
+  });
+
   it("下一間同一版：舊的那間結束不動網址，直接換到新的；版本不同就整頁載入", async () => {
     const { room, open, page, tell } = rig(inRoom);
     await open(join(null)); tell(sync(CODE));
