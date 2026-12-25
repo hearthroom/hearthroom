@@ -20,7 +20,7 @@ SillyTavern 的 PNG、JSON、CHARX 和魅魔岛三件套都能直接导入。
 
 需要画面时，Agent 使用工具包内置的沙盒套件（把模型写的状态区块画成面板、选项按钮与主题），以 `hearthroom card check` 检查文件夹，再以 `hearthroom card preview` 与 `card render` 查看结果。即使没有任何显示规则，平台也会把回复结尾的 [status]／[choices] 区块画成面板与按钮；需要自定义样式、主题或钉选栏时才使用套件。
 
-[公开沙盒契约](https://github.com/hearthroom/hearthroom/blob/main/web/public/contracts/sandbox-contract.json) 列出了聊天页支持的 SDK、事件与标记。可配合 skills 的平台说明查阅，再用 Hearthroom CLI 验证卡片行为。
+[舞台 API](/zh-Hans/developers/stage) 列出卡片的规则、样式与脚本在聊天页能使用的全部功能，附错误、限制与示例。Agent 通过 `hearthroom docs stage` 读取，再用 Hearthroom CLI 验证卡片行为。
 
 ### 试玩并找出问题
 

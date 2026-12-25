@@ -126,94 +126,27 @@
 
 规则编辑器的“测试”栏可粘贴示例回复，即时查看应用结果。
 
-## 沙箱作者 API
+## 舞台 API
 
-沙箱页提供固定的节点属性与 `sdk` 对象，与魅魔岛（MMD）新版沙箱相同，同一份脚本可在两个平台运行。
+沙箱页的卡片可以用 `sdk` 保存进度、发送消息、显示自己的画面，也可以使用多个 AI。[舞台 API](/zh-Hans/developers/stage) 列出每个方法和事件的参数、错误、限制与示例，以及页面上保证不改名的部分。
 
-### 节点
-
-以 `data-chat` 属性选取节点，不要依赖 class 名称。
-
-| 选择器 | 说明 |
+| 要做的事 | 页面 |
 |---|---|
-| `[data-chat="root"]` | 聊天画面的根节点。`data-theme` 为 `dark`／`light`；`data-composer` 表示输入区是否显示。 |
-| `[data-chat="message"]` | 一条消息。`data-from` 为 `ai`／`user`；`data-state` 为 `pending`／`streaming`／`done`；`data-msg-id` 为服务器端的消息 ID。 |
-| `[data-chat="message-body"]` | 消息正文（应用规则后的 HTML）。 |
-| `[data-slot="statusbar"]` | 功能栏。 |
-| `[data-slot="left"]`／`[data-slot="right"]` | 左右侧边栏的位置。放在这里的内容视为停靠在该侧的侧边栏，对话栏会让出空间（见“侧边栏”）。 |
-| `[data-chat="author-stage"]` | 作者舞台。`sdk.stage.open('content')` 覆盖消息区，`open('full')` 覆盖整页。 |
-| `[data-chat="input"]` | 输入框。 |
-| `[data-chat="composer"]` | 输入区。 |
+| 做出第一张有画面的卡片 | [开始](/zh-Hans/developers/stage/start) |
+| 保存玩家的进度 | [存档与缓存](/zh-Hans/developers/stage/saves) |
+| 显示自己的画面、按钮或侧栏 | [页面版面与作者舞台](/zh-Hans/developers/stage/layout) |
+| 改变颜色与样式 | [样式与颜色](/zh-Hans/developers/stage/styles) |
+| 发送消息、跟着回复更新画面 | [消息](/zh-Hans/developers/stage/messages) |
+| 在一张卡里使用多个 AI | [一张卡里有多个 AI](/zh-Hans/developers/stage/contexts) |
+| 让 AI 用固定字段回答 | [卡片工具](/zh-Hans/developers/stage/tools) |
+| 写脚本、播放声音、分享图片、复制文字 | [脚本](/zh-Hans/developers/stage/scripts) |
+| 生成分享链接、收集朋友的回答 | [分享链接](/zh-Hans/developers/stage/share) |
+| 加入投票、计数与排行 | [投票、计数与排行](/zh-Hans/developers/stage/shared) |
+| 读取整段对话 | [对话历史](/zh-Hans/developers/stage/history) |
+| 把其他平台的脚本搬过来 | [卡片格式](/zh-Hans/developers/stage/card-formats) |
+| 处理错误 | [错误代码](/zh-Hans/developers/stage/errors) |
 
-### CSS 变量
-
-沙箱另外有 `--chat-*` 变量（如 `--chat-bg`、`--chat-text`、`--chat-accent`），仅适用于沙箱。需要和旧版聊天页共用的样式，请用[常用外观变量](#常用外观变量)。
-
-### sdk
-
-| 方法 | 说明 |
-|---|---|
-| `sdk.input.get()` / `set(text)` / `add(text)` / `insert(text)` / `clear()` / `focus()` / `blur()` / `getCursor()` / `setCursor(pos)` | 读写输入框。 |
-| `sdk.composer.show()` / `hide()` / `visible()` | 显示或隐藏输入区。 |
-| `sdk.message.send(text)` | 以玩家身份发送消息。若不是在玩家的点击事件中调用，会先向玩家确认。 |
-| `sdk.message.edit(id, text)` | 改写指定消息并重发。同样需玩家确认。 |
-| `sdk.save.get(key)` / `set(key, value)` / `remove(key)` / `keys()` | 存档。每张卡每位玩家最多 10 个 key，全部加起来 1 MB，单个 key 可以用满；key 限字母数字、`_`、`-`；`sdk.save.limits()` 返回当前上限；跨设备保留。 |
-| `sdk.cache.get(key)` / `set(key, value)` / `remove(key)` | 暂存。仅在本次页面加载期间有效。 |
-| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 作者舞台。`full` 时，浏览器或手机的返回会先关闭舞台（卡片收到 `stage:close`），再按一次才离开页面。 |
-| `sdk.role.get()` | 角色名称与头像。 |
-| `sdk.user.get()` | 玩家称呼、头像与界面语言（`locale`，例如 `zh-Hans`）。 |
-| `sdk.text.convert(text)` / `sdk.text.ready()` | 把脚本自己画的字转成玩家的简繁，跟页面转换回复的方式相同；卡片语言跟玩家同一种字形时原样返回。字典载入之前 `convert` 原样返回；`ready()` 在载入完成时完成，不需要转换时立刻完成。 |
-| `sdk.model.get()` | 玩家当前选择的模型：`{name, cost}`，`name` 是模型名（顶栏那个「模型名 · 线路名」），`cost` 是下一轮预估的点数（动态计价是区间，例如 `127–251`）。平台还没提供时两个都是空字符串。打开模型列表请点输入区的模型键。 |
-| `sdk.generation.get()` | 这一轮在等什么：`{phase, since}`。`phase` 是 `idle`、`preparing`（刚发送、还没有任何响应）、`summarizing`（平台在整理剧情，挡在第一个字前，可能几十秒）、`thinking`（模型在思考、正文还没来；不思考的模型没有这段）或 `writing`（正文流式输出中）；`since` 是进入这个阶段的时间（毫秒）。只有阶段，不含思考内容。另有 `outcome`：上一轮没正常写完时，聊天页在那一条下面画的那张卡，`{kind, label, sub, actions}`；正常结束或生成中是 `null`。`kind` 是 `model-error`、`network-error`、`server-error`、`rate-limit`、`quota`（积分不足）、`filtered`、`length-cap`、`stopped`、`compact-retryable`、`outcome-unconfirmed`（结果还在路上，没有按键，好了会自己出现）或 `interrupted`（Agent 这一轮还没跑完）；`label`、`sub` 是那张卡上玩家语言的文字；`actions` 是 `[{action, label}]`，`action` 只会是 `retry`、`continue`、`switch-model`、`model-settings`、`capacity`、`refresh`、`retry-stream-off`、`edit-message`、`switch-lane`、`resend-traditional`。后四个只出现在 `filtered` 卡上：`retry-stream-off` 先关闭这段对话的流式输出再重试，`edit-message` 打开被拦下的那条消息来修改（发送后取代它），`switch-lane` 打开模型菜单并停在当前模型的其他线路，`resend-traditional` 把被拦下、含简体字的那条消息整句转成繁体后直接取代它发送（同一条只给一次）。 |
-| `sdk.generation.act(action)` | 按那张卡上的一个按键（`outcome.actions` 里的 `action`），效果跟玩家点平台那张卡一样：重试沿用同一句，不会多发一条。只能在玩家点击的当下调用（否则 `UNAUTHORIZED`，不会询问）；卡上没有这个按键 `INVALID_ARGS`；生成中 `BUSY`；每分钟 3 次。返回 Promise。 |
-| `sdk.archive.list()` / `save(title?)` / `fork(messageId)` / `open(id)` / `start(opening?)` / `rename(id, title)` / `remove(id)` | 平台的对话存档（每张卡最多 20 段，含当前这段，跨设备）。`open` 读档（原本的进度原样留在列表里）；`save` 把当前进度留一份并命名，返回 `{id, current}`；`fork` 从某一条（气泡的 `serverId`）另开一段；`start` 另开新档（0＝主开场、1..＝替代开场）；`list` 返回 `{items, count, limit}`，每行有 `id, title, isCurrent, messageCount, lastMessage, createTime, lastUpdateTime`。会改变存档的操作请在玩家点击当下调用，用卡片自己的确认画面；不在点击当下调用时，页面会先问玩家。 |
-| `sdk.on(event, handler)` | 订阅事件。 |
-| `sdk.debug.log(...args)` | 写入调试面板。从卡片页的「试玩草稿」打开对话后，在网址加上 `?sdkDebug=1` 可显示面板；面板只在作者本人试玩时出现。 |
-
-### 事件
-
-| 事件 | 时机 |
-|---|---|
-| `ready` | 既有消息全部挂载完成后触发一次。 |
-| `message:new` | 新消息创建。 |
-| `message:mount` | 消息节点挂载到画面。 |
-| `message:stream` | 流式输出更新。 |
-| `message:done` | 消息完成。 |
-| `message:unmount` | 消息节点移除。 |
-| `input:change` | 输入框内容变更。 |
-| `conversation:switch` | 切换对话（读档、存档、分叉、另开新档之后）。载荷 `{ conversationId }`。 |
-| `theme:change` | 深浅色切换。 |
-| `back` | 玩家按下返回。 |
-| `stage:close` | 平台关闭作者舞台（例如玩家按返回）；自己调用 `close()` 不会触发。监听这个事件的卡片，要自己在画面上提供回到舞台的入口；没有监听时，玩家按返回离开 `full` 舞台后，平台会显示回去的按钮。 |
-| `dispose` | 页面即将卸载。 |
-| `model:change` | 玩家换了模型，或下一轮的点数变了（上下文长度、思考深度）。载荷同 `sdk.model.get()`。 |
-| `generation:phase` | 这一轮等待的阶段变了。载荷是 `{phase, since}`；不补发，晚到的脚本请调用 `get()`。 |
-| `generation:outcome` | 上一轮的结局变了（失败卡出现、玩家重试后收起）。载荷同 `sdk.generation.get().outcome`，可能是 `null`；不补发。 |
-
-主线使用卡片工具时，服务器受理后 `sdk.message.send()` 就会完成。请从 `message:done` 读取本轮结果。模型线路暂时不可用时，事件会同时带有 `reasonCode: "service_unavailable"`、`reason: "interrupted"` 和 `toolCall: null`。普通中断只带 `reason: "interrupted"`，省略 `reasonCode`。事件的 `content` 可能为空。工具不受支持而改用普通文本时，如果同样遇到线路不可用，事件会保留 `reason: "unsupported"`。两种情况的处理方式见[卡片工具指南](https://github.com/hearthroom/cli/blob/main/docs/card-tools.md)。
-
-强制工具回复达到输出上限时，`message:done` 和 `sdk.history.list({content:true})` 会带有 `reason: "interrupted"`、`reasonCode: "output_limit"` 和 `toolCall: null`。已生成的部分正文可从 `content` 取得。Context 工具回复从 `sdk.context.run()` 读取相同的两个原因字段，部分正文放在 `text`。确认工具结果有效后，再根据它更新游戏状态。
-
-卡片用 `sdk.context.run()` 调用 AI 时，页面会显示气泡，标出进行中的次数。如果出现的时机或次数会泄露剧情（例如隐藏身份的夜晚），先确认 `sdk.capabilities().runningBubble` 为 true，再调用 `sdk.context.showRunning(false)` 隐藏；`showRunning(true)` 恢复显示。重新加载后气泡会再出现，所以卡片每次启动都要重新声明。隐藏时，请在画面上放自己的停止按钮，并在整个保密阶段一直显示。玩家仍可从“更多操作”菜单的“卡片操作记录”停止调用；平台因调用太频繁而暂停卡片（`PAUSED`）时，气泡照样出现。
-
-### 运行规则
-
-- 打开页面时，每条既有消息依次触发 `message:new`、`message:mount`、`message:done`，最后触发 `ready`。
-- 在消息挂载后才订阅 `message:mount` 或 `message:done` 的处理函数，会收到已挂载消息的补发。
-- 事件处理函数内的 `document.querySelector` 只搜索该条消息；处理函数外为一般的 `document`。
-- 脚本无法对外部网址发出请求。外部 `<script src="https://…">`、图片与字体可正常加载。
-
-### 错误码
-
-| 错误码 | 说明 |
-|---|---|
-| `UNAUTHORIZED` | 玩家拒绝了需要确认的操作。 |
-| `RATE_LIMITED` | 调用过于频繁。 |
-| `INVALID_ARGS` | 参数不合法。 |
-| `HOST_DENIED` | 宿主页拒绝此操作。 |
-| `BUSY` | 正在生成中。 |
-| `LIMIT_REACHED` | 对话存档已满；`err.data` 是 `{ count, limit }`，请玩家先删一段。 |
-| `NOT_SUPPORTED` | 当前环境不支持此功能。 |
+投票与计数的数字可以在编辑页的“玩家投票与计数”查看、暂停和清零，也可以用 `hearthroom card state`。AI Agent 可以用 `hearthroom docs stage` 读到相同的内容。
 
 ## 从传统页迁移
 
@@ -245,51 +178,5 @@
 | 选项框或面板往上叠盖前文 | 本站不将 HTML 标签之间的换行当成空行，原站用来抵消空行的负边距（如 `margin-top: -60px`）会直接撞进前段。删掉负边距，或在卡片外层容器加上 `white-space: pre-line`。 |
 | 状态栏在同场角色变多时退回原始文字 | 单条规则在同一条消息替换出的总字数超过 256 KB（或原文长度的 4 倍）时会整条退回原文。将共用的 `<style>`、`<script>` 与外框拆成只加载一次的独立规则，条目规则只替换数据。 |
 | 面板底部按钮被输入栏挡住，或滑动时跳回最顶端 | 全屏面板请在“正则规则”取消勾选“降低层级”。脚本检查面板是否已挂载请写 `!panel.isConnected`，不要比对 `parentNode !== document.body`；内层长列表需设置高度上限与 `overflow-y: auto`。 |
-| 点击卡片里的链接后显示拒绝连接 | 切换分页或展开说明改用 `<button type="button">`；打开外部网站请用带 `target="_blank" rel="noopener noreferrer"` 的完整 `https://` 链接，不要调用 `window.open`。 |
+| 点击卡片里的链接后显示拒绝连接 | 切换分页或展开说明改用 `<button type="button">`；打开外部网站请用带 `target="_blank" rel="noopener noreferrer"` 的完整 `https://` 链接，不要调用 `window.open`。开场网页不能打开外部链接。 |
 | 繁体界面下脚本抓不到简体字段，或侧边按钮消失 | 规则查找词会自动匹配繁简字形，但卡片自己的 `<script>` 读画面文字时需同时写入繁简字形（沙箱自绘文字可用 `sdk.text.convert`）。若搬卡后部分按钮消失，删掉脚本内检查原站网址的条件即可。 |
-
-## 分享图片与文案
-
-卡片脚本可以在玩家点击按钮后分享图片与文案。HTTPS 卡片框架由宿主委派 `web-share` 与 `clipboard-write`：`navigator.share` 可接收预先准备的图片 `File` 与文字；`navigator.clipboard.write` 搭配 `ClipboardItem` 可写入 PNG，`navigator.clipboard.writeText` 可写入文案。这些是浏览器能力，不是新增的 `sdk` 方法或 HTTP 端点。
-
-请在点击前准备好文件，在点击处理函数内直接调用，保留用户激活状态。提供操作前先检查 `navigator.share`、`navigator.canShare({ files: [file] })`、`navigator.clipboard.write` 与 `ClipboardItem`。支持情况取决于浏览器、操作系统、权限与接收 App，分享后不保证图片和文字都保留。请捕获拒绝与取消；不支持或被拒绝时提供下载图片与可选取的文案，取消后不要自动重开分享面板。宿主不委派 `clipboard-read`。本地不透明来源的预览仍可能拒绝调用，请在目标设备的实际跨来源卡片上验证。
-
-## 带情境的分享链接
-
-卡片脚本可以生成一条带情境码的分享链接：朋友从这条链接打开卡片时，脚本读得到同一个码，卡片就能做出“你朋友选了这个，换你”。`sdk.share.link(code)`（普通卡为 `window.stage.share.link`）同步返回这张卡的分享链接：卡片页 `/cards/<number>`，带着已登录玩家的推荐码，给了情境码就再加上 `?share=<code>`。请在点击前生成链接，在点击处理函数内交给 `navigator.share`。
-
-朋友那一端用 `sdk.share.context` 读回情境码；没有，或正在看自己过去的对话时是 `null`。情境码只收 1–64 个英文字母、数字与 `.`、`_`、`-`，开头须为字母或数字；不合规则时沙盒卡抛出 `SHARE_CONTEXT_INVALID`，普通卡得到 `null`。平台只负责送达：情境码不会送进模型、不含玩家数据，而且任何人都能手动输入，请只接受卡片自己定义的码。朋友是否已有存档由卡片判断（例如 `sdk.archive.list()`；游客没有存档）。
-
-`sdk.share.audience` 表示谁能打开这条链接：`author`（仅自己可见的卡，新朋友打不开）、`link` 或 `public`。平台开关关闭时 `sdk.share.enabled` 为 false，`context` 为 `null`，`link()` 返回不带情境的普通链接。`sdk.share.qr(text)` 返回 `{ size, path }`（`size` × `size` 格的 SVG path），可画进分享图。推荐码较晚取得时会触发 `share:change`。作者可以用 `?mode=source&share=<code>` 在草稿上测试。
-
-
-## 可靠的消息历史
-
-页面作者 API 提供沙盒卡的 `sdk.history` 与普通卡的 `stage.history`。先检查 `capabilities().available`；旧宿主和预览可能不支持。`list({cursor,revision,content:true})` 只读取当前玩家、当前卡片、当前会话；所有分页必须沿用第一页的 revision；累积每一页，直到收到 `complete:true` 的最后一页，才能使用完整列表。
-
-每个项目都有 `replyTo: string | null`。`role: 'ai'` 时，它是触发这条回复的玩家消息的不透明 `id`，与这份 history 使用同一组 ID，目标可能在另一页。玩家消息、开场白和无法核实对应的回复填 `null`；旧数据或从分叉复制的消息可能没有可核实关联，旧宿主也可能省略字段。这些情况都按未知处理，不要根据相邻顺序猜测。
-
-重新生成会创建新的玩家和 AI 消息 ID，新回复指向新的玩家 ID。手动编辑 AI 回复会保留它的 ID 和 `replyTo`。退回会移除放弃的消息；玩家消息被删除而 AI 回复仍保留时，该回复的 `replyTo` 变成 `null`。接续原回复的普通续写（`contine` / `continue_response`）仍不支持；继续已保存的 Agent 准备进度会沿用原玩家消息 ID。
-
-`onChange` 的每个项目都有 `{op, id, replyTo}`（也可能有 `replacementId`）。`add` / `update` 的 `replyTo` 是读取变更时可核实的关联，不是事件旧 revision 的快照；`remove` 一律是 `null`。事件用于使派生状态失效；即使只收到玩家消息的删除，也要重新读取完整列表，因为 AI 回复的关联可能同时变成未知。
-
-`onChange(callback)` 返回取消订阅函数，从未 mount 或已 hollow 的消息被真正删除时仍有事件，viewport unmount 不表示删除。收到第一部分事件时，先将派生状态标为待确认，重新获取完整列表后再计算。失效游标、reset 或 unavailable 表示未知，不是空历史。
-
-可选正文只含已终止消息的可见原文，不含 thinking、生成中的正文或被 moderation 隐藏的内容；`item.complete` 不把部分或失败回复当成功。revision 和不透明 ID 不是玩家身份。
-
-其他设备在前台每 15 秒以及回到前台时检查；离开卡片时取消订阅。
-
-## 投票、共斗计数与分享回流
-
-在 `rules.json` 的 `sharedState` 里声明的投票和计数器，由所有玩这张卡的人共用。`sdk.shared`（普通卡为 `window.stage.shared`）负责读写：
-
-- `read(keys)` 接收一个 key 或最多 16 个，返回 `{ [key]: { kind: 'poll', counts, total, mine? } | { kind: 'counter', total, mine?, goal?, reachedAt?, previous? } }`。未声明的 key 不会出现在结果里；`mine` 是玩家自己投的选项或贡献，游客没有；`previous` 是上一期的总数。
-- `vote(key, option)` 返回 `{ mine }`。同一题每人每天最多投或改 10 次，第一次投票也算；投回同一个选项不算。
-- `add(key, delta)` 加上 1 到该计数器 `maxStep` 之间的整数，返回 `{ total, mine, reachedAt }`。
-- `leaderboard(key, { limit })` 返回 `{ items: [{ rank, name, value }], mine? }`：本期贡献最多的玩家（默认 10 名，最多 50 名），显示公开昵称，不列出测试账号。计数器的 `total`、`mine` 和排行榜，每一期都重新开始。
-
-所有人都能读；写入需要已登录并且玩过这张卡的玩家（开过一段对话即可）。数字不会主动推送给卡片，请自行重新读取，间隔至少 10 秒。作者可以在自己的任何一张卡上试，包括全新的私卡和 CLI 推送的试玩卡；作者的数字和玩家的分开。
-
-分享回流基于分享链接。`sdk.share.tallyLink(code, pollKey)` 为声明了 `share: true` 的投票生成带平台短码（`?share=~XXXXXXXX`）的链接。这是异步调用，请在点击前准备好；同一组情境码和投票会拿到同一条链接，每位玩家每天最多 20 条，链接 90 天内有效。朋友打开后，`sdk.share.context` 是情境码，`sdk.share.poll` 是可以回答的题目 `{ key, options }`（没有时为 `null`），用 `sdk.share.respond(option)` 回答。这些回答每条链接各记一份，和这道题本身的投票分开。分享者用 `sdk.share.results()` 读取自己发出的链接，每条是 `{ context, pollKey, total, counts, updatedAt }`：`total` 实时更新，`counts` 要有 3 位朋友回答才会出现，每天更新一次。卡片不会知道是谁分享、谁回答。卡片可以根据这些数字解锁卡内内容，但不会因此发放平台积分。
-
-两种页面使用同一组错误码：`SHARED_DISABLED`（平台或作者已暂停）、`NOT_DECLARED`、`OPTION_INVALID`、`NOT_ELIGIBLE`（还没玩过，或回答自己的链接）、`UNAUTHORIZED`（未登录）、`RATE_LIMITED`（稍后再试）、`LIMIT_REACHED`（`err.data.reason` 为 `goal` 或 `limit`）、`HOST_DENIED`（旧版游玩页；查看过去的对话或审核试玩时只能读；从未送审、也没设置过可见范围的卡，例如试玩卡，不能用 `tallyLink` 生成回流链接，因为别人打不开）。作者试玩（`?mode=source`）和测试账号各有自己的一份数字，不会混进玩家的；可以在编辑页的“玩家投票与计数”或用 `hearthroom card state` 查看、暂停和清零。

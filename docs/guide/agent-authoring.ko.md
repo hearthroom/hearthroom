@@ -20,7 +20,7 @@ SillyTavern의 PNG, JSON, CHARX와 魅魔島(MMD) 3종 세트를 그대로 가�
 
 화면이 필요하면 툴킷에 포함된 샌드박스 키트(모델이 쓰는 상태 블록을 패널로, 선택지 버튼, 테마)를 쓰고, `hearthroom card check`로 폴더를 검사한 뒤 `hearthroom card preview`와 `card render`로 결과를 확인합니다. 규칙을 하나도 쓰지 않아도 답변 끝의 [status]／[choices] 블록은 페이지가 직접 패널과 버튼으로 그립니다. 자신만의 모양·테마·고정 바가 필요할 때 키트를 씁니다.
 
-채팅 페이지가 지원하는 SDK, 이벤트, 마크업은 [공개 샌드박스 명세](https://github.com/hearthroom/hearthroom/blob/main/web/public/contracts/sandbox-contract.json)에서 확인할 수 있습니다. skills의 플랫폼 설명을 함께 참고하고 Hearthroom CLI로 카드 동작을 확인하세요.
+[스테이지 API](/ko/developers/stage)에는 카드의 규칙, 스타일, 스크립트가 채팅 페이지에서 쓸 수 있는 모든 기능이 오류, 제한, 예제와 함께 정리되어 있습니다(본문은 영어). 에이전트는 `hearthroom docs stage`로 읽고, 카드 동작은 Hearthroom CLI로 확인합니다.
 
 ### 테스트 플레이로 문제 찾기
 

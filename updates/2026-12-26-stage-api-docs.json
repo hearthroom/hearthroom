@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/developers/stage",
+  "title": {
+    "zh-Hant": "舞台 API 文檔上線，卡片腳本能用的方法、事件、限制與範例都查得到。",
+    "zh-Hans": "舞台 API 文档上线，卡片脚本能用的方法、事件、限制和示例都能查到。",
+    "en": "The Stage API reference is out, with the methods, events, limits and examples for card scripts.",
+    "ja": "カードのスクリプトで使えるメソッドやイベントを、ステージ API で調べられます。",
+    "ko": "카드 스크립트에서 쓸 수 있는 메서드와 이벤트를 스테이지 API 문서에서 찾아볼 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "整份文檔可以存成一個檔案，交給 AI 助手照著寫卡。",
+    "zh-Hans": "整份文档可以存成一个文件，交给 AI 助手照着写卡。",
+    "en": "The whole reference is also one file that you can give to your AI assistant.",
+    "ja": "本文は英語で、全文を 1 つのファイルとして AI アシスタントに渡せます。",
+    "ko": "본문은 영어이며, 전체 내용을 파일 하나로 AI 도우미에게 줄 수 있어요."
+  }
+}

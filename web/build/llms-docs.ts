@@ -33,6 +33,31 @@ const LOCALES: ReadonlyArray<readonly [locale: string, prefix: string]> = [
 ];
 const developersSource = (locale: string) => (locale === "en" ? "developers.md" : `developers/${locale}.md`);
 
+/** 舞台 API 文件的語言：還沒翻譯的語言讀哪一份，與頁面一致（web/src/lib/stage-docs.ts）。 */
+const STAGE_SOURCE: Record<string, "en" | "zh-Hant" | "zh-Hans"> = { "zh-Hant": "zh-Hant", "zh-Hans": "zh-Hans", en: "en", ja: "en", ko: "en" };
+interface StageIndex { topics: Array<{ id: string; title: Record<string, string>; summary: Record<string, string> }> }
+
+/** 舞台 API 給 AI 讀的三種：目錄、每個主題一份、全部接成一份。標題的固定錨點只有網頁用得到，這裡拿掉。 */
+function stageDocs(locale: string, prefix: string): LlmsDoc[] {
+  const source = STAGE_SOURCE[locale]!;
+  const { topics } = JSON.parse(read("stage/index.json")) as StageIndex;
+  const url = (path: string) => `https://${PRIMARY_HOST}/${prefix}developers/stage${path}`;
+  const text = (id: string) => read(`stage/${source}/${id}.md`).replace(/^(#{1,3} .+?) \{#[^\s{}]+\}$/gm, "$1").trimEnd() + "\n";
+  const words = source === "en"
+    ? { title: "Stage API", lead: "Everything a Hearthroom card's scripts and styles can use. Read the topic you need, or all of them in one file.", all: "All topics in one file" }
+    : source === "zh-Hans"
+    ? { title: "舞台 API", lead: "绮梦社卡片的脚本和样式可以使用的全部能力。读需要的主题，或一次读完整份。", all: "全部主题合成一份" }
+    : { title: "舞台 API", lead: "綺夢社卡片的腳本和樣式可以使用的全部能力。讀需要的主題，或一次讀完整份。", all: "全部主題合成一份" };
+  const index = [`# ${words.title}`, "", words.lead, "", ...topics.map(t => `- [${t.title[source]}](${url(`/${t.id}.md`)}): ${t.summary[source]}`), "", `- [${words.all}](${url("-full.md")})`, ""].join("\n");
+  // 主題之間的連結是 saves.md#…，只在 stage/ 底下對得到；合成一份之後要寫完整網址
+  const full = [`# ${words.title}\n`, ...topics.map(t => text(t.id))].join("\n---\n\n").replace(/\]\(([a-z0-9-]+\.md)(?=[#)])/g, (_, file) => `](${url(`/${file}`)}`);
+  return [
+    { path: `${prefix}developers/stage.md`, content: index, contentType: MD },
+    { path: `${prefix}developers/stage-full.md`, content: full, contentType: MD },
+    ...topics.map(t => ({ path: `${prefix}developers/stage/${t.id}.md`, content: text(t.id), contentType: MD })),
+  ];
+}
+
 export interface LlmsDoc { path: string; content: string; contentType: string }
 
 const MD = "text/markdown; charset=utf-8";
@@ -49,19 +74,24 @@ const REFERENCE = [
   "",
 ].join("\n");
 
+/** 頁面用站內路徑連到舞台 API；離開網頁的 Markdown 要完整網址，而且直接指到 Markdown 版。 */
+const absolute = (md: string) => md.replace(/\]\((\/(?:[a-zA-Z-]+\/)?developers\/stage(?:\/[a-z-]+)?)\)/g, `](https://${PRIMARY_HOST}$1.md)`);
+
 export function llmsDocs(): LlmsDoc[] {
   const docs: LlmsDoc[] = [];
   for (const [locale, prefix] of LOCALES) {
-    docs.push({ path: `${prefix}guide.md`, content: read(`guide/card-authoring.${locale}.md`), contentType: MD });
-    docs.push({ path: `${prefix}developers.md`, content: read(developersSource(locale)).trimEnd() + "\n" + REFERENCE, contentType: MD });
+    docs.push({ path: `${prefix}guide.md`, content: absolute(read(`guide/card-authoring.${locale}.md`)), contentType: MD });
+    docs.push({ path: `${prefix}developers.md`, content: absolute(read(developersSource(locale))).trimEnd() + "\n" + REFERENCE, contentType: MD });
+    docs.push(...stageDocs(locale, prefix));
   }
   // 「讓 AI Agent 幫你寫卡」按鈕複製的那句話叫 Agent 讀這份照做：裝 CLI、裝寫卡技能、登入。
   // 只出英文、不分語言前綴：Agent 什麼語言都讀，英文最省 token；回話語言由使用者那句話決定。
   docs.push({ path: "agent-setup.md", content: read("guide/agent-setup.md"), contentType: MD });
   docs.push({ path: "developers/community-openapi.json", content: read("community-openapi.json"), contentType: JSON_TYPE });
   docs.push({ path: "developers/integration-openapi.json", content: read("integration-openapi.json"), contentType: JSON_TYPE });
-  // 全文版：索引在前，接英文開發者文件與寫卡指南。OpenAPI 太大，留連結就好。
-  const full = [read("public/llms.txt"), read("developers.md"), read("guide/card-authoring.en.md")].map(s => s.trimEnd()).join("\n\n---\n\n") + "\n";
+  // 全文版：索引在前，接英文開發者文件、寫卡指南與舞台 API。OpenAPI 太大，留連結就好。
+  const stage = docs.find(d => d.path === "en/developers/stage-full.md")!.content;
+  const full = [read("public/llms.txt"), absolute(read("developers.md")), absolute(read("guide/card-authoring.en.md")), stage].map(s => s.trimEnd()).join("\n\n---\n\n") + "\n";
   docs.push({ path: "llms-full.txt", content: full, contentType: TEXT });
   return docs;
 }
@@ -71,10 +101,12 @@ export const LLMS_DOC_PATHS: readonly string[] = llmsDocs().map(d => d.path);
 /**
  * 資源層的 _headers：替這些檔補上 charset。沒有 charset 的 text/plain 會讓瀏覽器自己猜編碼
  * （繁中系統猜 Big5），整頁中日韓文字都變亂碼（owner 2026-09-29 在瀏覽器開 /llms.txt 看到）。
- * 一條路徑一條規則，不用萬用字元，避免猜 Cloudflare 的樣式語法。
+ * 資源層最多收 100 條，所以舞台 API 的主題每種語言合成一條，其他一條路徑一條。萬用字元後面一定要留 .md：
+ * 同路徑沒有 .md 的是網頁，資源層直接出 index.html，也會照網址套這裡的規則。
  */
+const STAGE_TOPIC = /(^|\/)developers\/stage\/[^/]+\.md$/;
 export function llmsHeaders(): string {
-  const rules = [{ path: "llms.txt", contentType: TEXT }, ...llmsDocs()].map(d => `/${d.path}\n  Content-Type: ${d.contentType}`);
+  const rules = [...new Set([{ path: "llms.txt", contentType: TEXT }, ...llmsDocs()].map(d => `/${STAGE_TOPIC.test(d.path) ? d.path.replace(/[^/]+$/, "*.md") : d.path}\n  Content-Type: ${d.contentType}`))];
   return rules.join("\n\n") + "\n";
 }
 

@@ -218,6 +218,811 @@
       "room.lead.release",
       "room.lead.pass"
     ],
+    "signatures": {
+      "archive.fork": {
+        "params": [
+          {
+            "name": "messageId",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<{ id: string }>"
+      },
+      "archive.list": {
+        "params": [],
+        "returns": "Promise<{ items: ArchiveItem[]; count: number; limit: number }>"
+      },
+      "archive.open": {
+        "params": [
+          {
+            "name": "id",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "archive.remove": {
+        "params": [
+          {
+            "name": "id",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "archive.rename": {
+        "params": [
+          {
+            "name": "id",
+            "type": "string"
+          },
+          {
+            "name": "title",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "archive.save": {
+        "params": [
+          {
+            "name": "title",
+            "type": "string",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<{ id: string; current: string }>"
+      },
+      "archive.start": {
+        "params": [
+          {
+            "name": "opening",
+            "type": "number",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<{ id: string }>"
+      },
+      "batch.close": {
+        "params": [
+          {
+            "name": "batchId",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<{ batchId: string; status: 'closing' | 'closed'; charged: number; settled: boolean }>"
+      },
+      "batch.open": {
+        "params": [
+          {
+            "name": "options",
+            "type": "{ maxCharge: number; idempotencyKey?: string }"
+          }
+        ],
+        "returns": "Promise<{ batchId: string; maxCharge: number; expiresAt: string }>"
+      },
+      "cache.get": {
+        "params": [
+          {
+            "name": "key",
+            "type": "string"
+          }
+        ],
+        "returns": "unknown"
+      },
+      "cache.remove": {
+        "params": [
+          {
+            "name": "key",
+            "type": "string"
+          }
+        ],
+        "returns": "void"
+      },
+      "cache.set": {
+        "params": [
+          {
+            "name": "key",
+            "type": "string"
+          },
+          {
+            "name": "value",
+            "type": "unknown"
+          }
+        ],
+        "returns": "void"
+      },
+      "capabilities": {
+        "params": [],
+        "returns": "{ contexts: boolean; channels: boolean; modelPicker: boolean; runningBubble: boolean }"
+      },
+      "channel.append": {
+        "params": [
+          {
+            "name": "events",
+            "type": "ChannelEvent | ChannelEvent[]"
+          },
+          {
+            "name": "options",
+            "type": "{ source?: string }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<{ seq: number }>"
+      },
+      "channel.checkpoint": {
+        "params": [
+          {
+            "name": "options",
+            "type": "{ source?: string }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<{ token: string }>"
+      },
+      "channel.restore": {
+        "params": [
+          {
+            "name": "token",
+            "type": "string | null"
+          },
+          {
+            "name": "options",
+            "type": "{ source?: string }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "channel.unpin": {
+        "params": [
+          {
+            "name": "token",
+            "type": "string"
+          },
+          {
+            "name": "options",
+            "type": "{ source?: string }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "composer.hide": {
+        "params": [],
+        "returns": "void"
+      },
+      "composer.show": {
+        "params": [],
+        "returns": "void"
+      },
+      "composer.visible": {
+        "params": [],
+        "returns": "boolean"
+      },
+      "context.drop": {
+        "params": [
+          {
+            "name": "id",
+            "type": "string"
+          },
+          {
+            "name": "options",
+            "type": "{ instance?: string; source?: string }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "context.instances": {
+        "params": [],
+        "returns": "Promise<ContextInstanceSummary[]>"
+      },
+      "context.list": {
+        "params": [
+          {
+            "name": "id",
+            "type": "string"
+          },
+          {
+            "name": "options",
+            "type": "{ instance?: string; source?: string; afterSeq?: number; limit?: number }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<{ entries: ContextEntry[]; nextAfterSeq: number }>"
+      },
+      "context.models": {
+        "params": [
+          {
+            "name": "id",
+            "type": "string"
+          },
+          {
+            "name": "options",
+            "type": "{ source?: string }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<{ models: ContextModelInfo[]; selected: string | null; selectedThinkingDepth: string; selectedThinkingDepthLabel: string; selectedContextTier: number; contextTokens: number }>"
+      },
+      "context.pickModel": {
+        "params": [
+          {
+            "name": "id",
+            "type": "string"
+          },
+          {
+            "name": "options",
+            "type": "{ source?: string }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<ContextModelPick | null>"
+      },
+      "context.quote": {
+        "params": [
+          {
+            "name": "id",
+            "type": "string"
+          },
+          {
+            "name": "vars",
+            "type": "Record<string, unknown>"
+          },
+          {
+            "name": "options",
+            "type": "{ instance?: string; source?: string; worldbooks?: string[]; messages?: ClientMessage[] }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<ContextQuote>"
+      },
+      "context.quoteMany": {
+        "params": [
+          {
+            "name": "items",
+            "type": "Array<{ id: string; vars: Record<string, unknown>; instance?: string; source?: string; worldbooks?: string[]; messages?: ClientMessage[] }>"
+          }
+        ],
+        "returns": "Promise<Array<{ ok: true; quote: ContextQuote } | { ok: false; code: string }>>"
+      },
+      "context.run": {
+        "params": [
+          {
+            "name": "id",
+            "type": "string"
+          },
+          {
+            "name": "vars",
+            "type": "Record<string, unknown>"
+          },
+          {
+            "name": "options",
+            "type": "ContextRunOptions",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<ContextRunResult>"
+      },
+      "context.setModel": {
+        "params": [
+          {
+            "name": "id",
+            "type": "string"
+          },
+          {
+            "name": "modelId",
+            "type": "string"
+          },
+          {
+            "name": "options",
+            "type": "{ source?: string; thinkingDepth?: string; contextTier?: number }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<{ selected: string | null; thinkingDepth: string; thinkingDepthLabel: string; contextTier: number; contextTokens: number }>"
+      },
+      "context.showRunning": {
+        "params": [
+          {
+            "name": "visible",
+            "type": "boolean"
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "context.stop": {
+        "params": [
+          {
+            "name": "callId",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "context.truncate": {
+        "params": [
+          {
+            "name": "id",
+            "type": "string"
+          },
+          {
+            "name": "afterSeq",
+            "type": "number"
+          },
+          {
+            "name": "options",
+            "type": "{ instance?: string; source?: string }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<{ keptSeq: number }>"
+      },
+      "debug.log": {
+        "params": [
+          {
+            "name": "args",
+            "type": "unknown[]",
+            "rest": true
+          }
+        ],
+        "returns": "void"
+      },
+      "generation.act": {
+        "params": [
+          {
+            "name": "action",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "generation.get": {
+        "params": [],
+        "returns": "{ phase: 'idle' | 'preparing' | 'summarizing' | 'thinking' | 'writing'; since: number; outcome: TurnOutcome | null }"
+      },
+      "history.capabilities": {
+        "params": [],
+        "returns": "HistoryCapabilities"
+      },
+      "history.list": {
+        "params": [
+          {
+            "name": "options",
+            "type": "HistoryOptions",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<HistoryPage>"
+      },
+      "history.onChange": {
+        "params": [
+          {
+            "name": "callback",
+            "type": "(event: HistoryChange) => void"
+          }
+        ],
+        "returns": "() => void"
+      },
+      "input.add": {
+        "params": [
+          {
+            "name": "text",
+            "type": "string"
+          }
+        ],
+        "returns": "void"
+      },
+      "input.blur": {
+        "params": [],
+        "returns": "void"
+      },
+      "input.clear": {
+        "params": [],
+        "returns": "void"
+      },
+      "input.focus": {
+        "params": [],
+        "returns": "void"
+      },
+      "input.get": {
+        "params": [],
+        "returns": "string"
+      },
+      "input.getCursor": {
+        "params": [],
+        "returns": "number"
+      },
+      "input.insert": {
+        "params": [
+          {
+            "name": "text",
+            "type": "string"
+          }
+        ],
+        "returns": "void"
+      },
+      "input.set": {
+        "params": [
+          {
+            "name": "text",
+            "type": "string"
+          }
+        ],
+        "returns": "void"
+      },
+      "input.setCursor": {
+        "params": [
+          {
+            "name": "position",
+            "type": "number"
+          }
+        ],
+        "returns": "void"
+      },
+      "main.onCompose": {
+        "params": [
+          {
+            "name": "handler",
+            "type": "ComposeHandler | null"
+          }
+        ],
+        "returns": "void"
+      },
+      "message.capabilities": {
+        "params": [],
+        "returns": "{ tools: boolean }"
+      },
+      "message.edit": {
+        "params": [
+          {
+            "name": "id",
+            "type": "string"
+          },
+          {
+            "name": "text",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "message.send": {
+        "params": [
+          {
+            "name": "text",
+            "type": "string",
+            "optional": true
+          },
+          {
+            "name": "options",
+            "type": "MessageSendOptions",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "model.get": {
+        "params": [],
+        "returns": "{ name: string; cost: string; capabilities: ModelCapabilities }"
+      },
+      "on": {
+        "params": [
+          {
+            "name": "event",
+            "type": "string"
+          },
+          {
+            "name": "handler",
+            "type": "(payload?: unknown) => void"
+          }
+        ],
+        "returns": "void"
+      },
+      "role.get": {
+        "params": [],
+        "returns": "{ name: string; avatarUrl: string }"
+      },
+      "save.get": {
+        "params": [
+          {
+            "name": "key",
+            "type": "string"
+          }
+        ],
+        "returns": "unknown"
+      },
+      "save.keys": {
+        "params": [],
+        "returns": "string[]"
+      },
+      "save.limits": {
+        "params": [],
+        "returns": "{ maxKeys: number; maxValueBytes: number; maxTotalBytes: number }"
+      },
+      "save.remove": {
+        "params": [
+          {
+            "name": "key",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "save.set": {
+        "params": [
+          {
+            "name": "key",
+            "type": "string"
+          },
+          {
+            "name": "value",
+            "type": "unknown"
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "share.link": {
+        "params": [
+          {
+            "name": "context",
+            "type": "string",
+            "optional": true
+          }
+        ],
+        "returns": "string"
+      },
+      "share.qr": {
+        "params": [
+          {
+            "name": "text",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<ShareQr>"
+      },
+      "share.respond": {
+        "params": [
+          {
+            "name": "option",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<{ ok: true }>"
+      },
+      "share.results": {
+        "params": [],
+        "returns": "Promise<ShareResult[]>"
+      },
+      "share.tallyLink": {
+        "params": [
+          {
+            "name": "context",
+            "type": "string"
+          },
+          {
+            "name": "pollKey",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<string>"
+      },
+      "shared.add": {
+        "params": [
+          {
+            "name": "key",
+            "type": "string"
+          },
+          {
+            "name": "delta",
+            "type": "number"
+          }
+        ],
+        "returns": "Promise<{ total: number; mine: number; reachedAt: number | null }>"
+      },
+      "shared.leaderboard": {
+        "params": [
+          {
+            "name": "key",
+            "type": "string"
+          },
+          {
+            "name": "options",
+            "type": "{ limit?: number }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<SharedLeaderboard>"
+      },
+      "shared.read": {
+        "params": [
+          {
+            "name": "keys",
+            "type": "string | string[]"
+          }
+        ],
+        "returns": "Promise<Record<string, SharedItem>>"
+      },
+      "shared.vote": {
+        "params": [
+          {
+            "name": "key",
+            "type": "string"
+          },
+          {
+            "name": "option",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<{ mine: string }>"
+      },
+      "stage.close": {
+        "params": [],
+        "returns": "void"
+      },
+      "stage.el": {
+        "params": [],
+        "returns": "HTMLElement"
+      },
+      "stage.open": {
+        "params": [
+          {
+            "name": "mode",
+            "type": "'content' | 'full'",
+            "optional": true
+          }
+        ],
+        "returns": "void"
+      },
+      "stage.visible": {
+        "params": [],
+        "returns": "boolean"
+      },
+      "state.get": {
+        "params": [],
+        "returns": "CardStatePayload | null"
+      },
+      "state.of": {
+        "params": [
+          {
+            "name": "messageId",
+            "type": "string"
+          }
+        ],
+        "returns": "CardStatePayload | null"
+      },
+      "state.set": {
+        "params": [
+          {
+            "name": "patch",
+            "type": "Record<string, unknown>"
+          }
+        ],
+        "returns": "Promise<{ data: unknown; changes: unknown[]; seq: number }>"
+      },
+      "text.convert": {
+        "params": [
+          {
+            "name": "text",
+            "type": "string"
+          }
+        ],
+        "returns": "string"
+      },
+      "text.ready": {
+        "params": [],
+        "returns": "Promise<void>"
+      },
+      "user.get": {
+        "params": [],
+        "returns": "{ nickname: string; avatarUrl: string; locale: string }"
+      },
+      "workshop.dlc.list": {
+        "params": [],
+        "returns": "Promise<WorkshopDlcList>"
+      },
+      "workshop.dlc.set": {
+        "params": [
+          {
+            "name": "workshopId",
+            "type": "string"
+          },
+          {
+            "name": "enabled",
+            "type": "boolean"
+          },
+          {
+            "name": "options",
+            "type": "WorkshopDlcSetOptions",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<WorkshopDlcResult>"
+      },
+      "workshop.list": {
+        "params": [],
+        "returns": "Promise<WorkshopMetadata>"
+      },
+      "workshop.packs.apply": {
+        "params": [
+          {
+            "name": "version",
+            "type": "string"
+          },
+          {
+            "name": "changes",
+            "type": "WorkshopPackChange[]"
+          }
+        ],
+        "returns": "Promise<WorkshopPacks>"
+      },
+      "workshop.packs.get": {
+        "params": [],
+        "returns": "Promise<WorkshopPacks>"
+      }
+    },
+    "properties": {
+      "share.audience": "ShareAudience | null",
+      "share.context": "string | null",
+      "share.enabled": "boolean",
+      "share.poll": "SharePoll | null",
+      "version": "string"
+    },
+    "types": {
+      "ArchiveItem": "interface ArchiveItem {\n  id: string\n  title: string\n  isCurrent: boolean\n  messageCount: number\n  lastMessage: string\n  createTime: string\n  lastUpdateTime: string\n}",
+      "BlankReplyReport": "interface BlankReplyReport {\n  free: boolean\n  remaining: number\n  resetsAt: string\n}",
+      "CapabilityState": "type CapabilityState = 'supported' | 'unsupported' | 'unknown'",
+      "CardStateChange": "interface CardStateChange {\n  op: string\n  path: string\n  key?: string\n  old?: unknown\n  new?: unknown\n  reason?: string\n}",
+      "CardStatePayload": "interface CardStatePayload {\n  messageId: string | null\n  data: unknown\n  changes: CardStateChange[]\n}",
+      "CardToolCall": "type CardToolCall = {\n  name: string\n  args: Record<string, unknown>\n  valid: true\n} | {\n  name: string\n  args: string\n  valid: false\n  error?: string\n}",
+      "CardToolOutput": "interface CardToolOutput {\n  toolCall?: CardToolCall | null\n  reason?: string\n}",
+      "ChannelEvent": "interface ChannelEvent {\n  kind: string\n  audience: string[]\n  speaker?: string\n  text: string\n  meta?: Record<string, unknown>\n}",
+      "ClientMessage": "interface ClientMessage {\n  role: 'user' | 'assistant'\n  content: string\n}",
+      "ComposeHandler": "type ComposeHandler = (text: string) => ClientMessage[] | Promise<ClientMessage[]>",
+      "ContextEffectiveSettings": "interface ContextEffectiveSettings {\n  thinking: 'off' | 'on'\n  maxOutputTokens: number\n}",
+      "ContextEntry": "interface ContextEntry extends ContextToolOutput {\n  seq: number\n  role: string\n  content: string\n  vars?: unknown\n  status: string\n  callId: string\n  anchorSeq: number\n  charged: number\n  settled: boolean\n}",
+      "ContextInstanceSummary": "interface ContextInstanceSummary extends ContextScope {\n  name: string\n  label?: string\n  active: boolean\n  lastStatus: string\n  callCount: number\n  charged: number\n}",
+      "ContextModelInfo": "interface ContextModelInfo {\n  id: string\n  name: string\n  lane?: string\n  family?: string\n  series?: string\n  vendor?: string\n  contextOptions?: ContextTierOption[]\n  contextTokens?: number\n}",
+      "ContextModelPick": "interface ContextModelPick {\n  model: string | null\n  name: string\n  lane: string\n  thinkingDepth: string\n  thinkingDepthLabel: string\n  contextTier: number\n  contextTokens: number\n}",
+      "ContextQuote": "interface ContextQuote {\n  model: {\n    id: string\n    name: string\n  }\n  expectedCharge: number\n  maxCharge: number\n  requestMaxCharge: number\n  compactionMaxCharge: number\n  generatedAt: string\n  expiresAt: string\n  effective?: ContextEffectiveSettings\n  warnings?: ContextSettingWarning[]\n}",
+      "ContextRunOptions": "interface ContextRunOptions {\n  instance?: string\n  source?: string\n  label?: string\n  worldbooks?: string[]\n  batch?: string\n  messages?: ClientMessage[]\n  tool?: string\n  idempotencyKey?: string\n  onDelta?: (delta: string, text: string) => void\n  signal?: AbortSignal\n}",
+      "ContextRunResult": "interface ContextRunResult extends ContextToolOutput {\n  callId: string\n  status: ContextStatus\n  text: string\n  charged: number\n  settled: boolean\n  inputTokens?: number\n  cachedTokens?: number\n  blankReply?: BlankReplyReport\n  effective?: ContextEffectiveSettings\n  warnings?: ContextSettingWarning[]\n}",
+      "ContextScope": "interface ContextScope {\n  context: string\n  instance: string\n  source: string\n}",
+      "ContextSettingWarning": "interface ContextSettingWarning {\n  code: ContextSettingWarningCode\n  field: 'thinking' | 'maxOutputTokens'\n  requested: string | number\n  applied: string | number\n  reason: ContextSettingWarningReason\n}",
+      "ContextSettingWarningCode": "type ContextSettingWarningCode = 'thinking_fallback' | 'max_output_tokens_adjusted'",
+      "ContextSettingWarningReason": "type ContextSettingWarningReason = 'unprobed_off_tools' | 'off_tools_unsupported' | 'adaptive_model' | 'no_off_mode' | 'thinking_allowance' | 'model_ceiling'",
+      "ContextStatus": "type ContextStatus = \"complete\" | \"interrupted\" | \"stopped\" | \"failed\" | \"moderated\" | \"discarded\"",
+      "ContextTierOption": "interface ContextTierOption {\n  value: number\n  tokens: number\n  label: string\n}",
+      "ContextToolOutput": "interface ContextToolOutput extends CardToolOutput {\n  reasonCode?: 'output_limit' | 'forced_tool_missing'\n}",
+      "HistoryCapabilities": "interface HistoryCapabilities {\n  version: 1\n  available: boolean\n  reason: string\n}",
+      "HistoryChange": "interface HistoryChange {\n  conversationKey: string | null\n  previousRevision: string | null\n  revision: string | null\n  kind: 'append' | 'update' | 'remove' | 'truncate' | 'replace' | 'reset' | 'unavailable'\n  changes: HistoryChangeItem[]\n  part: number\n  final: boolean\n}",
+      "HistoryChangeItem": "interface HistoryChangeItem {\n  op: 'add' | 'update' | 'remove'\n  id: string\n  replyTo: string | null\n  replacementId?: string\n}",
+      "HistoryItem": "interface HistoryItem extends CardToolOutput {\n  id: string\n  order: string\n  role: 'user' | 'ai'\n  kind: 'opening' | 'message'\n  state: 'streaming' | 'complete' | 'partial' | 'failed'\n  complete: boolean\n  contentVersion: string\n  replyTo: string | null\n  content?: string\n  reasonCode?: 'output_limit'\n}",
+      "HistoryOptions": "interface HistoryOptions {\n  cursor?: string\n  revision?: string\n  limit?: number\n  content?: boolean\n}",
+      "HistoryPage": "interface HistoryPage {\n  conversationKey: string\n  revision: string\n  items: HistoryItem[]\n  complete: boolean\n  cursor: string | null\n}",
+      "MessageDoneEvent": "interface MessageDoneEvent extends MessageEvent {\n  reasonCode?: 'service_unavailable' | 'output_limit'\n}",
+      "MessageEvent": "interface MessageEvent extends CardToolOutput {\n  id: string\n  role: 'user' | 'ai'\n  content: string\n  serverId: string | null\n}",
+      "MessageSendOptions": "interface MessageSendOptions {\n  tool?: string\n  as?: 'card'\n  from?: {\n    context: string\n    instance?: string\n    source?: string\n  }\n  batch?: string\n  messages?: ClientMessage[]\n}",
+      "ModelCapabilities": "interface ModelCapabilities {\n  tools: CapabilityState\n  forcedTools: CapabilityState\n  jsonSchema: CapabilityState\n  imageInput: CapabilityState\n}",
+      "ShareAudience": "type ShareAudience = 'author' | 'link' | 'public'",
+      "SharePoll": "interface SharePoll {\n  key: string\n  options: string[]\n}",
+      "ShareQr": "interface ShareQr {\n  size: number\n  path: string\n}",
+      "ShareResult": "interface ShareResult {\n  context: string\n  pollKey: string\n  total: number\n  counts: Record<string, number> | null\n  updatedAt: string | null\n}",
+      "SharedCounter": "interface SharedCounter {\n  kind: 'counter'\n  total: number\n  mine?: number\n  goal?: number\n  reachedAt?: number | null\n  previous?: number\n}",
+      "SharedItem": "type SharedItem = SharedPoll | SharedCounter",
+      "SharedLeaderboard": "interface SharedLeaderboard {\n  items: Array<{\n    rank: number\n    name: string | null\n    value: number\n  }>\n  mine?: {\n    rank: number\n    value: number\n  }\n}",
+      "SharedPoll": "interface SharedPoll {\n  kind: 'poll'\n  counts: Record<string, number>\n  total: number\n  mine?: string | null\n}",
+      "TurnOutcome": "interface TurnOutcome {\n  kind: string\n  label: string\n  sub: string\n  actions: Array<{\n    action: string\n    label: string\n  }>\n}",
+      "WorkshopDlcApplied": "interface WorkshopDlcApplied {\n  display: 'reload' | 'none'\n  lore: 'next_send' | 'none'\n  opening: 'next_start' | 'none'\n}",
+      "WorkshopDlcItem": "interface WorkshopDlcItem {\n  workshopId: string\n  name: string\n  summary: string\n  coverUrl: string\n  rating: string\n  version: number\n  kinds: Array<'lore' | 'display' | 'opening'>\n  residentChars: number\n  enabled: boolean | null\n  enabledForNew: boolean\n  loaded: boolean\n  defaultAttached: boolean\n  needsConfirmation: boolean\n}",
+      "WorkshopDlcList": "interface WorkshopDlcList {\n  items: WorkshopDlcItem[]\n  canChange: boolean\n}",
+      "WorkshopDlcResult": "interface WorkshopDlcResult {\n  items: WorkshopDlcItem[]\n  applied: WorkshopDlcApplied\n}",
+      "WorkshopDlcSetOptions": "interface WorkshopDlcSetOptions {\n  beforeReload?: () => unknown\n}",
+      "WorkshopMetadata": "interface WorkshopMetadata {\n  items: Array<{\n    workshopId: string\n    version: number\n    kind: 'dlc' | 'lorebook'\n    order: number\n  }>\n  openingSource: {\n    kind: 'base'\n    index: number\n  } | {\n    kind: 'workshop'\n    workshopId: string\n    openingId: string\n  } | null\n}",
+      "WorkshopPack": "interface WorkshopPack {\n  id: string\n  name: string\n  description?: string\n  enabled: boolean\n  defaultEnabled: boolean\n  residentChars: number\n}",
+      "WorkshopPackChange": "interface WorkshopPackChange {\n  workshopId: string\n  packId: string\n  enabled: boolean\n}",
+      "WorkshopPacks": "interface WorkshopPacks {\n  version: string\n  items: Array<{\n    workshopId: string\n    packs: WorkshopPack[]\n    canSwitch: boolean\n  }>\n}"
+    },
     "notProvided": [
       "sdk.off",
       "sdk.once",
@@ -579,7 +1384,6 @@
       },
       "setModel": {
         "options": [
-          "instance",
           "source",
           "thinkingDepth",
           "contextTier"
@@ -1110,6 +1914,25 @@
         "conversationId"
       ],
       "others": "none"
+    },
+    "payloadTypes": {
+      "ready": "undefined",
+      "message:new": "MessageEvent",
+      "message:mount": "MessageEvent",
+      "message:stream": "{ id: string; role: 'user' | 'ai'; content: string }",
+      "message:done": "MessageDoneEvent",
+      "message:unmount": "MessageEvent",
+      "input:change": "string",
+      "conversation:switch": "{ conversationId: string } | undefined",
+      "theme:change": "undefined",
+      "back": "undefined",
+      "stage:close": "undefined",
+      "dispose": "undefined",
+      "model:change": "{ name: string; cost: string; capabilities: ModelCapabilities }",
+      "generation:phase": "{ phase: 'idle' | 'preparing' | 'summarizing' | 'thinking' | 'writing'; since: number }",
+      "generation:outcome": "TurnOutcome | null",
+      "share:change": "undefined",
+      "state:change": "CardStatePayload"
     },
     "roles": [
       "user",
@@ -1941,5 +2764,68 @@
       ]
     }
   },
-  "stageCommit": "f2ae2235a76ff161621d4d9c9e5adc080dad8ae7"
+  "unreleased": [
+    "error:CONTENT_BLOCKED",
+    "error:NOT_ALLOWED",
+    "error:NOT_IN_ROOM",
+    "error:OUTDATED",
+    "error:ROOM_FULL",
+    "error:ROOM_UNAVAILABLE",
+    "error:VERSION_MISMATCH",
+    "event:room:change",
+    "event:room:data",
+    "event:room:end",
+    "event:room:lead",
+    "event:room:message",
+    "fact:save.versions",
+    "fact:sdk.room.accountIds",
+    "fact:sdk.room.blockedText",
+    "fact:sdk.room.capability",
+    "fact:sdk.room.codePattern",
+    "fact:sdk.room.connects",
+    "fact:sdk.room.endReasons",
+    "fact:sdk.room.errorData",
+    "fact:sdk.room.errors",
+    "fact:sdk.room.events",
+    "fact:sdk.room.formats",
+    "fact:sdk.room.limits",
+    "fact:sdk.room.readCurrentWith",
+    "fact:sdk.room.replayedToLateSubscribers",
+    "fact:sdk.room.requiresProtocol",
+    "fact:sdk.room.textLimits",
+    "fact:sdk.room.visibility",
+    "fact:sdk.room.withdrawn",
+    "fact:sdk.room.withoutHost",
+    "method:room.connection",
+    "method:room.create",
+    "method:room.data.get",
+    "method:room.data.keys",
+    "method:room.data.remove",
+    "method:room.data.set",
+    "method:room.data.version",
+    "method:room.data.write",
+    "method:room.end",
+    "method:room.forward",
+    "method:room.info",
+    "method:room.join",
+    "method:room.lead.claim",
+    "method:room.lead.get",
+    "method:room.lead.pass",
+    "method:room.lead.release",
+    "method:room.leave",
+    "method:room.limits",
+    "method:room.link",
+    "method:room.members",
+    "method:room.messages",
+    "method:room.next",
+    "method:room.now",
+    "method:room.open",
+    "method:room.pending",
+    "method:room.remove",
+    "method:room.send",
+    "method:room.spectate",
+    "method:room.update",
+    "method:save.version"
+  ],
+  "stageCommit": "cde75331adeb6312b42ff6e26ab591b6d4b459a3"
 }

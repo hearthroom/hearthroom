@@ -1,0 +1,437 @@
+{
+  "stageCommit": "cde75331adeb6312b42ff6e26ab591b6d4b459a3",
+  "topics": [
+    {
+      "id": "start",
+      "title": {
+        "en": "First steps",
+        "zh-Hant": "開始",
+        "zh-Hans": "开始"
+      },
+      "summary": {
+        "en": "What a card can add to the chat page, a first card with a screen and a saved value, and where to read on.",
+        "zh-Hant": "卡片可以為聊天頁加上什麼、第一張有畫面和存檔的卡片，以及接下來讀哪一頁。",
+        "zh-Hans": "卡片可以为聊天页加上什么、第一张有画面和存档的卡片，以及接下来读哪一页。"
+      }
+    },
+    {
+      "id": "lifecycle",
+      "title": {
+        "en": "Start, events and functions",
+        "zh-Hant": "啟動、事件與功能檢查",
+        "zh-Hans": "启动、事件与功能检查"
+      },
+      "summary": {
+        "en": "The order in which a page starts, how a script listens to events, and how it finds out what a page offers.",
+        "zh-Hant": "頁面啟動的順序、腳本怎麼接收事件，以及怎麼知道頁面提供哪些功能。",
+        "zh-Hans": "页面启动的顺序、脚本怎么接收事件，以及怎么知道页面提供哪些功能。"
+      }
+    },
+    {
+      "id": "card-formats",
+      "title": {
+        "en": "Card formats",
+        "zh-Hant": "卡片格式",
+        "zh-Hans": "卡片格式"
+      },
+      "summary": {
+        "en": "What the format of a card changes, and how to move a card here from another platform.",
+        "zh-Hant": "卡片格式會改變什麼，以及怎麼把其他平台的卡片搬過來。",
+        "zh-Hans": "卡片格式会改变什么，以及怎么把其他平台的卡片搬过来。"
+      }
+    },
+    {
+      "id": "opening",
+      "title": {
+        "en": "Opening page and opening choices",
+        "zh-Hant": "開場網頁與開場選項",
+        "zh-Hans": "开场网页与开场选项"
+      },
+      "summary": {
+        "en": "What the player sees before the first message, and how a page of your own can start the chat.",
+        "zh-Hant": "玩家說第一句話之前看到的畫面，以及怎麼用自己的網頁開始對話。",
+        "zh-Hans": "玩家说第一句话之前看到的画面，以及怎么用自己的网页开始对话。"
+      }
+    },
+    {
+      "id": "messages",
+      "title": {
+        "en": "Messages",
+        "zh-Hant": "訊息",
+        "zh-Hans": "消息"
+      },
+      "summary": {
+        "en": "Send a message for the player, follow what the AI writes, add to a message bubble, and change a reply.",
+        "zh-Hant": "替玩家送出訊息、讀取 AI 寫的內容、在訊息泡泡裡加東西，以及改寫回覆。",
+        "zh-Hans": "替玩家发送消息、读取 AI 写的内容、在消息气泡里加东西，以及改写回复。"
+      }
+    },
+    {
+      "id": "input",
+      "title": {
+        "en": "The input box",
+        "zh-Hant": "輸入框",
+        "zh-Hans": "输入框"
+      },
+      "summary": {
+        "en": "Read and fill the box the player types in, or hide it and use your own.",
+        "zh-Hant": "讀取、填寫玩家打字的輸入框，或隱藏它，改用自己的。",
+        "zh-Hans": "读取、填写玩家打字的输入框，或隐藏它，改用自己的。"
+      }
+    },
+    {
+      "id": "saves",
+      "title": {
+        "en": "Saves and cache",
+        "zh-Hant": "存檔與暫存",
+        "zh-Hans": "存档与缓存"
+      },
+      "summary": {
+        "en": "Keep a player's progress across visits and devices with `sdk.save`, and keep temporary values for one page load with `sdk.cache`.",
+        "zh-Hant": "用 `sdk.save` 保留玩家的進度，換裝置也接得上；用 `sdk.cache` 暫存這次開啟頁面才需要的值。",
+        "zh-Hans": "用 `sdk.save` 保留玩家的进度，换设备也接得上；用 `sdk.cache` 缓存这次打开页面才需要的值。"
+      }
+    },
+    {
+      "id": "contexts",
+      "title": {
+        "en": "Several AIs in one card",
+        "zh-Hant": "一張卡裡有多個 AI",
+        "zh-Hans": "一张卡里有多个 AI"
+      },
+      "summary": {
+        "en": "Give a character, a faction or a referee its own AI conversation with `sdk.context`, run several at once, and decide what reaches the chat.",
+        "zh-Hant": "用 `sdk.context` 讓角色、陣營或裁判各自擁有一段 AI 對話，同時執行，並決定哪些內容進入聊天。",
+        "zh-Hans": "用 `sdk.context` 让角色、阵营或裁判各自拥有一段 AI 对话，同时运行，并决定哪些内容进入聊天。"
+      }
+    },
+    {
+      "id": "context-models",
+      "title": {
+        "en": "Models and cost of a context",
+        "zh-Hant": "context 的模型與費用",
+        "zh-Hans": "context 的模型与费用"
+      },
+      "summary": {
+        "en": "Let the player choose the model for a context, show what a call costs, and set one budget for several calls.",
+        "zh-Hant": "讓玩家為 context 選擇模型、顯示一次呼叫的費用，並替幾次呼叫設一個預算。",
+        "zh-Hans": "让玩家为 context 选择模型、显示一次调用的费用，并替几次调用设一个预算。"
+      }
+    },
+    {
+      "id": "channel",
+      "title": {
+        "en": "One event stream for several AIs",
+        "zh-Hant": "讓多個 AI 共用一條事件流",
+        "zh-Hans": "让多个 AI 共享一条事件流"
+      },
+      "summary": {
+        "en": "Write what happens in a game once with `sdk.channel`, and let every AI at the table read only the part it is allowed to see.",
+        "zh-Hant": "用 `sdk.channel` 把遊戲裡發生的事寫一次，讓每個座位的 AI 只讀到它可以知道的部分。",
+        "zh-Hans": "用 `sdk.channel` 把游戏里发生的事写一次，让每个座位的 AI 只读到它可以知道的部分。"
+      }
+    },
+    {
+      "id": "state",
+      "title": {
+        "en": "Card values",
+        "zh-Hant": "卡片數值",
+        "zh-Hans": "卡片数值"
+      },
+      "summary": {
+        "en": "Read the values the story keeps exact, such as money or affection, with `sdk.state`, show them, and change them from your script.",
+        "zh-Hant": "用 `sdk.state` 讀取劇情需要記準的數值，例如金錢或好感度，顯示出來，並從腳本改變。",
+        "zh-Hans": "用 `sdk.state` 读取剧情需要记准的数值，例如金钱或好感度，显示出来，并从脚本改变。"
+      }
+    },
+    {
+      "id": "tools",
+      "title": {
+        "en": "Card tools",
+        "zh-Hant": "卡片工具",
+        "zh-Hans": "卡片工具"
+      },
+      "summary": {
+        "en": "Let the AI answer with checked data, such as a move or a score, that your script can act on.",
+        "zh-Hant": "讓 AI 用檢查過的資料作答，例如一步棋或一個分數，腳本可以直接使用。",
+        "zh-Hans": "让 AI 用检查过的数据作答，例如一步棋或一个分数，脚本可以直接使用。"
+      }
+    },
+    {
+      "id": "layout",
+      "title": {
+        "en": "Page layout and the author stage",
+        "zh-Hant": "頁面版面與作者舞台",
+        "zh-Hans": "页面版面与作者舞台"
+      },
+      "summary": {
+        "en": "The parts of the chat page a card can find, the places where it can put its own controls, and the stage for a screen of its own.",
+        "zh-Hant": "卡片能找到的頁面各部分、可以放自己按鈕的位置，以及用來顯示自己畫面的舞台。",
+        "zh-Hans": "卡片能找到的页面各部分、可以放自己按钮的位置，以及用来显示自己画面的舞台。"
+      }
+    },
+    {
+      "id": "styles",
+      "title": {
+        "en": "Styles and colours",
+        "zh-Hant": "樣式與顏色",
+        "zh-Hans": "样式与颜色"
+      },
+      "summary": {
+        "en": "Where the styles of a card are written, which one wins, and the variables that change bubbles, input box and background.",
+        "zh-Hant": "卡片的樣式寫在哪裡、哪一個優先，以及改變泡泡、輸入框和背景的變數。",
+        "zh-Hans": "卡片的样式写在哪里、哪一个优先，以及改变气泡、输入框和背景的变量。"
+      }
+    },
+    {
+      "id": "rules",
+      "title": {
+        "en": "Display rules",
+        "zh-Hant": "顯示規則",
+        "zh-Hans": "显示规则"
+      },
+      "summary": {
+        "en": "Turn what the AI writes into panels, buttons and pictures. The AI still reads its own text.",
+        "zh-Hant": "把 AI 寫的內容變成面板、按鈕和圖片。AI 讀到的仍是自己的原文。",
+        "zh-Hans": "把 AI 写的内容变成面板、按钮和图片。AI 读到的仍是自己的原文。"
+      }
+    },
+    {
+      "id": "scripts",
+      "title": {
+        "en": "Scripts",
+        "zh-Hant": "腳本",
+        "zh-Hans": "脚本"
+      },
+      "summary": {
+        "en": "Where the JavaScript of a card is written, when it runs, and what it can reach.",
+        "zh-Hant": "卡片的 JavaScript 寫在哪裡、什麼時候執行、能使用什麼。",
+        "zh-Hans": "卡片的 JavaScript 写在哪里、什么时候运行、能使用什么。"
+      }
+    },
+    {
+      "id": "player",
+      "title": {
+        "en": "Names and languages",
+        "zh-Hant": "名字與語言",
+        "zh-Hans": "名字与语言"
+      },
+      "summary": {
+        "en": "Read the names and pictures of the player and the character, and show Chinese text in the form the player reads, Traditional or Simplified.",
+        "zh-Hant": "讀取玩家和角色的名字與頭像，並用玩家閱讀的文字顯示內容。",
+        "zh-Hans": "读取玩家和角色的名字与头像，并用玩家阅读的文字显示内容。"
+      }
+    },
+    {
+      "id": "generation",
+      "title": {
+        "en": "Model and reply state",
+        "zh-Hant": "模型與回覆狀態",
+        "zh-Hans": "模型与回复状态"
+      },
+      "summary": {
+        "en": "Show which model answers, what the AI is doing, and why a reply failed.",
+        "zh-Hant": "顯示由哪個模型回答、AI 正在做什麼，以及回覆為什麼失敗。",
+        "zh-Hans": "显示由哪个模型回答、AI 正在做什么，以及回复为什么失败。"
+      }
+    },
+    {
+      "id": "archives",
+      "title": {
+        "en": "Conversation saves",
+        "zh-Hant": "對話存檔",
+        "zh-Hans": "对话存档"
+      },
+      "summary": {
+        "en": "List, open, copy and start conversations with this card, for example from a load screen of its own.",
+        "zh-Hant": "列出、打開、複製和開始這張卡片的對話，例如用於卡片自己的讀檔畫面。",
+        "zh-Hans": "列出、打开、复制和开始这张卡片的对话，例如用于卡片自己的读档画面。"
+      }
+    },
+    {
+      "id": "history",
+      "title": {
+        "en": "Conversation history",
+        "zh-Hant": "對話歷史",
+        "zh-Hans": "对话历史"
+      },
+      "summary": {
+        "en": "Read all messages of the conversation, also those that are not on the page, and notice every change.",
+        "zh-Hant": "讀取對話的全部訊息，包括不在頁面上的，並得知每一次改變。",
+        "zh-Hans": "读取对话的全部消息，包括不在页面上的，并得知每一次改变。"
+      }
+    },
+    {
+      "id": "share",
+      "title": {
+        "en": "Share links",
+        "zh-Hant": "分享連結",
+        "zh-Hans": "分享链接"
+      },
+      "summary": {
+        "en": "Make a link that tells the card what a friend has chosen, draw a QR code for it, and collect the friends' answers.",
+        "zh-Hant": "產生連結，讓卡片知道朋友選了什麼；為連結畫出 QR code；收集朋友的回答。",
+        "zh-Hans": "生成链接，让卡片知道朋友选了什么；为链接画出 QR code；收集朋友的回答。"
+      }
+    },
+    {
+      "id": "shared",
+      "title": {
+        "en": "Votes, counters and rankings",
+        "zh-Hant": "投票、計數與排行",
+        "zh-Hans": "投票、计数与排行"
+      },
+      "summary": {
+        "en": "Numbers that all players of a card share, such as a vote, a common goal, or a list of the best.",
+        "zh-Hant": "一張卡的全部玩家共用的數字，例如投票、共同的目標或排行榜。",
+        "zh-Hans": "一张卡的全部玩家共享的数字，例如投票、共同的目标或排行榜。"
+      }
+    },
+    {
+      "id": "workshop",
+      "title": {
+        "en": "Extensions",
+        "zh-Hant": "擴充",
+        "zh-Hans": "扩展包"
+      },
+      "summary": {
+        "en": "Read which extensions are active in the conversation, switch the author's own DLC, and switch groups of its Lorebook.",
+        "zh-Hant": "讀取對話使用了哪些擴充、開關作者自己的 DLC，以及開關它的世界書分組。",
+        "zh-Hans": "读取对话使用了哪些扩展包、开关作者自己的 DLC，以及开关它的世界书分组。"
+      }
+    },
+    {
+      "id": "errors",
+      "title": {
+        "en": "Error codes",
+        "zh-Hant": "錯誤代碼",
+        "zh-Hans": "错误代码"
+      },
+      "summary": {
+        "en": "Every `error.code` that `sdk` gives, what it means, and which ones are worth another try.",
+        "zh-Hant": "`sdk` 可能傳回的每一個 `error.code`、它的意思，以及哪些值得再試一次。",
+        "zh-Hans": "`sdk` 可能返回的每一个 `error.code`、它的意思，以及哪些值得再试一次。"
+      }
+    },
+    {
+      "id": "limits",
+      "title": {
+        "en": "Limits",
+        "zh-Hant": "限制總表",
+        "zh-Hans": "限制总表"
+      },
+      "summary": {
+        "en": "All sizes and numbers in one place.",
+        "zh-Hant": "全部的大小和數量上限。",
+        "zh-Hans": "全部的大小和数量上限。"
+      }
+    }
+  ],
+  "since": {
+    "event:back": "2026-10-06",
+    "event:conversation:switch": "2026-10-06",
+    "event:dispose": "2026-10-06",
+    "event:generation:outcome": "2026-10-09",
+    "event:generation:phase": "2026-10-08",
+    "event:input:change": "2026-10-06",
+    "event:message:done": "2026-10-06",
+    "event:message:mount": "2026-10-06",
+    "event:message:new": "2026-10-06",
+    "event:message:stream": "2026-10-06",
+    "event:message:unmount": "2026-10-06",
+    "event:model:change": "2026-10-08",
+    "event:ready": "2026-10-06",
+    "event:share:change": "2026-10-25",
+    "event:stage:close": "2026-10-06",
+    "event:state:change": "2026-11-09",
+    "event:theme:change": "2026-10-06",
+    "method:archive.fork": "2026-10-08",
+    "method:archive.list": "2026-10-08",
+    "method:archive.open": "2026-10-08",
+    "method:archive.remove": "2026-10-08",
+    "method:archive.rename": "2026-10-08",
+    "method:archive.save": "2026-10-08",
+    "method:archive.start": "2026-10-08",
+    "method:batch.close": "2026-11-17",
+    "method:batch.open": "2026-11-17",
+    "method:cache.get": "2026-10-06",
+    "method:cache.remove": "2026-10-06",
+    "method:cache.set": "2026-10-06",
+    "method:capabilities": "2026-11-17",
+    "method:channel.append": "2026-12-19",
+    "method:channel.checkpoint": "2026-12-19",
+    "method:channel.restore": "2026-12-19",
+    "method:channel.unpin": "2026-12-19",
+    "method:composer.hide": "2026-10-06",
+    "method:composer.show": "2026-10-06",
+    "method:composer.visible": "2026-10-06",
+    "method:context.drop": "2026-12-19",
+    "method:context.instances": "2026-11-17",
+    "method:context.list": "2026-11-17",
+    "method:context.models": "2026-11-17",
+    "method:context.pickModel": "2026-12-20",
+    "method:context.quote": "2026-11-17",
+    "method:context.quoteMany": "2026-11-17",
+    "method:context.run": "2026-11-17",
+    "method:context.setModel": "2026-11-17",
+    "method:context.showRunning": "2026-12-24",
+    "method:context.stop": "2026-11-17",
+    "method:context.truncate": "2026-11-17",
+    "method:debug.log": "2026-10-06",
+    "method:generation.act": "2026-10-09",
+    "method:generation.get": "2026-10-08",
+    "method:history.capabilities": "2026-10-25",
+    "method:history.list": "2026-10-25",
+    "method:history.onChange": "2026-10-25",
+    "method:input.add": "2026-10-06",
+    "method:input.blur": "2026-10-06",
+    "method:input.clear": "2026-10-06",
+    "method:input.focus": "2026-10-06",
+    "method:input.get": "2026-10-06",
+    "method:input.getCursor": "2026-10-06",
+    "method:input.insert": "2026-10-06",
+    "method:input.set": "2026-10-06",
+    "method:input.setCursor": "2026-10-06",
+    "method:main.onCompose": "2026-11-17",
+    "method:message.capabilities": "2026-11-16",
+    "method:message.edit": "2026-10-06",
+    "method:message.send": "2026-10-06",
+    "method:model.get": "2026-10-08",
+    "method:on": "2026-10-06",
+    "method:role.get": "2026-10-06",
+    "method:save.get": "2026-10-06",
+    "method:save.keys": "2026-10-06",
+    "method:save.limits": "2026-12-20",
+    "method:save.remove": "2026-10-06",
+    "method:save.set": "2026-10-06",
+    "method:share.link": "2026-10-25",
+    "method:share.qr": "2026-10-25",
+    "method:share.respond": "2026-10-25",
+    "method:share.results": "2026-10-25",
+    "method:share.tallyLink": "2026-10-25",
+    "method:shared.add": "2026-10-25",
+    "method:shared.leaderboard": "2026-10-25",
+    "method:shared.read": "2026-10-25",
+    "method:shared.vote": "2026-10-25",
+    "method:stage.close": "2026-10-06",
+    "method:stage.el": "2026-10-06",
+    "method:stage.open": "2026-10-06",
+    "method:stage.visible": "2026-10-06",
+    "method:state.get": "2026-11-09",
+    "method:state.of": "2026-11-09",
+    "method:state.set": "2026-11-17",
+    "method:text.convert": "2026-10-06",
+    "method:text.ready": "2026-10-06",
+    "method:user.get": "2026-10-06",
+    "method:version": "2026-10-06",
+    "method:workshop.dlc.list": "2026-12-24",
+    "method:workshop.dlc.set": "2026-12-24",
+    "method:workshop.list": "2026-11-16",
+    "method:workshop.packs.apply": "2026-11-20",
+    "method:workshop.packs.get": "2026-11-20",
+    "prop:share.audience": "2026-10-06",
+    "prop:share.context": "2026-10-06",
+    "prop:share.enabled": "2026-10-06",
+    "prop:share.poll": "2026-10-06"
+  }
+}

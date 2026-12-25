@@ -104,31 +104,6 @@ curl 'https://sukisuki.ai/v1/tags?zone=en&limit=12'
 
 서비스 오류 및 인증 실패는 엔드포인트별 스키마와 연동 참조 문서의 참고 사항 섹션을 따릅니다. 위의 커뮤니티 오류 형식과는 별개입니다. 알 수 없는 선택적 기능은 서비스 이름에서 추론하지 말고 사용할 수 없는 상태로 유지해야 합니다.
 
-## 이미지와 문구 공유
+## 스테이지 API
 
-카드 스크립트는 플레이어가 버튼을 누르면 이미지와 문구를 공유할 수 있습니다. HTTPS 카드 프레임에는 호스트가 `web-share`와 `clipboard-write`를 위임합니다. `navigator.share`에 미리 준비한 이미지 `File`과 텍스트를 전달할 수 있고, `navigator.clipboard.write`와 `ClipboardItem`으로 PNG를, `navigator.clipboard.writeText`로 문구를 쓸 수 있습니다. 이는 브라우저 기능이며 새로운 `sdk` 메서드나 HTTP 엔드포인트가 아닙니다.
-
-파일은 클릭 전에 준비하고 클릭 핸들러에서 직접 호출해 사용자 활성화를 유지하세요. 작업을 제공하기 전에 `navigator.share`, `navigator.canShare({ files: [file] })`, `navigator.clipboard.write`, `ClipboardItem`을 확인하세요. 지원 여부는 브라우저, 운영체제, 권한, 수신 앱에 따라 달라지며 이미지와 텍스트가 모두 유지된다고 보장할 수 없습니다. 거부와 취소를 처리하고 사용할 수 없으면 이미지 다운로드와 선택 가능한 문구를 제공하세요. 취소한 공유 창을 자동으로 다시 열지 마세요. 호스트는 `clipboard-read`를 위임하지 않습니다. 불투명 오리진의 로컬 미리보기에서는 거부될 수 있으므로 대상 기기의 실제 교차 오리진 카드에서 확인하세요.
-
-## 맥락을 담은 공유 링크
-
-카드 스크립트는 맥락 코드를 담은 공유 링크를 만들 수 있습니다. 친구가 그 링크로 카드를 열면 같은 코드를 받으므로 “친구는 이걸 골랐어요, 이제 당신 차례”를 보여 줄 수 있습니다. `sdk.share.link(code)`(클래식 카드는 `window.stage.share.link`)는 이 카드의 공유 링크를 동기적으로 돌려줍니다. 링크는 카드 페이지 `/cards/<number>`이며 로그인한 플레이어의 추천 코드가 붙고, 코드를 넘기면 `?share=<code>`가 더해집니다. 링크는 클릭 전에 만들어 두고 클릭 핸들러 안에서 `navigator.share`에 넘기세요.
-
-친구 쪽에서는 `sdk.share.context`로 코드를 읽습니다. 코드가 없거나 지난 대화를 보고 있으면 `null`입니다. 코드는 영문자, 숫자와 `.`, `_`, `-`로 된 1–64자의 ASCII이며 영문자나 숫자로 시작해야 합니다. 규칙에 맞지 않으면 샌드박스 카드는 `SHARE_CONTEXT_INVALID`를 던지고 클래식 카드는 `null`을 받습니다. 플랫폼은 코드를 전달만 합니다. 모델로 보내지 않고 플레이어 정보도 담지 않으며, 누구나 직접 입력할 수 있으니 카드가 정의한 코드만 받아들이세요. 친구에게 이미 저장 데이터가 있는지는 카드가 판단합니다(예: `sdk.archive.list()`, 게스트에게는 저장 데이터가 없습니다).
-
-`sdk.share.audience`는 링크를 열 수 있는 사람을 나타냅니다: `author`(비공개 카드, 새 친구는 열 수 없음), `link`, `public`. 플랫폼 스위치가 꺼져 있으면 `sdk.share.enabled`은 false, `context`는 `null`이고 `link()`는 맥락 없는 일반 링크를 돌려줍니다. `sdk.share.qr(text)`는 공유 이미지에 쓸 `{ size, path }`(`size` × `size` 칸의 SVG path)를 돌려줍니다. 추천 코드가 늦게 도착하면 `share:change`가 발생합니다. 작성자는 `?mode=source&share=<code>`로 초안에서 시험할 수 있습니다.
-
-## 투표, 협동 카운터, 공유 응답
-
-`rules.json`의 `sharedState`에 선언한 투표와 카운터는 이 카드를 플레이하는 모든 사람이 함께 씁니다. 읽고 쓰기는 `sdk.shared`(클래식 카드는 `window.stage.shared`)로 합니다.
-
-- `read(keys)`는 키 하나 또는 최대 16개를 받아 `{ [key]: { kind: 'poll', counts, total, mine? } | { kind: 'counter', total, mine?, goal?, reachedAt?, previous? } }`를 돌려줍니다. 선언하지 않은 키는 결과에 없습니다. `mine`은 플레이어 자신의 선택이나 기여이며 게스트에게는 없습니다. `previous`는 이전 기간의 합계입니다.
-- `vote(key, option)`는 `{ mine }`을 돌려줍니다. 한 투표마다 처음 투표를 포함해 하루 10번까지 투표하거나 바꿀 수 있고, 같은 선택지를 다시 고르는 것은 횟수에 들어가지 않습니다.
-- `add(key, delta)`는 1부터 해당 카운터의 `maxStep`까지의 정수를 더하고 `{ total, mine, reachedAt }`을 돌려줍니다.
-- `leaderboard(key, { limit })`는 `{ items: [{ rank, name, value }], mine? }`을 돌려줍니다. 이번 기간에 가장 많이 기여한 플레이어(기본 10명, 최대 50명)를 공개 닉네임으로 보여 주며, 테스트 계정은 나오지 않습니다. 카운터의 `total`, `mine`, 순위는 기간마다 새로 시작합니다.
-
-읽기는 누구나 할 수 있고, 쓰기는 로그인했으며 이 카드를 플레이한 적 있는(대화를 하나 시작했으면 충분합니다) 플레이어만 할 수 있습니다. 숫자는 카드로 자동 전달되지 않으니 필요할 때 다시 읽되, 간격은 10초 이상 두세요. 작성자는 새 비공개 카드와 CLI로 만든 시험 카드를 포함해 자기 카드라면 어디서든 시험해 볼 수 있으며, 작성자의 숫자는 플레이어의 숫자와 따로 기록됩니다.
-
-공유 응답은 공유 링크 위에서 동작합니다. `sdk.share.tallyLink(code, pollKey)`는 `share: true`로 선언한 투표에 플랫폼 단축 코드(`?share=~XXXXXXXX`)가 붙은 링크를 만듭니다. 비동기 호출이므로 클릭 전에 준비해 두세요. 같은 코드와 투표 조합이면 같은 링크가 돌아오고, 플레이어당 하루 20개까지 만들 수 있으며, 링크는 90일 동안 유효합니다. 친구가 링크를 열면 `sdk.share.context`에 코드가, `sdk.share.poll`에 답할 수 있는 질문 `{ key, options }`(없으면 `null`)가 들어 있고, `sdk.share.respond(option)`로 답합니다. 이 응답은 링크마다 따로 기록되며, 투표 자체의 표와는 별개입니다. 공유한 사람은 `sdk.share.results()`로 자기가 만든 링크를 읽습니다. 각 항목은 `{ context, pollKey, total, counts, updatedAt }`이며, `total`은 실시간이고 `counts`는 친구 3명 이상이 답해야 나타나며 하루에 한 번 갱신됩니다. 누가 공유했고 누가 답했는지는 카드가 알 수 없습니다. 카드는 이 숫자로 카드 안의 콘텐츠를 열 수 있지만, 플랫폼 포인트가 지급되지는 않습니다.
-
-두 페이지 모두 같은 오류 코드를 씁니다: `SHARED_DISABLED`(플랫폼이나 작성자가 일시 중지함), `NOT_DECLARED`, `OPTION_INVALID`, `NOT_ELIGIBLE`(아직 플레이하지 않았거나 자기 링크에 답하려 함), `UNAUTHORIZED`(로그인하지 않음), `RATE_LIMITED`(잠시 후 다시 시도), `LIMIT_REACHED`(`err.data.reason`은 `goal` 또는 `limit`), `HOST_DENIED`(이전 버전의 플레이 페이지. 지난 대화를 보거나 심사용 시험 플레이 중에는 읽기만 가능. 심사를 받거나 공개 범위를 정한 적이 없는 카드, 예를 들어 시험 카드에서는 다른 사람이 열 수 없으므로 `tallyLink`로 응답용 링크를 만들 수 없음). 작성자의 시험 플레이(`?mode=source`)와 테스트 계정은 플레이어와 따로 숫자를 가집니다. 편집 화면의 “플레이어 투표 및 집계”나 `hearthroom card state`에서 확인하고 일시 중지하거나 초기화할 수 있습니다.
+카드의 규칙, 스타일, 스크립트가 채팅 페이지에서 쓸 수 있는 기능(공유 링크, 투표, 소리 포함)은 별도의 참고 문서인 [스테이지 API](/ko/developers/stage)에 있습니다. 본문은 영어입니다.
