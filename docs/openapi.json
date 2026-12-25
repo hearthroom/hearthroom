@@ -35504,7 +35504,7 @@
           },
           "presetDisplayRules": {
             "type": "array",
-            "description": "Ordered preset response formatting rules for displayed assistant replies. Apply to plain text before agent configuration rules, preserving HTML and code and leaving the original conversation messages intact.",
+            "description": "Ordered preset response formatting rules for displayed assistant replies. Apply to plain text before agent configuration rules, preserving HTML and code and leaving the original conversation messages intact. Rules whose langFilter starts with after-card: apply after agent configuration rules instead, to the visible text those rules leave.",
             "items": {
               "type": "object",
               "required": [
@@ -35526,7 +35526,9 @@
                   "enum": [
                     "all",
                     "zh-Hans",
-                    "zh-Hant"
+                    "zh-Hant",
+                    "after-card:zh-Hans",
+                    "after-card:zh-Hant"
                   ]
                 }
               }

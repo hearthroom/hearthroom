@@ -27452,7 +27452,9 @@
                   "enum": [
                     "all",
                     "zh-Hans",
-                    "zh-Hant"
+                    "zh-Hant",
+                    "after-card:zh-Hans",
+                    "after-card:zh-Hant"
                   ]
                 }
               }

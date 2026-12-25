@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "Claude 的中文回覆現在統一顯示“ ”引號，不再混用不同的寫法。",
+    "zh-Hans": "Claude 的中文回复现在统一显示“ ”引号，不再混用不同的写法。",
+    "en": "Claude’s replies in Chinese now use one style of quotation marks (“ ”) throughout.",
+    "ja": "Claude の中国語の返信で、引用符の表示が“ ”に統一されました。",
+    "ko": "Claude의 중국어 답변에서 따옴표가 이제 “ ”로 통일되어 보여요."
+  }
+}
