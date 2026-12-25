@@ -1,0 +1,17 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "選模型時，線路成功率改看近 24 小時，回覆中斷和線路故障都算失敗。",
+    "zh-Hans": "选模型时，线路成功率改看近 24 小时，回复中断和线路故障都算失败。",
+    "en": "Lane success rates now cover 24 hours and count cut-off replies and lane outages as failures.",
+    "ja": "モデル選択の成功率は直近24時間分になり、返信の中断や回線障害も失敗に数えます。",
+    "ko": "모델 선택의 회선 성공률은 최근 24시간 기준이며, 답변 중단과 회선 장애도 실패로 계산해요."
+  },
+  "body": {
+    "zh-Hant": "近 1 小時明顯變差的線路標「最近不穩定」，常拒答的標「尺度較嚴」、拒答不算進成功率，有些燈號會跟著變，每輪積分和預設順序不變。",
+    "zh-Hans": "近 1 小时明显变差的线路标“最近不稳定”，常拒答的标“尺度较严”、拒答不计入成功率，有些状态灯会跟着变，每轮积分和默认顺序不变。",
+    "en": "Lanes that got worse in the last hour are marked “Recently unstable”, frequent refusers “Stricter filter” with refusals left out of the success rate, and some status colors change, though credits per turn and default order do not.",
+    "ja": "直近1時間で悪化した回線には「最近不安定」、拒否の多い回線には「規制強め」が付き、拒否は成功率に含めず、一部のランプは変わりますが、ポイントと標準の並び順は同じです。",
+    "ko": "최근 1시간에 나빠진 회선은 ‘최근 불안정’, 거부가 잦은 회선은 ‘수위 제한 강함’으로 표시하고 거부는 성공률에 넣지 않으며, 일부 신호등은 바뀌지만 턴당 포인트와 기본 순서는 그대로예요."
+  }
+}
