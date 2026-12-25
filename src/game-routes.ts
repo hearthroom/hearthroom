@@ -6,8 +6,8 @@ import { componentCacheKey, countComponentRead, readComponentCache, sharedCompon
 import { featureOn } from "./feature-gates";
 import { readOwnGameReview } from "./game-cards";
 import { indexComponent, indexPlatformSource, isPlatformCatalogSource, type IndexInput } from "./game-component-index";
-import { README_LANGUAGES } from "./game-source-github";
-import { githubCommit, githubSource } from "./game-github";
+import { findRepositoryId, README_LANGUAGES } from "./game-source-github";
+import { githubCommit, githubSource, isRepositoryId, rememberRepositoryId, sourceBlockedSql } from "./game-github";
 import { README_MEDIA_PATH, readmeMediaBase, serveReadmeMedia } from "./game-readme-media";
 import { applyQAIdentity, assertHostingServiceKey, assertServiceKey, providerOf, requestIdentity, requireReviewer, viewerAllowsNsfw } from "./members";
 import { DEFAULT_PROVIDER } from "./providers";
@@ -30,8 +30,7 @@ function page(raw: string | undefined, fallback: number, high: number): number {
   return Number.isSafeInteger(value) && value >= 0 && raw !== undefined ? Math.min(value, high) : fallback;
 }
 
-const versionNotBlocked = `NOT EXISTS(SELECT 1 FROM game_relay_blocks b
-  WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha IN ('',v.commit_sha))`;
+const versionNotBlocked = `NOT ${sourceBlockedSql("s.owner", "s.repo", "v.commit_sha")}`;
 const sourceFor = (owner: string, repo: string) => `github:${owner}/${repo}`;
 const platformSource = isPlatformCatalogSource("s");
 const currentSelection = `v.status='approved' AND s.delisted_at IS NULL AND ${platformSource} AND ${versionNotBlocked}`;
@@ -73,7 +72,7 @@ const DECLARATION_MATCH = `CROSS JOIN hosting_versions hv ON hv.version_id=d.ver
   CROSS JOIN game_component_sources ds ON ds.name=dv.source_name`;
 const DECLARATION_VISIBILITY = (adult: boolean) => `dv.status='approved' AND ds.delisted_at IS NULL AND ${isPlatformCatalogSource("ds")}
   AND d.source='github:'||ds.owner||'/'||ds.repo AND d.commit_sha=dv.commit_sha AND d.manifest_sha=dv.manifest_sha
-  AND NOT EXISTS(SELECT 1 FROM game_relay_blocks db WHERE db.owner=ds.owner AND db.repo=ds.repo AND db.commit_sha IN ('',dv.commit_sha))
+  AND NOT ${sourceBlockedSql("ds.owner", "ds.repo", "dv.commit_sha")}
   AND c.provider='${DEFAULT_PROVIDER}' AND ${listed(adult)}`;
 async function declarationProof(c: { env: Env; executionCtx: Pick<ExecutionContext,"waitUntil">; req: { url:string } }) {
   try {
@@ -130,8 +129,7 @@ function latestEligible() {
     WHERE newer.component_id=v.component_id AND newer.status='approved'
       AND (newer.version_order>v.version_order OR
         (newer.version_order=v.version_order AND newer.version>v.version))
-      AND NOT EXISTS(SELECT 1 FROM game_relay_blocks blocked WHERE blocked.owner=s.owner AND blocked.repo=s.repo
-        AND blocked.commit_sha IN ('',newer.commit_sha)))`;
+      AND NOT ${sourceBlockedSql("s.owner", "s.repo", "newer.commit_sha")})`;
 }
 
 /**
@@ -342,16 +340,19 @@ gameRoutes.post("/internal/components/check-blocks", bodyLimit({ maxSize: MAX_BO
   assertHostingServiceKey(c);
   const input = await c.req.json<{ sources?: unknown }>().catch(() => null);
   if (!Array.isArray(input?.sources)) throw new HttpError(400, "invalid_arguments");
-  const sources = input.sources.map((item: { source?: unknown; commit?: unknown } | null) => {
+  const identities: D1PreparedStatement[] = [];
+  const sources = input.sources.map((item: { source?: unknown; commit?: unknown; repoId?: unknown } | null) => {
     const repo = typeof item?.source === "string" ? githubSource(item.source) : null;
     const commit = typeof item?.commit === "string" ? githubCommit(item.commit) : null;
-    if (!repo || !commit) throw new HttpError(400, "invalid_arguments");
+    const id = item?.repoId;
+    if (!repo || !commit || (id !== undefined && !isRepositoryId(id))) throw new HttpError(400, "invalid_arguments");
+    if (id !== undefined) identities.push(...rememberRepositoryId(c.env.DB, repo.owner, repo.repo, id));
     return [repo.owner, repo.repo, commit];
   });
   try {
-    const blocked = await c.env.DB.prepare(`SELECT 1 FROM json_each(?) AS input CROSS JOIN game_relay_blocks b
-      WHERE b.owner=json_extract(input.value,'$[0]') AND b.repo=json_extract(input.value,'$[1]')
-      AND b.commit_sha IN ('',json_extract(input.value,'$[2]')) LIMIT 1`)
+    if (identities.length) await c.env.DB.batch(identities);
+    const blocked = await c.env.DB.prepare(`SELECT 1 FROM json_each(?) AS input
+      WHERE ${sourceBlockedSql("json_extract(input.value,'$[0]')", "json_extract(input.value,'$[1]')", "json_extract(input.value,'$[2]')")} LIMIT 1`)
       .bind(JSON.stringify(sources)).first();
     return c.json({ blocked: !!blocked }, 200, PRIVATE);
   } catch {
@@ -384,7 +385,12 @@ gameRoutes.get("/v1/review/relay-blocks", async c => {
   const commit = ref ? githubCommit(ref) : "";
   if (!repository || commit === null) throw new HttpError(400,"invalid_arguments");
   const state = await relayBlockState(c.env.DB, repository.owner, repository.repo, commit);
-  return c.json({ generation: state?.generation ?? "0", blocked: state?.blocked === 1 },200,PRIVATE);
+  // 同一個倉庫或同一個提交可能是在另一個名字下封的；解除要對那個名字做。
+  const others = await c.env.DB.prepare(`SELECT DISTINCT b.owner||'/'||b.repo AS name FROM game_relay_blocks b
+    WHERE b.commit_sha=?3 AND NOT (b.owner=?1 AND b.repo=?2)
+      AND (?3<>'' OR b.repo_id IN (SELECT repo_id FROM game_source_identities WHERE owner=?1 AND repo=?2))
+    ORDER BY name`).bind(repository.owner, repository.repo, commit).all<{ name: string }>();
+  return c.json({ generation: state?.generation ?? "0", blocked: state?.blocked === 1, blockedBy: others.results.map(row => row.name) },200,PRIVATE);
 });
 
 gameRoutes.use("/v1/review/relay-blocks", bodyLimit({ maxSize: 8192 }));
@@ -396,12 +402,14 @@ gameRoutes.post("/v1/review/relay-blocks", async c => {
   const reason = cleanReason(input?.reason);
   const action = input?.action;
   const generation = input?.generation;
-  if (!repository || commit === null || (action !== "block" && action !== "unblock") ||
+  const repoId = input?.repoId;
+  if (!repository || commit === null || (repoId !== undefined && (!isRepositoryId(repoId) || action !== "block" || commit)) || (action !== "block" && action !== "unblock") ||
       (generation !== "0" && !validId(generation)) || !validReason(reason)) throw new HttpError(400, "invalid_arguments");
   const { owner, repo } = repository;
   const db = c.env.DB;
   const next = crypto.randomUUID();
   const now = Date.now();
+  const id = action === "block" && !commit ? await findRepositoryId(c.env, repository, repoId) : null;
   const updated = `EXISTS(SELECT 1 FROM game_relay_block_revisions WHERE owner=?1 AND repo=?2 AND commit_sha=?3 AND generation=?4)`;
   try {
     const [changed] = await db.batch([
@@ -411,14 +419,16 @@ gameRoutes.post("/v1/review/relay-blocks", async c => {
       auditStmtIfChanged(db, { subjectKind: "game_relay_block", subjectId: `${owner}/${repo}${commit ? "@" + commit : ""}`,
         action, actorKind: "human", actorMemberId: reviewer.id, reason, operationId: next, now }),
       action === "block"
-        ? db.prepare(`INSERT INTO game_relay_blocks(owner,repo,commit_sha,reason,created_at) SELECT ?1,?2,?3,?5,?6 WHERE ${updated}
-          ON CONFLICT(owner,repo,commit_sha) DO UPDATE SET reason=excluded.reason,created_at=excluded.created_at`)
-          .bind(owner,repo,commit,next,reason,now)
+        ? db.prepare(`INSERT INTO game_relay_blocks(owner,repo,commit_sha,reason,created_at,repo_id) SELECT ?1,?2,?3,?5,?6,?7 WHERE ${updated}
+          ON CONFLICT(owner,repo,commit_sha) DO UPDATE SET reason=excluded.reason,created_at=excluded.created_at,
+            repo_id=COALESCE(excluded.repo_id,game_relay_blocks.repo_id)`)
+          .bind(owner,repo,commit,next,reason,now,id)
         : db.prepare(`DELETE FROM game_relay_blocks WHERE owner=?1 AND repo=?2 AND commit_sha=?3 AND ${updated}`)
           .bind(owner,repo,commit,next),
     ]);
     if (!changed!.meta.changes) throw new HttpError(409, "relay_block_generation_changed");
-    return c.json({ blocked: action === "block", generation: next },200,PRIVATE);
+    return c.json({ blocked: action === "block", generation: next,
+      ...(action === "block" && !commit ? { identified: id !== null } : {}) },200,PRIVATE);
   } catch (error) {
     if (error instanceof HttpError) throw error;
     throw new HttpError(503, "relay_block_unavailable");
