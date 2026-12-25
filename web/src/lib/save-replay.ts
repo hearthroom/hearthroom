@@ -201,6 +201,8 @@ export function createSaveReplay({ storage, locks, send, reread, dropped, later 
       one.passed = passed;
       // 還有寫入在路上的那幾格，由那一串自己接著算
       one.known = new Map(Object.entries(now.replay!.versions).map(([key, version]) => [key, [version]]));
+      // 沒補成的可能其實寫成了，只是答覆丟了：那也是這位玩家自己的版本，接著存的才不會被當成別處存過
+      for (const item of passed.flatMap((key) => load(storage, key)?.items ?? [])) if ("rev" in item) one.known.set(item.key, uniq([...(one.known.get(item.key) ?? [null]), item.rev]));
       byCard.set(id, one);
       byRole.set(roleId, one);
       return { saves: now.saves, versions: now.versions };

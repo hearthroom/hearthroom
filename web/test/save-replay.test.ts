@@ -341,6 +341,16 @@ describe("留下不只一份、或補不成之後又往下玩", () => {
     }
   });
 
+  it("補送其實寫成了，但答覆和重讀都丟了，玩家又往下玩：留後來的那一份", async () => {
+    const { b, net, page } = start();
+    net.put("day", 1, "v0");
+    const one = await page(); one.replay.write("r1", "day", { value: 2 }); one.close();
+    const two = b.tab(async (items) => { await net.send(items); throw new Error("answer lost"); });
+    expect((await two.open(net.versions(), net.saves())).saves).toEqual({ day: 1 });
+    two.replay.write("r1", "day", { value: 3 }); two.close();
+    expect((await page()).saves).toEqual({ day: 3 });
+  });
+
   it("補不成、但沒有往下存：紀錄留著，下次補得回；還開著的那一頁的不丟", async () => {
     const { b, net, page } = start();
     net.put("bag", "old", "v0");
