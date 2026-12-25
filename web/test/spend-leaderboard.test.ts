@@ -67,14 +67,35 @@ it('closes with Escape after a disabled control leaves focus on the body and ret
  expect(document.querySelector('.spend-sheet')).toBeNull();expect(host.inert).toBe(false);expect(document.activeElement).toBe(opener);
 });
 
-it('keeps the compact excluded status short and preserves the complete author reason inside the board',async()=>{
+it('keeps the compact excluded status short and preserves the complete reason inside the board',async()=>{
  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
- mocks.board.mockResolvedValue({list:[],self:null,selfState:'author',total:0,nextOffset:null});
+ mocks.board.mockResolvedValue({list:[],self:null,selfState:'test',total:0,nextOffset:null});
  const host=document.createElement('div');document.body.append(host);
  app=createApp(CardSpendLeaderboard,{cardId:'fixture'});app.use(i18n);app.mount(host);await flush();
  expect(host.querySelector('.spend-mobile__mine')?.textContent).toBe(i18n.global.t('spendBoard.excluded'));
  host.querySelector<HTMLButtonElement>('.spend-mobile button')!.click();await flush();
- expect(document.querySelector('.spend-mine>div')?.textContent).toContain(i18n.global.t('spendBoard.author'));
+ expect(document.querySelector('.spend-mine>div')?.textContent).toContain(i18n.global.t('spendBoard.test'));
+});
+it('says the author\'s own spend is unavailable, not unranked, when only that figure is missing',async()=>{
+ vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
+ const list=[{rank:1,credits:'500',anonymous:true,isSelf:false}],t=i18n.global.t;
+ const spent=(points:string)=>t('spendBoard.authorSpent',{amount:t('spendBoard.pointsAmount',{points})});
+ for(const [selfState,authorCredits,line,footer] of [
+  ['author',undefined,t('spendBoard.authorUnavailable'),t('spendBoard.authorUnavailable')],
+  ['author','0',spent('0'),t('spendBoard.author')],
+  ['unranked',undefined,t('spendBoard.shortUnranked'),t('spendBoard.shortUnranked')],
+ ] as const){
+  mocks.board.mockResolvedValue({list,self:null,selfState,total:1,nextOffset:null,...(authorCredits===undefined?{}:{authorCredits})});
+  const host=document.createElement('div');document.body.append(host);
+  app=createApp(CardSpendLeaderboard,{cardId:'fixture'});app.use(i18n);app.mount(host);await flush();
+  expect(host.querySelector('.spend-mobile__mine')?.textContent).toBe(line);
+  expect(host.querySelector('.spend-summary__mine')?.textContent).toBe(line);
+  expect(host.querySelectorAll('.spend-summary .spend-list>li')).toHaveLength(1);
+  host.querySelector<HTMLButtonElement>('.spend-mobile button')!.click();await flush();
+  expect(document.querySelector('.spend-mine>div p')?.textContent?.trim()).toBe(footer);
+  expect(document.querySelectorAll('.spend-sheet .spend-list>li')).toHaveLength(1);
+  app.unmount();document.body.innerHTML='';
+ }
 });
 it('shows the author their own spend beside the board without a rank',async()=>{
  vi.stubGlobal('ResizeObserver',class {observe(){}disconnect(){}});
