@@ -10,6 +10,7 @@ import {
   listActiveRoomIdsByCard,
   readActiveRoomCardVersion,
   releaseRoomCardVersion,
+  roomAiOpening,
   roomApiProxyBase,
   roomDeclaresHostPay,
   ROOM_SNAPSHOT_MAX_BYTES,
@@ -94,10 +95,16 @@ interface MockWorkshopSpec {
 interface MockProviderState {
   access: "public" | "unlisted" | "private";
   restriction: "none" | "delisted" | "suspended";
+  requiresReview?: boolean;
+  sourceLive?: boolean;
+  /** 模擬計費伺服器尚未上線 sourceLive 欄位的舊版回應 */
+  omitSourceLive?: boolean;
   epoch: number;
   approvedRoleId: string | null;
   approvedSet: Set<string>;
   details: Map<string, Record<string, unknown>>;
+  /** 當 roleId 屬於作者私人／草稿卡時，只有帶對應 Authorization 才放行 role/detail，否則回 403 */
+  privateDetailAuth?: Map<string, string>;
   baseAssets: Map<string, Record<string, unknown>>;
   openings: Map<string, string>;
   workshopAllowNew: boolean;
@@ -127,37 +134,54 @@ function installProviderMock(sourceRoleId: string, workId: string, state: MockPr
     });
 
     if (url.pathname === "/open/v1/hosting/work-access/batch") {
-      const body = (await req.json()) as { items: { sourceRoleId: string; targetRoleId?: string }[] };
+      const body = (await req.json()) as { items: { sourceRoleId: string; workId?: string; targetRoleId?: string }[] };
       const items = body.items.map((item) => {
         const target = item.targetRoleId || item.sourceRoleId;
-        const readable = state.restriction !== "suspended" && (
+        // 真實 Provider 若把公開封存版編號誤填到 sourceRoleId，sourceLive 會是 false；mock 比照守門
+        const wrongSourceId = item.sourceRoleId !== sourceRoleId && state.approvedSet.has(item.sourceRoleId);
+        const sourceLive = wrongSourceId ? false : (state.sourceLive ?? true);
+        const readable = sourceLive && state.restriction !== "suspended" && state.access !== "private" && (
           state.access === "unlisted"
             ? target === sourceRoleId
             : state.approvedSet.has(target)
         );
         return {
           sourceRoleId: item.sourceRoleId,
-          workId,
+          workId: item.workId ?? workId,
           managed: true,
           access: state.access,
           epoch: state.epoch,
           restriction: state.restriction,
+          ...(state.requiresReview !== undefined ? { requiresReview: state.requiresReview } : {}),
+          ...(state.omitSourceLive ? {} : { sourceLive }),
           shareRoleId: state.access === "unlisted" ? sourceRoleId : (state.approvedRoleId ?? ""),
           approvedRoleId: state.approvedRoleId ?? "",
           targetRoleId: target,
           targetReadable: readable,
-          listed: state.access === "public" && state.restriction === "none",
+          listed: readable && state.access === "public" && state.restriction === "none",
         };
       });
       return new Response(JSON.stringify({ items }), { status: 200, headers: { "Content-Type": "application/json" } });
     }
 
     if (url.pathname === "/open/v1/hosting/workshop/state") {
-      const requestedRole = url.searchParams.get("sourceRoleId") ?? "";
-      // 比照真實 Provider policy_owner.go:467：帶 sourceRoleId 且匿名讀私人卡會回 404；
-      // 不帶 sourceRoleId 走 workshopIds 分支時 AllowNew 預設為 false。
-      if (requestedRole && state.access === "private") {
-        return new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "Content-Type": "application/json" } });
+      const requestedRole = url.searchParams.get("sourceRoleId") || url.searchParams.get("roleId") || "";
+      // 比照真實 Provider resolve_card.go ＋ work_access.go:229-232：
+      // 匿名帶角色編號時，只有「不公開卡的原稿」或「公開卡的已核准封存版」才放行；
+      // 公開卡帶原稿編號、私人卡帶任何編號、停權或下架，都會回 404 workshop_not_found。
+      // 不帶角色編號走 workshopIds 分支時（policy_owner.go:558），AllowNew 預設為 false。
+      if (requestedRole) {
+        const sourceLive = state.sourceLive ?? true;
+        const roleReadable = sourceLive
+          && state.restriction !== "suspended"
+          && state.access !== "private"
+          && (
+            (requestedRole === sourceRoleId && state.access === "unlisted")
+            || (requestedRole !== sourceRoleId && state.approvedSet.has(requestedRole))
+          );
+        if (!roleReadable) {
+          return new Response(JSON.stringify({ error: "workshop_not_found" }), { status: 404, headers: { "Content-Type": "application/json" } });
+        }
       }
       const requestedIds = (url.searchParams.get("workshopIds") ?? "").split(",").map((s) => s.trim()).filter(Boolean);
       const list = (requestedIds.length ? requestedIds : [...state.workshops.keys()])
@@ -239,6 +263,10 @@ function installProviderMock(sourceRoleId: string, workId: string, state: MockPr
 
     if (url.pathname === "/open/v1/role/detail") {
       const rid = url.searchParams.get("roleId") ?? "";
+      const requiredAuth = state.privateDetailAuth?.get(rid);
+      if (requiredAuth && req.headers.get("Authorization") !== requiredAuth) {
+        return new Response(JSON.stringify({ error: "forbidden" }), { status: 403 });
+      }
       const detail = state.details.get(rid);
       if (!detail) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
       return new Response(JSON.stringify(detail), { status: 200, headers: { "Content-Type": "application/json" } });
@@ -1348,6 +1376,480 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect(cardRes.status).toBe(200);
   }, T);
 
+  it("room-card-access: distinguishes moderator requiresReview (410) from author private, handles unlisted→public mid-room, and enforces author_only zero-leak access", async () => {
+    const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard({ access: "unlisted" });
+    installProviderMock(sourceRoleId, workId, state);
+    const told: string[] = [];
+    const ROOMS_SWEEP = {
+      idFromString: (id: string) => id,
+      idFromName: (code: string) => code,
+      get: (id: string) => ({ withdraw: async () => { told.push(id); return false; } }),
+    };
+    const e = { ...makeEnv(), ROOMS: ROOMS_SWEEP } as unknown as Env;
+    const now = Date.now();
+
+    // 1) Unlisted room WITH an approved extension opens like single-player link
+    const unlistedExt: MockWorkshopSpec = {
+      workshopId: "ws-unlisted-ext-1",
+      releaseId: "rel-unlisted-ext-1",
+      version: 1,
+      name: "Unlisted Pack",
+      rating: "G",
+      kinds: ["rules"],
+      contentHash: "hash-unlisted-ext-1",
+      moderationState: "approved",
+      ownerState: "visible",
+      ruleReplace: "UNLISTED_R1",
+      mountSnippet: "UNLISTED_M1",
+    };
+    state.workshops.set(unlistedExt.workshopId, unlistedExt);
+    state.selectionsByAuth.set("Bearer alice", [unlistedExt.workshopId]);
+    const rUnlisted = await captureRoomCardVersion(e, {
+      roomId: "rid_unlisted_acc1",
+      cardRef: String(card.id),
+      viewerAllowAdult: true,
+      viewerCountryRegion: "TW",
+      hostAuthorization: "Bearer alice",
+      now,
+    });
+    expect(rUnlisted.accessMode).toBe("unlisted");
+    expect(rUnlisted.pinnedExtensions.map((x) => x.workshopId)).toEqual(["ws-unlisted-ext-1"]);
+    roomSeats.set("U77ACC2233", { roomId: "rid_unlisted_acc1", version: rUnlisted.versionToken, members: new Set([aliceId]) });
+
+    // 1a) Mid-room unlisted -> public (approved & published) WITH extension:
+    //     existing member finishes on pinned snapshot (no 503 workshop_not_found!), new joiner blocked, sweep does NOT withdraw
+    const approvedRoleId = crypto.randomUUID();
+    state.access = "public";
+    state.approvedRoleId = approvedRoleId;
+    state.approvedSet.add(approvedRoleId);
+    state.epoch = 2;
+    await env.DB.prepare("UPDATE managed_work_access SET access = 'public', epoch = 2, approved_role_id = ? WHERE work_id = ?").bind(approvedRoleId, workId).run();
+    await env.DB.prepare("UPDATE cards SET status = 'approved', approved_hosted_role_id = ? WHERE id = ?").bind(approvedRoleId, card.id).run();
+    expect((await callWorker(`/v1/rooms/U77ACC2233/card`, { token: "alice", env: e })).status).toBe(200);
+    expect((await callWorker(`/arkolink-api/rooms/U77ACC2233/open/v1/role/author-asset/serve?roleId=${sourceRoleId}`, { token: "alice", env: e })).status).toBe(200);
+    expect(await checkRoomJoinCardEligibility(e, "rid_unlisted_acc1", { allowAdult: true, countryRegion: "TW" }, now + 1_000, "join_new")).toEqual({
+      ok: false, status: 403, error: "card_private_unavailable",
+    });
+    expect(await checkRoomJoinCardEligibility(e, "rid_unlisted_acc1", { allowAdult: true, countryRegion: "TW" }, now + 1_000, "member_read")).toMatchObject({ ok: true });
+    await reviewActiveRooms(e, now + 2 * 60_000);
+    expect(told).toEqual([]);
+
+    // 1b) Mid-room moderator sets private (access='private', restriction='none', requiresReview=true):
+    //     MUST immediately return 410 (even for existing members & author), sweep withdraws, and author CANNOT open a new room!
+    state.access = "private";
+    state.restriction = "none";
+    state.requiresReview = true;
+    state.epoch = 3;
+    await env.DB.prepare("UPDATE managed_work_access SET access = 'private', restriction = 'none', epoch = 3 WHERE work_id = ?").bind(workId).run();
+    expect((await callWorker(`/arkolink-api/rooms/U77ACC2233/open/v1/role/author-asset/serve?roleId=${sourceRoleId}`, { token: "alice", env: e })).status).toBe(410);
+    expect(await checkRoomJoinCardEligibility(e, "rid_unlisted_acc1", { allowAdult: true, countryRegion: "TW" }, now + 2_000, "member_read")).toEqual({
+      ok: false, status: 410, error: "card_version_unavailable",
+    });
+    // Author also blocked from opening when requiresReview=true
+    await expect(
+      captureRoomCardVersion(e, {
+        roomId: "rid_mod_priv_author",
+        cardRef: String(card.id),
+        viewerAllowAdult: true,
+        viewerCountryRegion: "TW",
+        viewerMemberId: authorId,
+        viewerExternalId: 11,
+        hostAuthorization: "Bearer author",
+        now: now + 2_000,
+      }),
+    ).rejects.toMatchObject({ status: 404, message: "card_unavailable" });
+    await reviewActiveRooms(e, now + 2 * 60_000);
+    expect(told).toEqual(["rid_unlisted_acc1"]);
+
+    // Also test local D1 requires_review=1 fence (even if provider omitted requiresReview)
+    state.requiresReview = false;
+    state.epoch = 4;
+    await env.DB.prepare("UPDATE managed_work_access SET requires_review = 1, epoch = 4 WHERE work_id = ?").bind(workId).run();
+    const localRev = await evaluateRoomCardPolicy(e, {
+      card_id: Number(card.id),
+      provider: "arkolink",
+      source_role_id: sourceRoleId,
+      pinned_role_id: sourceRoleId,
+      is_unlisted: 1,
+    }, "member_read");
+    expect(localRev).toEqual({ allowed: false, status: 410, reason: "card_version_unavailable" });
+
+    // 2) Draft / unapproved / private card (D1 registered, status='pending') -> author ONLY, non-author gets generic unavailable (zero leak!)
+    const draftSourceId = crypto.randomUUID();
+    const draftWorkId = crypto.randomUUID();
+    await upsertCard(
+      env.DB,
+      role({ roleId: draftSourceId, authorNumId: 11, name: "Secret Draft" }),
+      now,
+      { status: "pending" },
+    );
+    const draftCard = (await getCard(env.DB, draftSourceId, "arkolink"))!;
+    await env.DB.prepare("UPDATE cards SET rating = 'R' WHERE id = ?").bind(draftCard.id).run();
+    const draftState: MockProviderState = {
+      access: "private",
+      restriction: "none",
+      requiresReview: false,
+      epoch: 1,
+      approvedRoleId: null,
+      approvedSet: new Set(),
+      details: new Map([[draftSourceId, {
+        characterRoleId: draftSourceId,
+        roleName: "Secret Draft",
+        roleNameEn: "Secret Draft EN",
+        accountNumId: 11,
+        revisionHash: "rev-draft-001",
+        roomFunding: { modes: ["host"] },
+        roleDetailDesc: "TOP_SECRET_PROMPT",
+        roleDetailDescEn: "TOP_SECRET_PROMPT_EN",
+        roleOutputContract: "TOP_SECRET_CONTRACT",
+        talkExample: "TOP_SECRET_EXAMPLE",
+        cardMeta: { secret: true },
+        responseDefaults: { temp: 0.7 },
+        contexts: [{ key: "secret" }],
+        world: { title: "W", description: "SECRET_WORLD_DESC", characters: [{ id: "c1", name: "N", description: "SECRET_CHAR_DESC" }] },
+      }]]),
+      privateDetailAuth: new Map([[draftSourceId, "Bearer author"]]),
+      baseAssets: new Map([[draftSourceId, { mountTrigger: "draft-script", pageMode: "sandbox", version: 1 }]]),
+      openings: new Map(),
+      workshopAllowNew: true,
+      workshops: new Map(),
+      selectionsByAuth: new Map(),
+    };
+    installProviderMock(draftSourceId, draftWorkId, draftState);
+
+    // Wire real room-entry routes with a fake Room DO to verify full HTTP /invite, /enter, /card & zero leak
+    bindRoomMembership();
+    const opened = new Map<string, { version: string; people: Set<string> }>();
+    const ROOMS_ENTRY = {
+      idFromName: (code: string) => `id_of_${code}`,
+      idFromString: (id: string) => id,
+      get: (id: string) => {
+        const code = id.startsWith("id_of_") ? id.slice(6) : id;
+        return {
+          membership: async (key: string) => { const at = opened.get(code); return at?.people.has(key) ? { roomId: id, memberId: "m", version: at.version, from: null } : null; },
+          enter: async (_code: string, version: string, person: { accountKey: string }, how: { create?: unknown }) => {
+            if (how.create !== undefined) opened.set(code, { version, people: new Set() });
+            const at = opened.get(code);
+            if (!at) return { ok: false, code: "ROOM_UNAVAILABLE" };
+            if (at.version !== version) return { ok: false, code: "VERSION_MISMATCH" };
+            at.people.add(person.accountKey);
+            return { ok: true, ticket: "t", page: 1 };
+          },
+          next: async () => ({ ok: true, code: null }),
+          preview: async () => ({ version: "", host: { name: "Author", avatarUrl: "" }, people: [{ name: "Author", avatarUrl: "" }], capacity: 6, full: false, spectatable: true }),
+          withdraw: async () => { told.push(id); return false; },
+        };
+      },
+    };
+    const entryEnv = { ...makeEnv(), ROOMS: ROOMS_ENTRY, ROOMS_ORIGIN: "wss://rooms.test" } as unknown as Env;
+    const call = async (token: string | undefined, path: string, body?: unknown) => {
+      const res = await callWorker(`/v1/rooms${path}`, { token, env: entryEnv, ...(body === undefined ? {} : { method: "POST", body: JSON.stringify(body) }) });
+      return { status: res.status, body: await res.json() as Record<string, unknown> };
+    };
+
+    // Non-author tries to open the draft -> generic card_unavailable (same as nonexistent card!)
+    const nonAuthorDraftOpen = await call("bob", "", { card: String(draftCard.id), options: {} });
+    const missingCardOpen = await call("bob", "", { card: "99999999", options: {} });
+    expect(nonAuthorDraftOpen).toEqual(missingCardOpen);
+    expect(nonAuthorDraftOpen).toMatchObject({ status: 403, body: { error: "NOT_ALLOWED", reason: "card_unavailable" } });
+
+    // Author opens the draft -> succeeds!
+    const authorOpen = await call("author", "", { card: String(draftCard.id), options: {} });
+    expect(authorOpen).toMatchObject({ status: 200, body: { card: Number(draftCard.id), ticket: "t" } });
+    const draftCode = authorOpen.body.code as string;
+    const draftRoomId = `id_of_${draftCode}`;
+
+    // Author reads /card and /invite -> 200, and ALL author-private prompt/config/world fields are stripped from snapshot!
+    const authorCardBody = (await call("author", `/${draftCode}/card`)).body;
+    expect(authorCardBody).toMatchObject({
+      roomId: draftRoomId,
+      roleId: draftSourceId,
+      accessMode: "author_only",
+      isUnlisted: false,
+    });
+    const authorCardJson = JSON.stringify(authorCardBody);
+    for (const secret of [
+      "TOP_SECRET_PROMPT",
+      "TOP_SECRET_PROMPT_EN",
+      "TOP_SECRET_CONTRACT",
+      "TOP_SECRET_EXAMPLE",
+      "SECRET_WORLD_DESC",
+      "SECRET_CHAR_DESC",
+      "cardMeta",
+      "responseDefaults",
+      "contexts",
+    ]) {
+      expect(authorCardJson).not.toContain(secret);
+    }
+    expect((await call("author", `/${draftCode}/invite`)).body).toMatchObject({ kind: "open", cardName: "Secret Draft" });
+
+    // Unlogged caller on /invite -> 401 (zero leak)
+    expect((await call(undefined, `/${draftCode}/invite`)).status).toBe(401);
+
+    // Non-author (bob, even if adult-eligible or CN/non-adult!) on /invite & /enter -> generic unavailable / 404 (zero leak of cardName/coverUrl/adult/region!)
+    const bobInvite = await call("bob", `/${draftCode}/invite`);
+    expect(bobInvite.status).toBe(200);
+    expect(bobInvite.body).toEqual({ kind: "unavailable" });
+    expect(JSON.stringify(bobInvite.body)).not.toContain("Secret Draft");
+    expect((await call("bob", `/${draftCode}/enter`, {})).status).toBe(404);
+    expect((await call("bob", `/${draftCode}/card`)).status).toBe(404);
+    // Even direct checkRoomJoinCardEligibility with non-adult/CN non-author returns generic 404 card_unavailable (NOT adult/region!)
+    expect(await checkRoomJoinCardEligibility(entryEnv, draftRoomId, { allowAdult: false, countryRegion: "CN", externalId: 22 }, now + 1_000, "join_new")).toEqual({
+      ok: false, status: 404, error: "card_unavailable",
+    });
+
+    // Healthy author_only room is NOT withdrawn by periodic sweep
+    told.length = 0;
+    await reviewActiveRooms(entryEnv, now + 2 * 60_000);
+    expect(told).toEqual([]);
+
+    // roomAiOpening reads pinned snapshot (hostPay, workId=null for unmanaged draft, versionId, expectedRevisionHash)
+    const draftRow = (await readActiveRoomCardVersion(env.DB, draftRoomId, now + 1_000))!;
+    expect(await roomAiOpening(entryEnv, draftRow)).toEqual({
+      hostPay: true,
+      workId: null,
+      versionId: draftSourceId,
+      expectedRevisionHash: "rev-draft-001",
+    });
+
+    // Mid-room takedown (sourceLive=false) on D1-registered author_only room -> immediate 410 + author cannot reopen!
+    draftState.sourceLive = false;
+    expect((await call("author", `/${draftCode}/card`)).status).toBe(410);
+    expect(told).toEqual([draftRoomId]);
+    expect(await call("author", "", { card: String(draftCard.id), options: {} })).toMatchObject({
+      status: 403, body: { error: "NOT_ALLOWED", reason: "card_unavailable" },
+    });
+    draftState.sourceLive = true;
+    told.length = 0;
+
+    // Suspension of draft immediately stops author's room (410 + withdraw) and blocks author from opening new room
+    draftState.restriction = "suspended";
+    expect((await call("author", `/${draftCode}/card`)).status).toBe(410);
+    expect(told).toEqual([draftRoomId]);
+    expect(await call("author", "", { card: String(draftCard.id), options: {} })).toMatchObject({
+      status: 403, body: { error: "NOT_ALLOWED", reason: "card_unavailable" },
+    });
+    told.length = 0;
+    await reviewActiveRooms(entryEnv, now + 2 * 60_000);
+    expect(told).toEqual([draftRoomId]);
+
+    // Open a second author_only room on D1 draft to verify periodic sweep withdraws on sourceLive=false
+    draftState.restriction = "none";
+    const authorOpen2 = await call("author", "", { card: String(draftCard.id), options: {} });
+    expect(authorOpen2.status).toBe(200);
+    const draftRoomId2 = `id_of_${authorOpen2.body.code as string}`;
+    told.length = 0;
+    draftState.sourceLive = false;
+    await reviewActiveRooms(entryEnv, now + 2 * 60_000);
+    expect(told).toEqual([draftRoomId2]);
+    draftState.sourceLive = true;
+    told.length = 0;
+
+    // 3) Pure Harbor draft UUID NOT in D1 cards -> real Provider schema (accountNumId, roleName, roleBackground), author ONLY, non-author gets generic 404
+    const pureDraftId = crypto.randomUUID();
+    draftState.restriction = "none";
+    draftState.details.set(pureDraftId, {
+      characterRoleId: pureDraftId,
+      roleName: "Pure Harbor Draft",
+      roleNameEn: "Pure Harbor Draft EN",
+      roleBackground: "https://cdn.test/draft-bg.png",
+      roleTag: ["推理"],
+      rating: "R",
+      accountNumId: 11,
+      revisionHash: "rev-pure-draft",
+      roomFunding: { modes: ["host"] },
+      roleDetailDesc: "PURE_SECRET_PROMPT",
+      roleOutputContract: "PURE_SECRET_CONTRACT",
+    });
+    draftState.privateDetailAuth!.set(pureDraftId, "Bearer author");
+    draftState.baseAssets.set(pureDraftId, { mountTrigger: "pure-draft-script", pageMode: "sandbox", version: 1 });
+    const mockCalls = installProviderMock(draftSourceId, draftWorkId, draftState).calls;
+
+    // Non-UUID bad slug must fail immediately with 404 card_unavailable and ZERO Provider work-access calls
+    const callsBeforeSlug = mockCalls.length;
+    expect(await call("author", "", { card: "not-a-valid-uuid-slug", options: {} })).toMatchObject({
+      status: 403, body: { error: "NOT_ALLOWED", reason: "card_unavailable" },
+    });
+    expect(mockCalls.length).toBe(callsBeforeSlug);
+
+    // Taken-down draft (takenDown: true on /open/v1/role/detail) blocks even the author!
+    draftState.details.set(pureDraftId, { ...draftState.details.get(pureDraftId)!, takenDown: true });
+    expect(await call("author", "", { card: pureDraftId, options: {} })).toMatchObject({
+      status: 403, body: { error: "NOT_ALLOWED", reason: "card_unavailable" },
+    });
+    draftState.details.set(pureDraftId, { ...draftState.details.get(pureDraftId)!, takenDown: false });
+
+    // Unmanaged draft attaching an extension is refused (410 -> NOT_ALLOWED room_extension_safety_disabled)
+    const extSpec: MockWorkshopSpec = {
+      workshopId: "ws-ext-1",
+      releaseId: "rel-ext-1",
+      version: 1,
+      name: "Approved Pack",
+      rating: "G",
+      kinds: ["rules"],
+      contentHash: "hash-ext-1",
+      moderationState: "approved",
+      ownerState: "visible",
+      ruleReplace: "R1",
+      mountSnippet: "M1",
+    };
+    draftState.workshops.set(extSpec.workshopId, extSpec);
+    draftState.selectionsByAuth.set("Bearer author", [extSpec.workshopId]);
+    expect(await call("author", "", { card: pureDraftId, options: {} })).toMatchObject({
+      status: 403, body: { error: "NOT_ALLOWED", reason: "room_extension_safety_disabled" },
+    });
+    draftState.selectionsByAuth.delete("Bearer author");
+
+    expect(await call("bob", "", { card: pureDraftId, options: {} })).toMatchObject({
+      status: 403, body: { error: "NOT_ALLOWED", reason: "card_unavailable" },
+    });
+    const pureOpen = await call("author", "", { card: pureDraftId, options: {} });
+    expect(pureOpen).toMatchObject({ status: 200, body: { card: 0, ticket: "t" } });
+    const pureCode = pureOpen.body.code as string;
+    const pureRoomId = `id_of_${pureCode}`;
+    expect((await call("bob", `/${pureCode}/invite`)).body).toEqual({ kind: "unavailable" });
+    expect((await call("author", `/${pureCode}/invite`)).body).toMatchObject({
+      kind: "open",
+      cardName: "Pure Harbor Draft",
+      coverUrl: "https://cdn.test/draft-bg.png",
+    });
+    const pureRow = (await readActiveRoomCardVersion(env.DB, pureRoomId, now + 1_000))!;
+    expect(await roomAiOpening(entryEnv, pureRow)).toEqual({
+      hostPay: true,
+      workId: null,
+      versionId: pureDraftId,
+      expectedRevisionHash: "rev-pure-draft",
+    });
+
+    // During active withdraw countdown (withdraw() => true): non-author on author_only STILL gets 404,
+    // and R-rated pure Harbor draft STILL enforces CN / adult gates using snapshot.cardRating!
+    const countdownEnv = {
+      ...entryEnv,
+      ROOMS: {
+        ...ROOMS_ENTRY,
+        get: (id: string) => ({ ...ROOMS_ENTRY.get(id), withdraw: async () => true }),
+      },
+    } as unknown as Env;
+    draftState.restriction = "suspended";
+    expect(await checkRoomJoinCardEligibility(countdownEnv, pureRoomId, { allowAdult: true, countryRegion: "TW", externalId: 22 }, now + 2_000, "member_read")).toEqual({
+      ok: false, status: 404, error: "card_unavailable",
+    });
+    expect(await checkRoomJoinCardEligibility(countdownEnv, pureRoomId, { allowAdult: true, countryRegion: "CN", externalId: 11 }, now + 2_000, "member_read")).toEqual({
+      ok: false, status: 403, error: "region_unavailable",
+    });
+    expect(await checkRoomJoinCardEligibility(countdownEnv, pureRoomId, { allowAdult: false, countryRegion: "TW", externalId: 11 }, now + 2_000, "member_read")).toEqual({
+      ok: false, status: 403, error: "adult_content",
+    });
+    expect(await checkRoomJoinCardEligibility(countdownEnv, pureRoomId, { allowAdult: true, countryRegion: "TW", externalId: 11 }, now + 2_000, "member_read")).toMatchObject({
+      ok: true,
+    });
+
+    // Mid-room takedown (sourceLive=false) on pure Harbor draft (card_id=0) -> immediate 410 + sweep withdraw!
+    draftState.restriction = "none";
+    told.length = 0;
+    draftState.sourceLive = false;
+    expect((await call("author", `/${pureCode}/card`)).status).toBe(410);
+    expect(told).toEqual([pureRoomId]);
+    told.length = 0;
+    await reviewActiveRooms(entryEnv, now + 2 * 60_000);
+    expect(told).toEqual([pureRoomId]);
+    draftState.sourceLive = true;
+    told.length = 0;
+
+    // 4) Managed public card: roomAiOpening freezes workId & revisionHash; next() after author sets private MUST refuse (never downgrade public -> author_only);
+    //    author opening a brand-new managed private room WITH an approved extension succeeds (no 503 on anonymous sourceRoleId).
+    const managed = await seedManagedCard({ access: "public" });
+    managed.state.details.set(managed.v1RoleId, {
+      characterRoleId: managed.v1RoleId,
+      roleName: "Wolf v1",
+      accountNumId: 11,
+      revisionHash: "rev-pub-v1",
+      roomFunding: { modes: ["host"] },
+    });
+    managed.state.details.set(managed.sourceRoleId, {
+      characterRoleId: managed.sourceRoleId,
+      roleName: "Wolf Private Source",
+      accountNumId: 11,
+      revisionHash: "rev-priv-src",
+      roomFunding: { modes: ["host"] },
+    });
+    managed.state.privateDetailAuth = new Map([[managed.sourceRoleId, "Bearer author"]]);
+    managed.state.workshops.set(extSpec.workshopId, extSpec);
+    managed.state.selectionsByAuth.set("Bearer author", [extSpec.workshopId]);
+    installProviderMock(managed.sourceRoleId, managed.workId, managed.state);
+    await captureRoomCardVersion(e, {
+      roomId: "rid_ai_open_pub1",
+      cardRef: String(managed.card.id),
+      viewerAllowAdult: true,
+      now: now + 5_000,
+    });
+    // Mutate live state to v2 -> roomAiOpening MUST still return pinned v1 workId/versionId/revisionHash
+    managed.state.details.set(managed.v1RoleId, { characterRoleId: managed.v1RoleId, revisionHash: "rev-pub-v2-mutated" });
+    const pubRow = (await readActiveRoomCardVersion(env.DB, "rid_ai_open_pub1", now + 6_000))!;
+    expect(await roomAiOpening(e, pubRow)).toEqual({
+      hostPay: true,
+      workId: managed.workId,
+      versionId: managed.v1RoleId,
+      expectedRevisionHash: "rev-pub-v1",
+    });
+    // Public card with distinct sourceRoleId vs pinnedRoleId stays allowed during member_read & sweep,
+    // and remains compatible when Provider hasn't rolled out sourceLive yet (undefined -> not blocked)
+    expect(await evaluateRoomCardPolicy(e, pubRow, "member_read")).toMatchObject({ allowed: true, access: "public", canStartNext: true });
+    managed.state.omitSourceLive = true;
+    expect(await evaluateRoomCardPolicy(e, pubRow, "member_read")).toMatchObject({ allowed: true, access: "public", canStartNext: true });
+    managed.state.omitSourceLive = false;
+
+    // Author sets public card to private mid-room -> existing member continues on pinned snapshot,
+    // calling next() from that public room MUST fail with 403 card_private_unavailable (NOT downgrade to author_only!),
+    // AND subsequent mid-room takedown (sourceLive=false) MUST immediately return 410 & sweep-withdraw!
+    managed.state.access = "private";
+    managed.state.epoch = 2;
+    await env.DB.prepare("UPDATE managed_work_access SET access = 'private', epoch = 2 WHERE work_id = ?").bind(managed.workId).run();
+    expect(await evaluateRoomCardPolicy(e, pubRow, "member_read")).toMatchObject({ allowed: true, access: "private", canStartNext: false });
+    await expect(
+      captureRoomCardVersion(e, {
+        roomId: "rid_next_no_downgrade",
+        cardRef: managed.sourceRoleId,
+        viewerAllowAdult: true,
+        viewerCountryRegion: "TW",
+        viewerMemberId: authorId,
+        viewerExternalId: 11,
+        hostAuthorization: "Bearer author",
+        previousAccessMode: "public",
+        now: now + 6_000,
+      }),
+    ).rejects.toMatchObject({ status: 403, message: "card_private_unavailable" });
+
+    // Author opening a NEW room on that managed private card WITH an approved extension succeeds cleanly!
+    const privWithExt = await captureRoomCardVersion(e, {
+      roomId: "rid_priv_with_ext1",
+      cardRef: String(managed.card.id),
+      viewerAllowAdult: true,
+      viewerCountryRegion: "TW",
+      viewerMemberId: authorId,
+      viewerExternalId: 11,
+      hostAuthorization: "Bearer author",
+      now: now + 6_000,
+    });
+    expect(privWithExt.accessMode).toBe("author_only");
+    expect(privWithExt.pinnedExtensions.map((x) => x.workshopId)).toEqual(["ws-ext-1"]);
+
+    // Mid-room takedown (sourceLive=false) while card is author-set-private stops BOTH the existing public-turned-private room AND the author_only room!
+    managed.state.sourceLive = false;
+    expect(await evaluateRoomCardPolicy(e, pubRow, "member_read")).toEqual({
+      allowed: false, status: 410, reason: "card_version_unavailable",
+    });
+    const privRow = (await readActiveRoomCardVersion(env.DB, "rid_priv_with_ext1", now + 6_500))!;
+    expect(await evaluateRoomCardPolicy(e, privRow, "member_read")).toEqual({
+      allowed: false, status: 410, reason: "card_version_unavailable",
+    });
+    told.length = 0;
+    await reviewActiveRooms(e, now + 2 * 60_000);
+    expect(told).toContain("rid_ai_open_pub1");
+    expect(told).toContain("rid_priv_with_ext1");
+    expect(v1RoleId).toBeTruthy();
+  }, T);
+
   it("uses indexed query plans (zero table scans) for all new D1 queries", async () => {
     const queries = [
       ["SELECT * FROM room_card_versions WHERE room_id = ?", ["rid_room_0001"]],
@@ -1359,6 +1861,9 @@ describe("multiplayer room card version & host extension snapshot", () => {
       ["SELECT allow_new FROM workshop_policies WHERE card_id = ? LIMIT 1", [1]],
       ["SELECT id, name, rating, moderation_state, approved_release_id FROM workshops WHERE id IN (?1, ?2)", ["w1", "w2"]],
       ["SELECT state FROM hosting_versions WHERE card_id = ? AND provider = ? AND hosted_revision_id = ? ORDER BY created_at DESC LIMIT 1", [1, "arkolink", "rev-1"]],
+      ["SELECT public_blocked FROM moderation_state WHERE provider = ? AND source_role_id = ? LIMIT 1", ["arkolink", "src-1"]],
+      ["SELECT 1 AS hit FROM reviewer_card_deletions WHERE provider = ? AND source_role_id = ? AND state <> 'restored' LIMIT 1", ["arkolink", "src-1"]],
+      ["SELECT 1 AS hit FROM permanent_card_removals WHERE provider = ? AND source_role_id = ? AND removed = 1 LIMIT 1", ["arkolink", "src-1"]],
     ] as const;
 
     const plans: string[] = [];

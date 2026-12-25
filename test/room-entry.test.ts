@@ -247,6 +247,16 @@ it("在一張卡裡輸入別張卡的邀請碼：進不去，也沒有加入那�
   for (const card of [7, "7"]) expect((await call(`/${CODE}/enter`, "alice", { card })).status).toBe(200);
 });
 
+it("作者測試自己的草稿：網頁認得的是角色編號，重新連上照樣進得去", async () => {
+  const roleId = "0f0e0d0c-0000-4000-8000-00000000000a";
+  const { call } = setup({ check: { ok: true, card: { id: 0, name: "Draft", coverUrl: null }, sourceRoleId: roleId, version: "v1", extensions: [] } });
+  expect((await call(`/${CODE}/enter`, "alice", { card: roleId })).status).toBe(200);
+  expect((await call(`/${CODE}/enter`, "alice", { card: roleId.replace("a", "b") })).body).toEqual({ error: "ROOM_UNAVAILABLE" });
+  // 卡號 0 不是哪一張卡
+  expect((await call(`/${CODE}/enter`, "alice", { card: 0 })).status).toBe(404);
+  expect((await call(`/${CODE}/invite`)).body).not.toHaveProperty("sourceRoleId");
+});
+
 it("邀請頁不讓搜尋引擎收", () => {
   for (const path of ["/r/ABCDEFGHJK", "/en/r/ABCDEFGHJK", "/zh-Hant/r/x/"]) expect(ROOM_INVITE_PATH.test(path)).toBe(true);
   for (const path of ["/r", "/resources", "/cards/r/x", "/r/a/b"]) expect(ROOM_INVITE_PATH.test(path)).toBe(false);

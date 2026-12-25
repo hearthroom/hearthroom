@@ -52,7 +52,7 @@ export interface RoomExtensionView { id: string; name: string; usable?: boolean;
 export interface RoomPageVersion { version?: string; roleId?: string; workshopHash?: string; assetVersion?: number }
 export interface RoomCard { id: number; name: string; coverUrl: string | null }
 export type RoomCardCheck =
-  | { ok: true; card: RoomCard; version: string; extensions: RoomExtensionView[] }
+  | { ok: true; card: RoomCard; /** 原稿的角色編號；還沒登記的草稿沒有卡號，網頁認得的是它。 */ sourceRoleId?: string; version: string; extensions: RoomExtensionView[] }
   | { ok: false; reason: "gone" | "adult" | "region" | "closed" }
   | { ok: false; reason: "extensions"; card: RoomCard; extensions: RoomExtensionView[] };
 /** 房間鎖住的那一版卡片。capture 不行就丟 HttpError。 */
@@ -223,7 +223,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
       throw refuse("ROOM_UNAVAILABLE", !asked.ok && asked.code === "ROOM_UNAVAILABLE" ? asked.data : undefined);
     }
     // 從一張卡裡輸入別張卡的邀請碼：不能加入，也不說那是哪一張
-    if (b.card !== undefined && String(b.card) !== String(card.card.id)) throw refuse("ROOM_UNAVAILABLE");
+    if (b.card !== undefined && !(String(b.card) === String(card.card.id || "") || (card.sourceRoleId && b.card === card.sourceRoleId))) throw refuse("ROOM_UNAVAILABLE");
     const made = await room.enter(code, card.version, person, join);
     if (!made.ok) throw failed(made);
     if (!inside) await attend(c, member, person, room, code, card.card);
