@@ -190,7 +190,7 @@ import { serveGameRelay } from "./game-relay";
 import { componentPreview, gameRoutes, usedGameComponents } from "./game-routes";
 import { README_MEDIA_PATH } from "./game-readme-media";
 import { gameSourceRoutes } from "./game-source-routes";
-import { EVENT_API, FEATURES, GAME_API, ROOM_API, ROOM_INVITE_PATH, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
+import { EVENT_API, FEATURES, GAME_API, ROOM_API, ROOM_INVITE_PATH, canReportRoomWhileGateOff, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
 import { gameSubmissionNotice, pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
 import { checkedSave, parseSaveCondition, parseSaveRev, putSave, removeSave, sandboxSources, saveSnapshot, SAVE_MAX_VALUE_BYTES } from "./saves";
@@ -413,8 +413,10 @@ app.use("/v1/*", async (c, next) => {
   const path = c.req.path;
   const gated = GAME_API.test(path) ? "games" : EVENT_API.test(path) ? "events" : ROOM_API.test(path) ? "rooms" : null;
   if (gated && !(await featureOn(c, gated))) {
-    // 讀取跟撤下的介面一樣（下面 app.get("*") 的那份）；其他方法跟沒有這條路一樣
-    return c.req.method === "GET" || c.req.method === "HEAD" ? c.json({ error: "not_found" }, 404, { "Cache-Control": "private, no-store" }) : c.notFound();
+    if (gated !== "rooms" || !(await canReportRoomWhileGateOff(c))) {
+      // 讀取跟撤下的介面一樣（下面 app.get("*") 的那份）；其他方法跟沒有這條路一樣
+      return c.req.method === "GET" || c.req.method === "HEAD" ? c.json({ error: "not_found" }, 404, { "Cache-Control": "private, no-store" }) : c.notFound();
+    }
   }
   await next();
   if (path.startsWith("/v1/review/") || !(c.res.headers.get("Content-Type") ?? "").includes("application/json")) return;

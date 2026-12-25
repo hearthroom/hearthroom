@@ -468,11 +468,39 @@ describe("我的投訴", () => {
     replies["GET /me/room-reports"] = { body: { items: [{ id: "r", reason: "abuse", createdAt: 1_766_664_840_000, closedAt: null, result: null, cardName: "狼人殺" }], hasNext: false } };
     replies["GET /me/recent-rooms"] = { body: { items: [{ roomCode: "K7WM2QHX4T", cardName: "狼人殺", joinedAt: 1, endedAt: 2, reportUntil: 1_766_750_000_000, peers: [{ reportTarget: "rpt_x", nickname: "米糰", avatarUrl: "" }] }] } };
   });
-  it("總開關關著：不出現也不打 API", async () => {
+  it("總開關關著且非成員（兩邊都 404）：整塊不出現，也不出現錯誤訊息", async () => {
     setRoomsForTest(false);
+    replies["GET /me/room-reports"] = { status: 404, body: { error: "not_found" } };
+    replies["GET /me/recent-rooms"] = { status: 404, body: { error: "not_found" } };
     await mount(MyCardReports);
     expect(text()).not.toContain("房間裡的檢舉");
-    expect(requests.some((r) => r.path.includes("room"))).toBe(false);
+    expect(byId("recent-open")).toBeNull();
+    expect(document.querySelector(".notice--error")).toBeNull();
+  });
+  it("總開關關著但仍在可檢舉期限內：顯示入口且能離開後再檢舉", async () => {
+    setRoomsForTest(false);
+    replies["GET /me/room-reports"] = { body: { items: [], hasNext: false } };
+    replies["POST /rooms/K7WM2QHX4T/reports"] = { status: 201, body: { stored: true } };
+    await mount(MyCardReports);
+    expect(text()).toContain("房間裡的檢舉");
+    expect(byId("recent-open")).not.toBeNull();
+    await click("recent-open");
+    await click([...document.querySelectorAll<HTMLElement>(".room-row")].find((r) => r.textContent!.includes("米糰"))!);
+    await pick("spam");
+    await click("report-send");
+    const sent = requests.find((r) => r.method === "POST")!.body;
+    expect(sent).toMatchObject({ reportTarget: "rpt_x", reason: "spam" });
+    expect(sent.targetMemberId).toBeUndefined();
+  });
+  it("總開關關著且房間已過期、但有檢舉紀錄：顯示結果，不顯示離開後再檢舉，無錯誤訊息", async () => {
+    setRoomsForTest(false);
+    replies["GET /me/room-reports"] = { body: { items: [{ id: "r2", reason: "abuse", createdAt: 1_766_664_840_000, closedAt: 1_766_665_000_000, result: "upheld", cardName: "狼人殺" }], hasNext: false } };
+    replies["GET /me/recent-rooms"] = { status: 404, body: { error: "not_found" } };
+    await mount(MyCardReports);
+    expect(text()).toContain("房間裡的檢舉");
+    expect(text()).toContain("狼人殺");
+    expect(byId("recent-open")).toBeNull();
+    expect(document.querySelector(".notice--error")).toBeNull();
   });
   it("離開後挑房間、挑人再檢舉，送的是那間房的代號", async () => {
     setRoomsForTest(true);
