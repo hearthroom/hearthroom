@@ -23813,6 +23813,13 @@
               "type": "string"
             },
             "description": "Suggested next MCP tool names; informational."
+          },
+          "modelNotices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CardModelNotice"
+            },
+            "description": "Optional; present only after a successful save when the card names models that have left the catalog. The save is stored either way, and the card's model values are not changed."
           }
         }
       },
@@ -23970,6 +23977,13 @@
           "nextRecommendedTool": {
             "type": "string",
             "description": "Always `validate_role`."
+          },
+          "modelNotices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CardModelNotice"
+            },
+            "description": "Optional; present only after a successful save when the card names models that have left the catalog. The save is stored either way, and the card's model values are not changed."
           }
         }
       },
@@ -25718,6 +25732,13 @@
               }
             ],
             "description": "Worldbook summary, or null when no worldbook section was sent."
+          },
+          "modelNotices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/CardModelNotice"
+            },
+            "description": "Optional; present only after a successful save when the card names models that have left the catalog. The save is stored either way, and the card's model values are not changed."
           }
         }
       },
@@ -33525,6 +33546,66 @@
               "$ref": "#/components/schemas/ConversationImportJob"
             },
             "description": "Caller's recent conversation import jobs."
+          }
+        }
+      },
+      "CardModelNotice": {
+        "type": "object",
+        "required": [
+          "retired",
+          "notFound",
+          "outcome"
+        ],
+        "description": "Models the saved card names that have left the catalog, and what happens now for a player who opens the card for the first time and has not chosen a model. People already playing may keep the model they had.",
+        "properties": {
+          "contextId": {
+            "type": "string",
+            "description": "The card context this notice is about. Absent for the main chat."
+          },
+          "contextName": {
+            "type": "string",
+            "description": "The context's name. Absent for the main chat."
+          },
+          "retired": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Listed values whose model is withdrawn."
+          },
+          "notFound": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Listed values the catalog does not have: withdrawn, or misspelled."
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "model",
+              "player_default",
+              "main_chat",
+              "unavailable"
+            ],
+            "description": "`model`: runs on `next`. `player_default`: the player's default model, or the platform's when none is set. `main_chat`: the context follows the main chat's model. `unavailable`: the context has no model it can run on until its model is changed or removed."
+          },
+          "next": {
+            "type": "object",
+            "required": [
+              "modelId",
+              "name"
+            ],
+            "description": "Present when `outcome` is `model`.",
+            "properties": {
+              "modelId": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string",
+                "description": "Name in the request's `language`, else the default name."
+              }
+            }
           }
         }
       }
