@@ -144,6 +144,8 @@ const pages: RouteRecordRaw[] = [
   { path: "download", component: () => import("./pages/DownloadPage.vue") },
   { path: "guide", component: () => import("./pages/GuidePage.vue") },
   { path: "privacy", component: () => import("./pages/PrivacyPage.vue"), meta: { petAway: true, readingNotice: true } },
+  // 多人房間的 AI 積分說明：由房間面板連過來，不擋登入也不看測試分組
+  { path: "room-credits", component: () => import("./pages/RoomCreditsPage.vue"), meta: { petAway: true, readingNotice: true } },
   { path: "updates", component: () => import("./pages/UpdatesPage.vue") },
   // 官方部落格：/blog 全部、/blog/<欄目>、/blog/<欄目>/<文章>。/blog/p/<id> 是短網址，問到正式網址就換過去，問不到是 404。
   // 分組頁 /blog/g/<分組>：放在 blog/:column? 前面，不然 g 會被當成欄目

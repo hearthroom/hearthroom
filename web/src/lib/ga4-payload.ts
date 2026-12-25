@@ -34,7 +34,7 @@ function route(url: URL): { path: string; type: string } | null {
     "/me/badges": "me", "/me/community": "me", "/me/notifications": "me", "/me/referral": "me",
     "/create": "editor", "/wallet": "wallet", "/checkin": "checkin", "/go/plan": "plan", "/go/topup": "wallet",
     "/resources": "resources", "/settings": "settings", "/developers": "developers", "/download": "download",
-    "/guide": "guide", "/components": "components", "/about": "about", "/privacy": "privacy", "/updates": "updates", "/campaigns": "campaign", "/login": "login", "/auth/callback": "login",
+    "/guide": "guide", "/components": "components", "/about": "about", "/privacy": "privacy", "/room-credits": "room_credits", "/updates": "updates", "/campaigns": "campaign", "/login": "login", "/auth/callback": "login",
   };
   return fixed[bare] ? { path: prefix + bare, type: fixed[bare] } : { path: "/404", type: "404" };
 }

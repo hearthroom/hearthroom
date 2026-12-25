@@ -15,6 +15,7 @@
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useSession } from "@/lib/session";
+import { mainSiteLinks } from "@/lib/site";
 import { topUpUrl } from "@/lib/topup";
 import { dateTime, whole } from "@/lib/format";
 import { stopFunding, useRoomFunding, type FundingEvent } from "@/lib/room-funding";
@@ -33,7 +34,7 @@ import RoomRow from "./RoomRow.vue";
 import RoomSpending from "./RoomSpending.vue";
 
 const props = defineProps<{ host: RoomPanelHost; /** 封鎖名單的網址；卡片子網域沒有站內路由時由宿主給完整網址。 */ blocksHref?: string }>();
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { lp } = useLocalePath();
 const session = useSession();
 const ready = useRoomsMessages();
@@ -42,7 +43,7 @@ type Person = Pick<RoomPanelMember, "id" | "name" | "avatarUrl">;
 interface RoomRef { code: string; cardName: string }
 type View =
   | { name: "restricted"; until: number }
-  | { name: "invite" | "members" | "end" | "payment" | "about" }
+  | { name: "invite" | "members" | "end" | "payment" }
   /** 有 limit 就是改上限。 */
   | { name: "pay"; roomId: string; limit?: number | null }
   | { name: "spending"; roomId: string; total: number }
@@ -65,6 +66,9 @@ const error = ref("");
 const reportTitle = ref("");
 const payTitle = ref("");
 const blocksUrl = computed(() => props.blocksHref ?? lp("/settings/content#blocked"));
+
+/** 說明頁在主站；卡片 App 網域沒有這一頁。 */
+const aboutUrl = computed(() => { const site = mainSiteLinks({ locale: locale.value, lp }); return site.origin + site.lp("/room-credits"); });
 
 // ---- 面板的進出 ----
 const body = ref<HTMLElement | null>(null);
@@ -215,7 +219,7 @@ const offer = computed(() => canPay.value && (funding.dropped.value || money.val
 const offerHidden = ref(false);
 // 請人接著付只說一次：收起過、或已經有人接過，這間房就不再出現；之後從成員面板付
 watch([() => state.value?.funding?.roomId, offer], ([id, on], [was, before]) => { if (id !== was) offerHidden.value = false; else if (before && !on) offerHidden.value = true; });
-/** 自己支付、但暫停了：積分不夠或上限不夠。收起只收這一次，換了上限還是不夠會再說。 */
+/** 自己支付、但暫停了：積分不夠或上限不夠。收起只收這一次，換了上限還是不夠會再說；原因在「AI 積分」面板也看得到。 */
 const pause = computed(() => { const m = money.value?.mine; return payer.value?.isSelf && m?.status === "paused" && m.pauseReason ? `${m.pauseReason} ${m.paymentId}` : ""; });
 const pauseHidden = ref("");
 watch(pause, (now) => { if (!now) pauseHidden.value = ""; });
@@ -277,7 +281,6 @@ const title = computed(() => {
     case "restricted": return t("rooms.restricted.title");
     case "pay": return payTitle.value;
     case "payment": return t("rooms.pay.method");
-    case "about": return t("rooms.pay.about");
     case "spending": return t("rooms.spending.title");
     case "invite": return t("rooms.invite.title");
     case "members": return t("rooms.members.title");
@@ -304,18 +307,20 @@ const title = computed(() => {
       </section>
     </Teleport>
 
+    <!-- 放在上面：遊戲照常進行，卡片的輸入框與按鈕多半在下方，不能蓋住 -->
     <Teleport v-if="payBar" to="body">
-      <section class="room-paused room-bar" role="status" :data-testid="`room-pay-${payBar}`">
+      <section class="room-bar" role="status" :data-testid="`room-pay-${payBar}`">
         <div class="room-bar__text">
           <strong>{{ $t("rooms.pay.aiPaused") }}</strong>
           <p>{{ $t(payBar === "credits" ? "rooms.pay.creditsShort" : payBar === "limit" ? "rooms.pay.limitShort" : "rooms.pay.dropped") }}</p>
         </div>
         <div class="room-bar__actions">
-          <button v-if="payBar === 'credits'" type="button" class="btn" :disabled="busy" data-testid="room-pay-stop" @click="stopPaying">{{ $t("rooms.pay.stop") }}</button>
-          <button v-else type="button" class="btn" @click="payBar === 'limit' ? pauseHidden = pause : offerHidden = true">{{ $t("rooms.pay.close") }}</button>
           <a v-if="payBar === 'credits'" class="btn btn--primary" :href="topUpUrl()" target="_blank" rel="noopener" data-testid="room-pay-main">{{ $t("rooms.pay.topUp") }}</a>
           <button v-else type="button" class="btn btn--primary" data-testid="room-pay-main" @click="payBar === 'limit' ? setLimit([]) : open('payment')">{{ $t(payBar === "limit" ? "rooms.pay.adjust" : "rooms.pay.title") }}</button>
         </div>
+        <button type="button" class="btn btn--icon btn--ghost room-bar__close" :aria-label="$t('dialog.close')" data-testid="room-pay-close" @click="payBar === 'dropped' ? offerHidden = true : pauseHidden = pause">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
+        </button>
       </section>
     </Teleport>
 
@@ -388,13 +393,10 @@ const title = computed(() => {
 
         <!-- 改完上限回到上一張，看得到新的上限 -->
         <RoomPay
-          v-else-if="view.name === 'pay'" :key="view.roomId" v-model:title="payTitle" :room-id="view.roomId" :limit="view.limit"
+          v-else-if="view.name === 'pay'" :key="view.roomId" v-model:title="payTitle" :room-id="view.roomId" :limit="view.limit" :about-href="aboutUrl"
           @close="back" @done="(now) => { stack[stack.length - 2]?.name === 'payment' ? back() : closeAll(); funding.apply(now); }" @gone="closeAll(); funding.refresh()"
         />
-        <RoomPayment v-else-if="view.name === 'payment' && money?.mine" :mine="money.mine" :busy="busy" @stop="stopPaying" @limit="setLimit(stack)" @about="push({ name: 'about' })" />
-        <ul v-else-if="view.name === 'about'" class="room-panel__about" data-testid="pay-about">
-          <li v-for="n in 4" :key="n">{{ $t(`rooms.pay.about${n}`) }}</li>
-        </ul>
+        <RoomPayment v-else-if="view.name === 'payment' && money?.mine" :mine="money.mine" :busy="busy" @stop="stopPaying" @limit="setLimit(stack)" :about-href="aboutUrl" />
         <RoomSpending v-else-if="view.name === 'spending'" :key="view.roomId" :room-id="view.roomId" :total="view.total" />
 
         <RoomReport
@@ -408,7 +410,7 @@ const title = computed(() => {
     </PresetSheet>
 
     <Teleport to="body">
-      <ActionToast v-if="toast" class="room-toast" :class="{ 'room-toast--top': payBar || paused }" :message="toast.message" :action-label="toast.label" :busy="busy" @action="toast.act?.()" @dismiss="toast = null" />
+      <ActionToast v-if="toast" class="room-toast" :class="{ 'room-toast--top': paused || (!payBar && closing === null) }" :message="toast.message" :action-label="toast.label" :busy="busy" @action="toast.act?.()" @dismiss="toast = null" />
     </Teleport>
   </template>
 </template>
@@ -418,7 +420,6 @@ const title = computed(() => {
 .room-panel :deep(p) { margin: 0; }
 .room-panel__rows { display: grid; margin: 0 calc(-1 * var(--s-2)); }
 .room-panel__host { padding-top: var(--s-2); border-top: 1px solid var(--line); }
-.room-panel__about { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.6; color: var(--text-2); }
 .room-panel:focus { outline: none; }
 /* 長的清單還能往下捲時，底部淡出，不把最後一列攔腰切斷；捲到底時落在面板的留白裡，看不見 */
 .room-panel:is([data-view="members"], [data-view="spending"]) { display: flex; flex-direction: column; padding-bottom: 12px; }
@@ -444,19 +445,25 @@ const title = computed(() => {
 /* 停住的橫條與失敗提示都壓過安裝提示（z-index 95），不然看不到，「再試一次」也按不到。
    提示一句話加一顆按鈕，不讓它縮成半個螢幕寬 */
 .room-toast { width: max-content; z-index: 97; }
-/* 下方已經有橫條時換到上面，不蓋住它的字與按鈕 */
+/* 提示自己冒出來，平常放在上面，不蓋住卡片下方的輸入框；上面已經有橫條時才放下面 */
 .room-toast--top { bottom: auto; top: calc(72px + env(safe-area-inset-top)); }
-.room-paused {
+.room-paused, .room-bar {
   position: fixed; z-index: 96; left: 50%; bottom: calc(var(--s-3) + env(safe-area-inset-bottom)); transform: translateX(-50%);
   width: min(560px, calc(100vw - 2 * var(--s-3))); padding: var(--s-3) var(--s-4);
   background: var(--surface); color: var(--text); border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--line), var(--shadow-md);
 }
-.room-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
-.room-bar__text { flex: 1 1 14em; min-width: 0; }
-.room-bar__actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-inline-start: auto; }
+.room-bar { bottom: auto; top: calc(60px + env(safe-area-inset-top)); display: grid; grid-template-columns: 1fr auto; align-items: center; gap: var(--s-2); padding: var(--s-2) var(--s-2) var(--s-3) var(--s-4); }
+.room-bar__text { min-width: 0; }
+.room-bar__close { grid-column: 2; grid-row: 1; align-self: start; width: var(--h-lg); height: var(--h-lg); }
+.room-bar__actions { grid-column: 1 / -1; display: flex; justify-content: flex-end; margin-inline-end: var(--s-2); }
+@media (min-width: 560px) {
+  .room-bar { grid-template-columns: 1fr auto auto; padding-block: var(--s-2); }
+  .room-bar__actions { grid-column: 2; grid-row: 1; }
+  .room-bar__close { grid-column: 3; align-self: center; }
+}
 .room-panel :deep(.room-sum) { display: grid; margin: 0; }
 .room-panel :deep(.room-sum div) { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-4); min-height: 32px; font-size: 14px; }
 .room-panel :deep(.room-sum dt) { color: var(--text-2); }
 .room-panel :deep(.room-sum dd) { margin: 0; font-weight: 500; text-align: end; font-variant-numeric: tabular-nums; }
-.room-paused p { margin: 2px 0 0; font-size: 14px; line-height: 1.5; color: var(--text-2); }
+.room-paused p, .room-bar p { margin: 2px 0 0; font-size: 14px; line-height: 1.5; color: var(--text-2); }
 </style>

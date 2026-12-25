@@ -10,7 +10,7 @@ import { FundingError, fundingCode, FUNDING_GONE, startFunding, type FundingStat
 import { useSession } from "@/lib/session";
 import { topUpUrl } from "@/lib/topup";
 
-const props = defineProps<{ roomId: string; /** 有就是改上限（null 是目前沒設），沒有就是開始支付 */ limit?: number | null }>();
+const props = defineProps<{ roomId: string; /** 「積分說明」的網址 */ aboutHref: string; /** 有就是改上限（null 是目前沒設），沒有就是開始支付 */ limit?: number | null }>();
 const title = defineModel<string>("title", { required: true });
 /** done：伺服器收下了。gone：不能由這個人支付（別人先付了、房間沒了），面板收起來重讀狀態。 */
 const emit = defineEmits<{ close: []; done: [state: FundingState]; gone: [] }>();
@@ -80,7 +80,10 @@ const reload = () => { location.reload(); };
       </label>
       <p id="room-pay-limit" class="muted">{{ $t("rooms.pay.limitNote") }}</p>
     </template>
-    <p v-else class="muted">{{ $t("rooms.pay.body") }}</p>
+    <template v-else>
+      <p class="muted">{{ $t("rooms.pay.body") }}</p>
+      <p><a class="link pay__about" :href="aboutHref" target="_blank" rel="noopener" data-testid="pay-about">{{ $t("rooms.pay.about") }}</a></p>
+    </template>
     <p v-if="message === 'failed'" class="notice notice--error" role="alert">{{ $t("rooms.actionFailed") }}</p>
     <div class="modal__actions">
       <button type="submit" class="btn btn--primary" :disabled="sending || creditLimit === undefined" :aria-busy="sending" data-testid="pay-submit">{{ $t(limiting ? "rooms.pay.save" : "rooms.pay.title") }}</button>
@@ -91,5 +94,7 @@ const reload = () => { location.reload(); };
 <style scoped>
 .pay { display: grid; gap: var(--s-3); }
 .pay p { margin: 0; }
+/* 字小，上下多留一截好按，不多佔高度 */
+.pay__about { display: inline-block; margin-block: -10px; padding-block: 10px; font-size: 14px; }
 .pay__limit { display: grid; gap: var(--s-2); font-size: 14px; color: var(--text-2); }
 </style>
