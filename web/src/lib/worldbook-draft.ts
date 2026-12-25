@@ -50,6 +50,46 @@ type WorkingEntry = WorldbookEntryDraft & { [localEntryKey]?: symbol };
  */
 const OPS_PER_REQUEST = 100;
 
+/** 編輯器書名欄位的字數上限（WorldbookEditor.vue #wb-name maxlength="60"；上游上限為 120 runes）。 */
+const WORLDBOOK_NAME_MAX_UNITS = 60;
+
+/**
+ * 替撞名且已綁在其他卡（或查不到綁定狀態）的世界書產生可分辨的新書名（如「原名 (2)」）。
+ * 依 UTF-16 長度貼合 <input maxlength="60">，並按碼點切分避免把 emoji 拆成孤立代理項。
+ */
+function formatSuffixedWorldbookName(base: string, n: number): string {
+  const trimmed = base.trim();
+  if (!trimmed) return "";
+  const suffix = ` (${n})`;
+  const maxBaseUnits = Math.max(0, WORLDBOOK_NAME_MAX_UNITS - suffix.length);
+  let head = "";
+  let units = 0;
+  for (const ch of trimmed) {
+    if (units + ch.length > maxBaseUnits) break;
+    head += ch;
+    units += ch.length;
+  }
+  head = head.trimEnd();
+  return head ? `${head}${suffix}` : suffix.trim();
+}
+
+async function nextAvailableWorldbookName(token: string, base: string, existingName: string): Promise<string> {
+  const queryPrefix = formatSuffixedWorldbookName(base, 99).replace(/ \(99\)$/, "").trim() || base.trim();
+  const existing = await fetchMyWorldbooks(token, queryPrefix).catch(() => []);
+  const taken = new Set<string>([base.trim(), existingName.trim()]);
+  for (const item of existing) {
+    const name = item.name.trim();
+    if (name) taken.add(name);
+  }
+  let n = 2;
+  let candidate = formatSuffixedWorldbookName(base, n);
+  while (taken.has(candidate)) {
+    n += 1;
+    candidate = formatSuffixedWorldbookName(base, n);
+  }
+  return candidate;
+}
+
 export interface StoredWorldbookDraft { name: string; format?: "tavern"; entries: WorldbookEntryDraft[] }
 
 export function useWorldbookDraft(deps: WorldbookDraftDeps) {
@@ -62,6 +102,8 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
     return value.value;
   };
   let loadTarget: { roleId: string } | { bookId: string; name: string } | null = null;
+  // 遞增代次：防止背景中的 importReplacing 查詢回來時蓋掉作者剛切換、建立或新匯入的書。
+  let stateGen = 0;
   async function readBook(token: string, bookId: string, name: string) {
     const entries = await fetchWorldbookEntries(bookId, token);
     const meta = await fetchMyWorldbooks(token).then((mine) => mine.find((b) => b.worldbookId === bookId) ?? null).catch(() => null);
@@ -104,6 +146,7 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
     loadFailed: false,
 
     reset() {
+      stateGen += 1;
       loadTarget = null; book.loading = false; book.loadFailed = false;
       book.id = ""; book.name = ""; book.desc = ""; book.meta = null; book.format = undefined;
       book.otherBoundBooks = [];
@@ -123,6 +166,7 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
     },
     restore(stored: StoredWorldbookDraft | null | undefined) {
       if (!stored?.entries?.length) return;
+      stateGen += 1;
       book.pending = true;
       book.name = stored.name;
       book.format = stored.format;
@@ -130,6 +174,7 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
     },
 
     createDraft() {
+      stateGen += 1;
       book.pending = true;
       book.name = book.name || deps.fallbackName();
       if (!book.entries.length) {
@@ -142,6 +187,7 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
      * 存下去就在原本那本書裡多出一整份重複的條目。
      */
     async pick(bookSummary: WorldbookSummary, token: string) {
+      stateGen += 1;
       const entries = await fetchWorldbookEntries(bookSummary.worldbookId, token);
       book.id = bookSummary.worldbookId;
       book.name = bookSummary.name;
@@ -166,15 +212,45 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
     },
     /**
      * 匯入一本世界書：整本覆蓋，不併入。手上有書就覆蓋手上這本；還沒有書、而作者已經有一本同名的，
-     * 覆蓋那一本——每匯入一次就多一本同名書，作者的書單很快就是一排分不出來的重複（2026-09-27 回報）。
+     * 只有那本沒有綁在任何其他卡上才覆蓋那一本（2026-09-27 防重複書規則）；
+     * 已綁在別張卡、或查不到綁定狀態時，不動那一本，替這張卡建新書並加可分辨字尾。
      * 作者要的是「照檔案來」，幾百條逐條確認不可能，所以不做合併。
      */
     async importReplacing(payload: { name: string; entries: WorldbookEntryDraft[]; format?: "tavern" }, token: string | null) {
+      const gen = ++stateGen;
+      let nextPayload = payload;
       if (!book.id && !book.pending && token) {
-        const same = await findWorldbookByName(token, payload.name || deps.fallbackName()).catch(() => null);
-        if (same) await book.pick(same, token);
+        const wanted = (payload.name || deps.fallbackName()).trim();
+        if (wanted) {
+          let lookupFailed = false;
+          let same: WorldbookSummary | null = null;
+          try {
+            same = await findWorldbookByName(token, wanted);
+          } catch {
+            lookupFailed = true;
+          }
+          if (gen !== stateGen) return;
+          if (lookupFailed) {
+            const fallback = formatSuffixedWorldbookName(wanted, 2);
+            nextPayload = { ...payload, name: fallback === wanted ? formatSuffixedWorldbookName(wanted, 3) : fallback };
+          } else if (same) {
+            const knownBindings = typeof same.usedByCards === "number" && Number.isFinite(same.usedByCards) && same.usedByCards >= 0
+              ? same.usedByCards
+              : null;
+            const ownBinding = book.boundId === same.worldbookId || book.otherBoundBooks.some((b) => b.id === same.worldbookId) ? 1 : 0;
+            if (knownBindings !== null && knownBindings <= ownBinding) {
+              const pickGen = stateGen + 1;
+              await book.pick(same, token);
+              if (pickGen !== stateGen) return;
+            } else {
+              const uniqueName = await nextAvailableWorldbookName(token, wanted, same.name);
+              if (gen !== stateGen) return;
+              nextPayload = { ...payload, name: uniqueName };
+            }
+          }
+        }
       }
-      book.imported(payload);
+      book.imported(nextPayload);
     },
     /** 從酒館世界書檔匯入的條目，取代手上的條目。還沒綁書就先把書建起來，名字用檔裡的、沒有就用預設名。 */
     imported(payload: { name: string; entries: WorldbookEntryDraft[]; format?: "tavern" }) {
@@ -192,6 +268,7 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
      * 那是作者最近一次選的（清單照綁定時間排）。
      */
     async loadBound(token: string, roleId: string) {
+      stateGen += 1;
       loadTarget = { roleId };
       book.loading = true; book.loadFailed = false;
       try {
@@ -216,6 +293,7 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
     },
     /** 用 id 讀一本。條目未知時保留上次基準並禁止保存；元資訊未知只鎖書名。 */
     async load(token: string, bookId: string, name = "") {
+      stateGen += 1;
       loadTarget = { bookId, name };
       book.loading = true; book.loadFailed = false;
       try {

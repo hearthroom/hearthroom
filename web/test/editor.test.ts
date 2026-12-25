@@ -58,7 +58,7 @@ const api = vi.hoisted(() => ({
   patchWorldbookDocument: vi.fn(async () => ({})),
   reorderWorldbookEntries: vi.fn(async () => {}),
   unbindWorldbook: vi.fn(async () => {}),
-  findWorldbookByName: vi.fn(async (): Promise<{ worldbookId: string; name: string; description: string; entryCount: number } | null> => null),
+  findWorldbookByName: vi.fn(async (): Promise<{ worldbookId: string; name: string; description: string; entryCount: number; usedByCards?: number } | null> => null),
   deleteWorldbook: vi.fn(async () => {}),
   fetchWorldbookEntries: vi.fn(async (_id?:string, _token?:string) => [
     { entryId: "e1", name: "黑麥鎮", content: "北境小鎮。", keywords: ["黑麥鎮"], secondaryKeywords: [], isEnabled: true, isConstant: true, category: "location" },
@@ -1455,17 +1455,19 @@ describe("匯入酒館卡 → 建立 → 編輯", () => {
     byText("世界書").click();
     await flush();
     api.patchWorldbookDocument.mockClear();
+    api.findWorldbookByName.mockClear();
     const info = { entries: { "0": { key: ["eldoria"], content: "A forest.", comment: "eldoria" } } };
     await pickFile($('[data-section="worldbook"] input[type=file]'), new File([JSON.stringify(info)], "eldoria.json"));
     await submit();
+    expect(api.findWorldbookByName).not.toHaveBeenCalled();
     const [id, doc] = api.patchWorldbookDocument.mock.calls[0] as unknown as [string, { entries: { op: string; entryId?: string }[] }];
     expect(id).toBe("wb-bound");
     expect(doc.entries.map((e) => e.op + (e.entryId ?? ""))).toEqual(["deletee1", "deletee2", "create"]);
     expect(api.createWorldbook).not.toHaveBeenCalled();
   });
 
-  it("世界書檔匯入：作者已經有同名的一本就覆蓋那一本，不再多建一本", async () => {
-    api.findWorldbookByName.mockResolvedValueOnce({ worldbookId: "wb9", name: "Eldoria", description: "", entryCount: 2 });
+  it("世界書檔匯入：同名書沒有綁其他卡就覆蓋那一本，不再多建一本", async () => {
+    api.findWorldbookByName.mockResolvedValueOnce({ worldbookId: "wb9", name: "Eldoria", description: "", entryCount: 2, usedByCards: 0 });
     await mount("/create");
     await type($("#f-name"), "測試");
     byText("世界書").click();
@@ -1480,6 +1482,40 @@ describe("匯入酒館卡 → 建立 → 編輯", () => {
     expect(id).toBe("wb9");
     expect(doc.entries.map((e) => e.op)).toEqual(["delete", "delete", "create"]);
     expect(doc.binding).toEqual({ roleId: "r1" });
+  });
+
+  it("世界書檔匯入：同名書已綁在別張卡上時不動它，直接以新書名建新書且不彈窗", async () => {
+    api.findWorldbookByName.mockResolvedValueOnce({ worldbookId: "wb9", name: "Eldoria", description: "", entryCount: 2, usedByCards: 1 });
+    await mount("/create");
+    await type($("#f-name"), "測試");
+    byText("世界書").click();
+    await flush();
+    const info = { name: "Eldoria", entries: { "0": { key: ["eldoria"], content: "A forest.", comment: "eldoria" } } };
+    await pickFile($('[data-section="worldbook"] input[type=file]'), new File([JSON.stringify(info)], "eldoria.json"));
+    await flush();
+    expect($<HTMLInputElement>("#wb-name").value).toBe("Eldoria (2)");
+    expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+    await submit();
+    expect(api.createWorldbook).toHaveBeenCalledWith({ name: "Eldoria (2)", language: "zh-Hant" }, "tok");
+    const [id, doc] = api.patchWorldbookDocument.mock.calls[0] as unknown as [string, { entries: { op: string }[]; binding?: unknown }];
+    expect(id).toBe("wb1");
+    expect(doc.entries.map((e) => e.op)).toEqual(["create"]);
+    expect(doc.binding).toEqual({ roleId: "r1" });
+  });
+
+  it("世界書檔匯入：查不到同名書綁定狀態時當成有綁，建新書不覆蓋", async () => {
+    api.findWorldbookByName.mockRejectedValueOnce(new Error("unavailable"));
+    await mount("/create");
+    await type($("#f-name"), "測試");
+    byText("世界書").click();
+    await flush();
+    const info = { name: "Eldoria", entries: { "0": { key: ["eldoria"], content: "A forest.", comment: "eldoria" } } };
+    await pickFile($('[data-section="worldbook"] input[type=file]'), new File([JSON.stringify(info)], "eldoria.json"));
+    await flush();
+    expect($<HTMLInputElement>("#wb-name").value).toBe("Eldoria (2)");
+    await submit();
+    expect(api.createWorldbook).toHaveBeenCalledWith({ name: "Eldoria (2)", language: "zh-Hant" }, "tok");
+    expect(api.patchWorldbookDocument).not.toHaveBeenCalledWith("wb9", expect.anything(), expect.anything());
   });
 
   it("書名不重複：建新書撞到自己另一本的名字就不建，告訴作者怎麼辦", async () => {
