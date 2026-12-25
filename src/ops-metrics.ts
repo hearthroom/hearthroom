@@ -175,7 +175,7 @@ const METRICS = {
   },
   review_play: {name:'hearthroom_review_play_checks_total',help:'Fresh issuer review playback authorization checks.',label:'operation',operations:['admission'],outcomes:['allow','denied','unavailable']},
   room_review: {name:'hearthroom_room_review_total',help:'Scheduled review of active rooms: rooms told to close, suspended accounts removed, text rules delivered.',label:'operation',operations:['cards','accounts','text'],outcomes:['acted','error']},
-  room_card_version: {name:'hearthroom_room_card_version_total',help:'Room card version capture, deduplicated snapshot reuse, member proxy reads, and snapshot cleanup outcomes.',label:'operation',operations:['capture','read','release','sweep'],outcomes:['created','reused','too_large','allowed','denied','unavailable','deleted','retained','error']},
+  room_card_version: {name:'hearthroom_room_card_version_total',help:'Room card version capture, deduplicated snapshot reuse, member proxy reads, DLC list availability, and snapshot cleanup outcomes.',label:'operation',operations:['capture','read','release','sweep','dlc_list'],outcomes:['created','reused','too_large','allowed','denied','unavailable','not_found','deleted','retained','error']},
   enforcement_notice: {name:'hearthroom_enforcement_notices_total',help:'Upstream account notices (account action, appeal result) dropped into member notifications; dry_run is the language lookup.',label:'operation',operations:['notice','result','dry_run'],outcomes:['delivered','duplicate','no_member','dry_run','denied','invalid','error']},
   card_update: {
     name:'hearthroom_card_update_notifications_total',

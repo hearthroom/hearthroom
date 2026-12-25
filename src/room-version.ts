@@ -852,8 +852,8 @@ async function fetchRoomCardBundle(
         headers: serverUpstreamHeaders(env, dlcUrl, { authorization: hostAuthorization }),
         redirect: "manual",
         signal: AbortSignal.timeout(10_000),
-      })
-      : Promise.resolve(null),
+      }).catch(() => null)
+      : Promise.resolve(undefined),
   ]);
 
   const cancelExtras = async () => {
@@ -939,9 +939,7 @@ async function fetchRoomCardBundle(
 
   let activeSelection: RawSelectionItem[] = [];
   if (selectionRes) {
-    if (selectionRes.status === 404) {
-      await selectionRes.body?.cancel().catch(() => {});
-    } else if (selectionRes.ok) {
+    if (selectionRes.ok) {
       try {
         activeSelection = extractActiveSelectionItems(JSON.parse(await readBoundedText(selectionRes, ROOM_SNAPSHOT_MAX_BYTES)));
       } catch (err) {
@@ -957,19 +955,29 @@ async function fetchRoomCardBundle(
   }
 
   let dlcItems: RoomWorkshopDlcItem[] = [];
-  if (dlcRes) {
+  if (dlcRes === null) {
+    await bumpOp(env.DB, "room_card_version", "dlc_list", "error");
+    throw new HttpError(503, "room_snapshot_unavailable");
+  } else if (dlcRes) {
     if (dlcRes.status === 404) {
       await dlcRes.body?.cancel().catch(() => {});
+      // Provider 關著 HARBOR_WORKSHOP_DLC_CONTROL 時 /workshop/dlc 固定回 404；照樣開房，
+      // 房主實際有開擴充時記一筆低基數計數（不含任何卡片／角色／房間編號）。
+      if (activeSelection.length > 0) {
+        await bumpOp(env.DB, "room_card_version", "dlc_list", "not_found");
+      }
     } else if (dlcRes.ok) {
       try {
         const parsed = JSON.parse(await readBoundedText(dlcRes, ROOM_SNAPSHOT_MAX_BYTES)) as { items?: unknown };
         dlcItems = sanitizeDlcItems(parsed?.items);
       } catch (err) {
+        await bumpOp(env.DB, "room_card_version", "dlc_list", "error");
         if (err instanceof HttpError) throw err;
         throw new HttpError(503, "room_snapshot_unavailable");
       }
     } else {
       await dlcRes.body?.cancel().catch(() => {});
+      await bumpOp(env.DB, "room_card_version", "dlc_list", "error");
       throw new HttpError(503, "room_snapshot_unavailable");
     }
   }

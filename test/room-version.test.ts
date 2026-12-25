@@ -113,6 +113,10 @@ interface MockProviderState {
   selectionsByAuth: Map<string, string[]>;
   /** 驗證用：模擬上游誤回房主個人欄位時，快照白名單仍須濾掉 */
   injectExtraPersonalOnServe?: boolean;
+  /** 模擬 /open/v1/workshop/dlc 行為（404=DLC_CONTROL 關著、500/network=故障） */
+  dlcResponseMode?: "ok" | "404" | "500" | "network_error";
+  /** 模擬 /open/v1/workshop/selection 故障（404 也不得默默當沒擴充開房） */
+  selectionResponseMode?: "ok" | "404" | "500";
 }
 
 async function sha256Text(text: string): Promise<string> {
@@ -214,6 +218,12 @@ function installProviderMock(sourceRoleId: string, workId: string, state: MockPr
     }
 
     if (url.pathname === "/open/v1/workshop/selection") {
+      if (state.selectionResponseMode === "404") {
+        return new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "Content-Type": "application/json" } });
+      }
+      if (state.selectionResponseMode === "500") {
+        return new Response(JSON.stringify({ error: "internal" }), { status: 500, headers: { "Content-Type": "application/json" } });
+      }
       const auth = req.headers.get("Authorization") ?? "";
       const activeIds = state.selectionsByAuth.get(auth) ?? [];
       const items = activeIds
@@ -237,6 +247,15 @@ function installProviderMock(sourceRoleId: string, workId: string, state: MockPr
     }
 
     if (url.pathname === "/open/v1/workshop/dlc") {
+      if (state.dlcResponseMode === "network_error") {
+        throw new TypeError("simulated network timeout");
+      }
+      if (state.dlcResponseMode === "404") {
+        return new Response(JSON.stringify({ error: "not_found" }), { status: 404, headers: { "Content-Type": "application/json" } });
+      }
+      if (state.dlcResponseMode === "500") {
+        return new Response(JSON.stringify({ error: "internal" }), { status: 500, headers: { "Content-Type": "application/json" } });
+      }
       const auth = req.headers.get("Authorization") ?? "";
       const activeIds = new Set(state.selectionsByAuth.get(auth) ?? []);
       const items = [...state.workshops.values()]
@@ -768,6 +787,75 @@ describe("multiplayer room card version & host extension snapshot", () => {
     });
     expect(rNext.pinnedExtensions).toHaveLength(2);
     expect(rNext.snapshotHash).not.toBe(r1.snapshotHash);
+
+    // DLC control OFF (/workshop/dlc 404): room still opens with full extensions and bumps low-cardinality dlc_list/not_found metric
+    state.dlcResponseMode = "404";
+    const rDlcOff = await captureRoomCardVersion(e, {
+      roomId: "rid_ext_dlc_off_1",
+      cardRef: String(card.id),
+      viewerAllowAdult: true,
+      viewerCountryRegion: "TW",
+      hostAuthorization: "Bearer alice",
+      now: now + 6_000,
+    });
+    expect(rDlcOff.pinnedExtensions).toHaveLength(2);
+    const mAfter404 = await opsMetrics(env.DB);
+    expect(mAfter404).toContain('hearthroom_room_card_version_total{operation="dlc_list",outcome="not_found"} 1');
+
+    // DLC control OFF on a card with 0 extensions: room opens cleanly without incrementing dlc_list/not_found
+    state.selectionsByAuth.set("Bearer empty_host", []);
+    const rDlcOffEmpty = await captureRoomCardVersion(e, {
+      roomId: "rid_ext_dlc_off_empty",
+      cardRef: String(card.id),
+      viewerAllowAdult: true,
+      viewerCountryRegion: "TW",
+      hostAuthorization: "Bearer empty_host",
+      now: now + 7_000,
+    });
+    expect(rDlcOffEmpty.pinnedExtensions).toHaveLength(0);
+    const mAfterEmpty404 = await opsMetrics(env.DB);
+    expect(mAfterEmpty404).toContain('hearthroom_room_card_version_total{operation="dlc_list",outcome="not_found"} 1');
+
+    // /workshop/dlc 500 or network timeout: fails room open with 503 and bumps dlc_list/error
+    state.dlcResponseMode = "500";
+    await expect(
+      captureRoomCardVersion(e, {
+        roomId: "rid_ext_dlc_500",
+        cardRef: String(card.id),
+        viewerAllowAdult: true,
+        viewerCountryRegion: "TW",
+        hostAuthorization: "Bearer alice",
+        now: now + 8_000,
+      }),
+    ).rejects.toMatchObject({ status: 503, message: "room_snapshot_unavailable" });
+    state.dlcResponseMode = "network_error";
+    await expect(
+      captureRoomCardVersion(e, {
+        roomId: "rid_ext_dlc_net",
+        cardRef: String(card.id),
+        viewerAllowAdult: true,
+        viewerCountryRegion: "TW",
+        hostAuthorization: "Bearer alice",
+        now: now + 9_000,
+      }),
+    ).rejects.toMatchObject({ status: 503, message: "room_snapshot_unavailable" });
+    const mAfterErr = await opsMetrics(env.DB);
+    expect(mAfterErr).toContain('hearthroom_room_card_version_total{operation="dlc_list",outcome="error"} 2');
+    state.dlcResponseMode = "ok";
+
+    // /workshop/selection 404 must NEVER silently open without host extensions
+    state.selectionResponseMode = "404";
+    await expect(
+      captureRoomCardVersion(e, {
+        roomId: "rid_ext_sel_404",
+        cardRef: String(card.id),
+        viewerAllowAdult: true,
+        viewerCountryRegion: "TW",
+        hostAuthorization: "Bearer alice",
+        now: now + 10_000,
+      }),
+    ).rejects.toMatchObject({ status: 503, message: "room_snapshot_unavailable" });
+    state.selectionResponseMode = "ok";
   }, T);
 
   it("enforces Boundary ① (per-extension rating & region check naming unusable extension) and Boundary ② (safety revocation blocks whole room)", async () => {
