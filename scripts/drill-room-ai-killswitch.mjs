@@ -139,7 +139,8 @@ export async function runDrill(opts, deps) {
     const midway = host.running(long.step);
 
     const probes = [];
-    while (now() - offAt <= WATCH_MS) {
+    // 最後一次要在看滿之後才叫
+    while (!probes.length || probes.at(-1).sentAt - offAt < WATCH_MS) {
       host.touch();
       const probe = await ask();
       probes.push(probe);
@@ -180,7 +181,10 @@ export async function runDrill(opts, deps) {
     let money = null;
     // 寫完到入帳有一點時間差；少了就等，多了不等
     for (let i = 0; i < SETTLE_TRIES; i += 1) {
-      const { items, total } = await deps.spending(host.roomId);
+      let spent;
+      // 房間結束的消息要先送到計費伺服器，花費才看得到
+      try { spent = await deps.spending(host.roomId); } catch (e) { money = { verdict: "INCONCLUSIVE", detail: `讀不到花費：${e.message}` }; await sleep(PROBE_MS); continue; }
+      const { items, total } = spent;
       const rows = await deps.ledger(ledgerTop);
       const top = rows.findIndex((l) => l.id === ledgerTop);
       const ledger = (top < 0 ? rows : rows.slice(0, top)).filter((l) => l.roomPayment);
@@ -216,6 +220,8 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 export async function connectRoom({ url, ticket, label, Socket = WebSocket }) {
   const ws = new Socket(url, ["room.v1", ticket]);
   const frames = [], waiting = new Set();
+  // 重連後不能跟上次的重複：房間會當成已經送過的那則
+  const mine = crypto.randomUUID().slice(0, 8);
   let lead = { id: null, term: 0 }, running = [], n = 0, closed = false;
   ws.addEventListener("message", ({ data }) => {
     if (typeof data !== "string" || data === "pong") return;
@@ -251,7 +257,7 @@ export async function connectRoom({ url, ticket, label, Socket = WebSocket }) {
     async payable() { this.roomId = (await until((f) => f.t === "pay", "付款資料")).roomId; },
     async leading() { if (lead.id !== info.self) await until((f) => f.t === "lead" && f.lead.id === info.self, "主控權"); },
     async request(frame) {
-      const id = `${label}-${n += 1}`;
+      const id = `drill-${mine}-${n += 1}`;
       // 接主控的消息可能比回答晚到：要用主控者身分說話前先等到自己是
       if (frame.t === "ai") await this.leading();
       post({ ...frame, id, ...(frame.t === "ai" ? { term: lead.term } : frame.t === "send" ? { term: 0 } : {}) });

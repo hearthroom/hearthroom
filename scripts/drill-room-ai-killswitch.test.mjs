@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { classify, judgeMoney, judgeStop, parseArgs, runDrill } from "./drill-room-ai-killswitch.mjs";
+import { classify, connectRoom, judgeMoney, judgeStop, parseArgs, runDrill } from "./drill-room-ai-killswitch.mjs";
 
 const env = { DRILL_HOST_TOKEN: "h", DRILL_GUEST_TOKEN: "g" };
 const good = ["--confirm-prod", "--card", "42", "--context", "writer", "--credit-limit", "500", "--long-vars", '{"long":true}'];
@@ -73,7 +73,7 @@ function world(o = {}) {
       async request(f) {
         w.t += 100;
         if (f.t === "lead") { lead = f.to; return { ok: true }; }
-        if (f.t === "room") { w.ended = true; return { ok: true }; }
+        if (f.t === "room") { w.ended = true; w.visibleAt = w.t + 4_000; return { ok: true }; }
         if (f.t === "send") { if (o.chatBroken && effective() === "off") return { ok: false, code: "NETWORK" }; for (const k of clients) k.got.push(f.text); return { ok: true }; }
         if (f.t === "ai") {
           if (o.throwOnAsk && w.gate.mode === "off") throw new Error("斷線了");
@@ -100,14 +100,14 @@ function world(o = {}) {
     return c;
   };
   w.deps = {
-    now: () => w.t, sleep: async (ms) => { w.t += ms; }, log() {},
+    now: () => w.t, sleep: async (ms) => { w.t += ms + 7; }, log() {}, // 真的計時器一定晚一點
     readGate: async () => ({ ...w.gate }),
     setGate: async (mode, group) => { w.t += 1_000; w.sets.push(mode); before = { mode: effective() }; w.gate = { mode, group }; changedAt = w.t; },
     openRoom: async () => ({ code: "ABCDEFGHJK", client: client("host") }),
     joinRoom: async () => client("guest"),
     pay: async (_room, limit) => { w.limit = limit; },
-    // 有隱藏行動的卡，房間結束前不給看花費
-    spending: async () => { if (!w.ended) throw new Error("room_funding_not_visible"); return { items: w.items, total: w.items.reduce((n, i) => n + i.credits, 0) }; },
+    // 有隱藏行動的卡，房間結束的消息送到計費伺服器後才給看花費
+    spending: async () => { if (!w.ended || w.t < w.visibleAt || o.neverVisible) throw new Error("room_funding_not_visible"); return { items: w.items, total: w.items.reduce((n, i) => n + i.credits, 0) }; },
     ledger: async () => w.ledger,
     gateCounts: async () => ({ closed: o.counts?.closed ?? w.closed, unreachable: o.counts?.unreachable ?? 0 }),
   };
@@ -167,4 +167,25 @@ test("演練途中別人改了開關：不蓋掉他的", async () => {
   const r = await runDrill(opts, w.deps);
   assert.equal(w.gate.mode, "on");
   assert.notEqual(r.verdict, "PASS");
+});
+test("房間結束後一直看不到花費：說明原因，不當作通過", async () => {
+  const r = await runDrill(opts, world({ neverVisible: true }).deps);
+  assert.equal(by(r).錢包流水, "INCONCLUSIVE");
+  assert.match(r.checks.find((c) => c.name === "錢包流水").detail, /room_funding_not_visible/);
+});
+test("重連後的請求編號不重複：重複的話房間會當成已經送過的那則", async () => {
+  const ids = [];
+  class Socket extends EventTarget {
+    constructor() { super(); queueMicrotask(() => this.dispatchEvent(new Event("open"))); }
+    say(f) { this.dispatchEvent(Object.assign(new Event("message"), { data: JSON.stringify(f) })); }
+    send(raw) {
+      if (raw === "ping") return;
+      const f = JSON.parse(raw);
+      if (f.t === "hello") this.say({ t: "sync", info: { self: "m2" }, lead: { id: "m1", term: 1 } });
+      if (f.id) { ids.push(f.id); this.say({ t: "re", id: f.id, ok: true }); }
+    }
+    close() { this.dispatchEvent(new Event("close")); }
+  }
+  for (let i = 0; i < 2; i += 1) { const c = await connectRoom({ url: "ws://x", ticket: "t", label: "客人", Socket }); await c.request({ t: "send", text: "hi", to: "everyone", keep: true }); c.close(); }
+  assert.equal(new Set(ids).size, 2);
 });
