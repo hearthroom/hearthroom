@@ -1,10 +1,17 @@
 {
   "tier": "fix",
   "title": {
-    "zh-Hant": "Claude 的中文回覆現在統一顯示“ ”引號，不再混用不同的寫法。",
-    "zh-Hans": "Claude 的中文回复现在统一显示“ ”引号，不再混用不同的写法。",
-    "en": "Claude’s replies in Chinese now use one style of quotation marks (“ ”) throughout.",
-    "ja": "Claude の中国語の返信で、引用符の表示が“ ”に統一されました。",
-    "ko": "Claude의 중국어 답변에서 따옴표가 이제 “ ”로 통일되어 보여요."
+    "zh-Hant": "使用 Claude 的平台預設時，中文對白的引號統一顯示為“ ”。",
+    "zh-Hans": "使用 Claude 的平台预设时，中文对白的引号统一显示为“ ”。",
+    "en": "With Claude’s platform preset, Chinese dialogue now uses “ ” quotation marks.",
+    "ja": "Claude のプラットフォーム標準プリセットで、中国語のセリフの引用符が“ ”に統一されました。",
+    "ko": "Claude 플랫폼 기본 프리셋을 쓰면 중국어 대사의 따옴표가 “ ”로 통일되어 보여요."
+  },
+  "body": {
+    "zh-Hant": "引號內的文字會套用遊玩頁的對白顏色。",
+    "zh-Hans": "引号内的文字会应用游玩页的对白颜色。",
+    "en": "Text inside the quotation marks takes the play page’s dialogue color.",
+    "ja": "引用符の中の文字には、プレイ画面のセリフの色が付きます。",
+    "ko": "따옴표 안의 글자에는 플레이 화면의 대사 색이 적용돼요."
   }
 }
