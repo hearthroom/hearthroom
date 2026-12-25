@@ -757,6 +757,18 @@ describe("AI 積分", () => {
     expect(byId("pay-submit")).not.toBeNull();
   });
 
+  it("恢復後又暫停：沒有收起過的人會再看到，收起過的不會", async () => {
+    const { push } = await start(others(1, "payer_short"));
+    await push(others(2));
+    expect(byId("room-pay-dropped")).toBeNull();
+    await push(others(3, "payer_short"));
+    expect(byId("room-pay-dropped")).not.toBeNull();
+    await click("room-pay-close");
+    await push(others(4));
+    await push(others(5, "payer_short"));
+    expect(byId("room-pay-dropped")).toBeNull();
+  });
+
   it("停止支付後才請人接著付，可以收起；從沒人付過的房間不出現", async () => {
     const { panels, push } = await start(none);
     expect(byId("room-pay-dropped")).toBeNull();

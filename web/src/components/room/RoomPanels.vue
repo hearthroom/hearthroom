@@ -217,8 +217,8 @@ const payStep = computed<View | null>(() => {
 /** AI 停了，請別人接著付。支付的人暫停時也算：不說是誰、為什麼。 */
 const offer = computed(() => canPay.value && (funding.dropped.value || money.value!.ai.status === "payer_short"));
 const offerHidden = ref(false);
-// 請人接著付只說一次：收起過、或已經有人接過，這間房就不再出現；之後從成員面板付
-watch([() => state.value?.funding?.roomId, offer], ([id, on], [was, before]) => { if (id !== was) offerHidden.value = false; else if (before && !on) offerHidden.value = true; });
+// 自己收起過，這間房就不再問他，之後從成員面板付；沒收起過的人，下一次暫停還是看得到
+watch(() => state.value?.funding?.roomId, () => { offerHidden.value = false; });
 /** 自己支付、但暫停了：積分不夠或上限不夠。收起只收這一次，換了上限還是不夠會再說；原因在「AI 積分」面板也看得到。 */
 const pause = computed(() => { const m = money.value?.mine; return payer.value?.isSelf && m?.status === "paused" && m.pauseReason ? `${m.pauseReason} ${m.paymentId}` : ""; });
 const pauseHidden = ref("");
