@@ -11,12 +11,13 @@
  *
  * 檢舉與封鎖不靠房間連線，所以房間結束時這兩張留著，其餘的關掉。
  */
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useSession } from "@/lib/session";
 import { dateTime } from "@/lib/format";
 import { useLocalePath } from "@/lib/use-locale";
 import { useRoomsMessages } from "@/lib/games-messages";
+import { installPrompt } from "@/lib/pwa";
 import { blockRoomMember, roomErrorCode, takeoverChoices, type RoomAnchor, type RoomExtension, type RoomPanelHost, type RoomPanelMember, type RoomPanelName } from "@/lib/rooms";
 import PresetSheet from "@/components/preset/PresetSheet.vue";
 import ActionToast from "@/components/ActionToast.vue";
@@ -49,6 +50,9 @@ const state = computed(() => props.host.state);
 const info = computed(() => state.value?.info ?? null);
 const closing = computed(() => info.value?.closingAt ?? null);
 const withdrawn = ref(false);
+/** 玩到一半、或正要看房間為什麼結束時，不跳「裝到主畫面」。 */
+watch(() => !!state.value || withdrawn.value, (on) => { installPrompt.inRoom = on; }, { immediate: true });
+onUnmounted(() => { installPrompt.inRoom = false; });
 const isHost = computed(() => !!info.value && info.value.host === info.value.self);
 const busy = ref(false);
 const error = ref("");

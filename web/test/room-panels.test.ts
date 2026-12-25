@@ -20,6 +20,7 @@ import MyCardReports from "../src/components/MyCardReports.vue";
 import RoomPanels from "../src/components/room/RoomPanels.vue";
 import RoomBlockList from "../src/components/room/RoomBlockList.vue";
 import RoomInvitePage from "../src/pages/RoomInvitePage.vue";
+import { installPrompt } from "../src/lib/pwa";
 import { setRoomsForTest } from "../src/lib/features";
 import { resetManagedAuthForTest } from "../src/lib/managed-auth";
 import { reportFailure, reportOperations, takeoverChoices, type RoomInvite, type RoomPanelHost, type RoomPanelMember, type RoomPanelState } from "../src/lib/rooms";
@@ -228,6 +229,21 @@ describe("卡片不能再玩，房間要結束了", () => {
     panels.value.showWithdrawn(); await flush();
     host.state = room("kai"); await flush();
     expect(byId("room-closing")).toBeNull();
+  });
+  it("在房間裡與剛結束時不跳安裝提示；離開、按掉結束那句、或離開這一頁後恢復", async () => {
+    const { host } = fakeHost(null);
+    const panels = await mount(RoomPanels, { host });
+    expect(installPrompt.inRoom).toBe(false);
+    host.state = closing(); await flush();
+    expect(installPrompt.inRoom).toBe(true);
+    host.state = null; panels.value.showWithdrawn(); await flush();
+    expect(installPrompt.inRoom).toBe(true);
+    await click("room-closing-dismiss");
+    expect(installPrompt.inRoom).toBe(false);
+    host.state = room("kai"); await flush();
+    expect(installPrompt.inRoom).toBe(true);
+    app!.unmount(); app = null;
+    expect(installPrompt.inRoom).toBe(false);
   });
   it("倒數時房主結束、或自己離開：橫條收掉，不說這張卡不能玩", async () => {
     const { host } = fakeHost(closing());
