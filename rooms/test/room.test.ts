@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { roomCreateArgs } from "../../stage/src/common/room";
 import type { RoomTicket } from "../../stage/src/common/room-socket";
 import { roomConformance } from "../../stage/src/common/__tests__/room-conformance";
+import { RoomEngine } from "../../stage/src/common/room-engine";
 import { harness, stubOf, wait } from "./harness";
 
 roomConformance({ describe, expect, it } as never, "Durable Object", () => harness());
@@ -100,6 +101,100 @@ it("一條連線一接上就送太大的內容，或剛醒來就重複要整間�
   expect([host.code, again.code]).toEqual([0, 4003]);
 });
 
+describe("處理一則訊息時出錯", () => {
+  const links = (code: string) => runInDurableObject(stubOf(code), (o) => Object.fromEntries((o as unknown as { engine: RoomEngine }).engine.connections().map((c) => [c.member, c.id])));
+  const setup = async () => {
+    const rooms = harness();
+    const [a, b] = [rooms.person("A"), rooms.person("B")];
+    const { code } = await a.sdk.room.create({ capacity: 3 });
+    await b.sdk.room.join({ code }); await rooms.settle();
+    return { rooms, a, b, code, host: a.sdk.room.info()!.self, bad: b.sdk.room.info()!.self };
+  };
+  /** 處理到一半（狀態已經改了）才丟例外。 */
+  const breaks = () => {
+    const real = RoomEngine.prototype.receive;
+    return vi.spyOn(RoomEngine.prototype, "receive").mockImplementation(function (this: RoomEngine, ...args) {
+      const out = real.apply(this, args);
+      if ((args[1] as { text?: string } | undefined)?.text === "boom") throw new TypeError("unexpected");
+      return out;
+    });
+  };
+
+  it("程式出錯：只斷送的那個人，別人的連線不動；做到一半的不算，他接回後照常", async () => {
+    const { rooms, a, b, code, host, bad } = await setup();
+    const before = await links(code);
+    const spy = breaks();
+    const logged = vi.spyOn(console, "error").mockImplementation(() => {});
+    await expect(b.sdk.room.send({ text: "boom" })).rejects.toMatchObject({ code: "NETWORK" });
+    await rooms.settle();
+    spy.mockRestore();
+    const lines = logged.mock.calls.map((c) => String(c[0]));
+    logged.mockRestore();
+    expect(lines).toHaveLength(1);
+    expect(JSON.parse(lines[0])).toMatchObject({ event: "room_message_failed", error: "TypeError" });
+    for (const secret of ["boom", "unexpected", code, host, bad]) expect(lines[0]).not.toContain(secret);
+    expect((await links(code))[host]).toBe(before[host]);
+    await b.sdk.room.send({ text: "fine" }); await rooms.settle();
+    for (const p of [a, b]) expect((await p.sdk.room.messages()).items.map((m) => m.text)).toEqual(["fine"]);
+  });
+
+  it("那一則存不進去：一樣只斷送的那個人", async () => {
+    const { rooms, a, b, code, host } = await setup();
+    const before = await links(code);
+    await runInDurableObject(stubOf(code), (o) => {
+      const room = o as unknown as { write(w: { t: string }): void };
+      const real = room.write.bind(room);
+      room.write = (w) => { if (w.t === "message") throw new Error("too big"); real(w); };
+    });
+    await expect(b.sdk.room.send({ text: "x" })).rejects.toMatchObject({ code: "NETWORK" });
+    await rooms.settle();
+    expect((await links(code))[host]).toBe(before[host]);
+    expect((await a.sdk.room.messages()).items).toEqual([]);
+    expect(a.sdk.room.members().map((m) => m.presence)).toEqual(["online", "online"]);
+  });
+
+  it("同一個人連續三次：十分鐘內進不來，房間休眠過也記得；別人不受影響，時間到就能回來", async () => {
+    const { rooms, a, b, code, host } = await setup();
+    const before = await links(code);
+    const spy = breaks();
+    for (let i = 0; i < 3; i += 1) { await expect(b.sdk.room.send({ text: "boom" })).rejects.toMatchObject({ code: "NETWORK" }); if (i < 2) await rooms.settle(); }
+    spy.mockRestore();
+    b.disconnect(); await rooms.settle(); b.connect();
+    await evictDurableObject(stubOf(code));
+    await expect(b.window().sdk.room.join({ code })).rejects.toMatchObject({ code: "RATE_LIMITED" });
+    await a.sdk.room.send({ text: "still here" });
+    await rooms.person("C").sdk.room.join({ code });
+    expect((await links(code))[host]).toBe(before[host]);
+    vi.setSystemTime(Date.now() + 10 * 60_000 + 1);
+    await b.window().sdk.room.join({ code });
+  });
+
+  it("進房時程式出錯：那個人進不來，做到一半的不留下，別人不斷線", async () => {
+    const { rooms, a, code } = await setup();
+    const before = await links(code);
+    const real = RoomEngine.prototype.admit;
+    const spy = vi.spyOn(RoomEngine.prototype, "admit").mockImplementation(function (this: RoomEngine, ...args) { real.apply(this, args); throw new TypeError("unexpected"); });
+    const failed = await runInDurableObject(stubOf(code), (o) => (o as unknown as { enter(...args: unknown[]): Promise<unknown> }).enter(code, "1", { accountKey: "x", name: "X", avatarUrl: "" }, { join: { spectator: false } }).then(() => "ok", (e: Error) => e.name));
+    expect(failed).toBe("TypeError");
+    spy.mockRestore();
+    expect((await a.preview(code))!.people.map((p) => p.name)).toEqual(["A", "B"]);
+    await rooms.settle();
+    expect(await links(code)).toEqual(before);
+  });
+
+  it("開不成下一間：按的人收到網路錯誤，誰都不斷線，再按一次就好", async () => {
+    const { rooms, a, code } = await setup();
+    const before = await links(code);
+    await runInDurableObject(stubOf(code), (o) => { (o as unknown as { stub(): unknown }).stub = () => ({ enter: () => Promise.reject(new Error("unreachable")) }); });
+    await expect(a.sdk.room.next()).rejects.toMatchObject({ code: "NETWORK" });
+    await rooms.settle();
+    expect(await links(code)).toEqual(before);
+    expect(a.sdk.room.info()!.next).toBeFalsy();
+    await runInDurableObject(stubOf(code), (o) => { delete (o as unknown as { stub?: unknown }).stub; });
+    expect((await a.sdk.room.next()).code).not.toBe(code);
+  });
+});
+
 it("房間結束後問不到下一間：照樣回進不去，不帶入口", async () => {
   const rooms = harness();
   const [a, b] = [rooms.person("A"), rooms.person("B")];
@@ -127,6 +222,7 @@ it("移出人時通知不到下一間：這一間也不算移出，再按一次�
   await rooms.settle();
   expect(back.sdk.room.members().map((m) => m.name)).toEqual(["A", "B"]);
   expect((await b.preview(next))).not.toBe(null);
+  await runInDurableObject(stubOf(old), (o) => { delete (o as unknown as { stub?: unknown }).stub; });
   await back.sdk.room.remove(target); await rooms.settle();
   expect([await b.preview(old), await b.preview(next)]).toEqual([null, null]);
 });

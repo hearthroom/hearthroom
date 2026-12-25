@@ -5,7 +5,7 @@
  * 醒來時從資料表與連線附帶的小資料重建。唯一不落盤的是限流配額，休眠過就等於重新算，影響很小。
  */
 import { DurableObject } from "cloudflare:workers";
-import { ROOM_FRAME_MAX, roomError, type ClientFrame, type RoomCreateOptions } from "../../stage/src/common/room";
+import { ROOM_FRAME_MAX, roomError, type ClientFrame, type RoomCreateOptions, type ServerFrame } from "../../stage/src/common/room";
 import { RoomEngine, type RoomEntry, type RoomOutput, type RoomPerson, type RoomPreview, type RoomSnapshot, type RoomTrace, type RoomWrite } from "../../stage/src/common/room-engine";
 import { ROOM_CLOSE, ROOM_PROTOCOL } from "../../stage/src/common/room-socket";
 import { signTicket } from "./ticket";
@@ -27,6 +27,10 @@ const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /** 邀請碼：32 個字取 10 位，猜不到。 */
 export const newRoomCode = () => [...crypto.getRandomValues(new Uint8Array(10))].map((n) => CODE_CHARS[n % 32]).join("");
 const MUTES_MAX = 1000;
+/** 同一個人的訊息在這段時間內讓房間出錯這麼多次，就先擋住他，從最後一次起算同樣長的時間。 */
+const FAULTS = { max: 3, ms: 10 * 60_000 };
+/** 變動沒有存成。房間裡的狀態要從存下來的重建；blameless：不是這個人造成的（別間房叫不動）。 */
+class Unsaved extends Error { constructor(readonly reason: unknown, readonly blameless = false) { super("not saved"); } }
 /** 這是不是一個帶著入場券的連線請求。 */
 export const ticketOf = (request: Request): string | null => {
   const [protocol, ticket] = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(",").map((s) => s.trim());
@@ -55,6 +59,7 @@ export class Room extends DurableObject<Env> {
     this.exec("CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID");
     this.exec("CREATE TABLE IF NOT EXISTS log (seq INTEGER PRIMARY KEY, json TEXT NOT NULL)");
     this.exec("CREATE TABLE IF NOT EXISTS tickets (ticket TEXT PRIMARY KEY, member TEXT NOT NULL, page INTEGER NOT NULL, expires INTEGER NOT NULL) WITHOUT ROWID");
+    this.exec("CREATE TABLE IF NOT EXISTS faults (member TEXT PRIMARY KEY, count INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID");
   }
 
   /** 從存下來的內容重建。沒有資料表＝從沒開過，或已經結束刪除；不為了讀而建表，亂猜邀請碼不會留下東西。 */
@@ -113,7 +118,11 @@ export class Room extends DurableObject<Env> {
         this.engine = made.engine; memberId = made.memberId; out = made.out;
       } else {
         if (!this.engine) throw await this.unavailable(who.accountKey);
-        const admitted = this.engine.admit(who, request.join.spectator, version, now, request.join.resume);
+        const known = this.engine.memberOf(who.accountKey);
+        if (known && this.blocked(known)) throw roomError("RATE_LIMITED");
+        let admitted: ReturnType<RoomEngine["admit"]>;
+        try { admitted = this.engine.admit(who, request.join.spectator, version, now, request.join.resume); }
+        catch (e) { if (typeof (e as { code?: unknown }).code !== "string") this.rebuild(); throw e; }
         memberId = admitted.memberId; page = admitted.page; out = admitted.out;
       }
       await this.apply(out, () => {
@@ -141,7 +150,7 @@ export class Room extends DurableObject<Env> {
     const ticket = ticketOf(request);
     if (!ticket || !this.engine) return new Response(null, { status: 404 });
     const row = this.exec<{ member: string; page: number; expires: number }>("DELETE FROM tickets WHERE ticket = ? RETURNING member, page, expires", ticket)[0];
-    if (!row || row.expires < Date.now()) return new Response(null, { status: 404 });
+    if (!row || row.expires < Date.now() || this.blocked(row.member)) return new Response(null, { status: 404 });
     await this.wake();
     const { 0: client, 1: server } = new WebSocketPair();
     const conn = id();
@@ -160,15 +169,52 @@ export class Room extends DurableObject<Env> {
     // 看不懂或太大的不解析，但照樣交給引擎算配額，太多就收線
     let frame: ClientFrame | undefined;
     if (typeof message === "string" && size <= ROOM_FRAME_MAX) try { frame = JSON.parse(message); } catch { /* 看不懂 */ }
-    const asked = frame && this.engine.nextToCheck(at.conn, frame, now);
-    // 期間擋住其他事件，跟開下一間一樣；問不到就當作進得去，讓進房那一步去判斷
-    if (asked) this.engine.nextChecked(asked, await this.ctx.blockConcurrencyWhile(() => this.stub(asked.code).entry(asked.accountKey, asked.spectator).catch(() => "open" as const)));
     let out: RoomOutput;
-    try { out = this.engine.receive(at.conn, frame, now, size); } catch (e) { return this.restart(e); }
+    try {
+      const asked = frame && this.engine.nextToCheck(at.conn, frame, now);
+      // 期間擋住其他事件，跟開下一間一樣；問不到就當作進得去，讓進房那一步去判斷
+      if (asked) this.engine.nextChecked(asked, await this.ctx.blockConcurrencyWhile(() => this.stub(asked.code).entry(asked.accountKey, asked.spectator).catch(() => "open" as const)));
+      out = this.engine.receive(at.conn, frame, now, size);
+    } catch (e) { return this.undo(ws, at, frame, new Unsaved(e)); }
     // 沒有引起任何變化或回覆的不算有人在動，才不會讓一直送垃圾的連線把房間撐著不睡
     if (out.sends.length || out.writes.length) this.activeAt = now;
     if (frame?.t === "hello" && !at.ready) ws.serializeAttachment({ ...at, ready: true });
+    try { await this.commit(out); } catch (e) { if (!(e instanceof Unsaved)) throw e; await this.undo(ws, at, frame, e); }
+  }
+
+  /**
+   * 一則訊息沒有處理成：記憶體可能改到一半，但什麼都還沒存、也還沒送，所以從存下來的重建就回到那則之前，
+   * 跟休眠醒來一樣，大家的連線都不用斷。照樣回覆，頁面才不會接回後又送一次同一則。
+   * 他造成的就收掉他的線並記一次；重建不了才重啟整間。
+   */
+  private async undo(ws: WebSocket, at: Attachment, frame: ClientFrame | undefined, failure: Unsaved): Promise<void> {
+    const now = Date.now();
+    try {
+      this.rebuild();
+      const id = (frame as { id?: unknown } | null | undefined)?.id;
+      if (typeof id === "string") try { ws.send(JSON.stringify({ t: "re", id, ok: false, code: "NETWORK" } satisfies ServerFrame)); } catch { /* 已經斷了 */ }
+      if (failure.blameless) return;
+      this.exec(`INSERT INTO faults (member, count, at) VALUES (?1, 1, ?2)
+        ON CONFLICT (member) DO UPDATE SET count = CASE WHEN at > ?3 THEN count + 1 ELSE 1 END, at = ?2`, at.member, now, now - FAULTS.ms);
+    } catch (e) { return this.restart(e); }
+    // 只記是哪一種錯、在哪一行；錯誤訊息可能帶著玩家的內容，不記
+    const { name, message, stack } = failure.reason instanceof Error ? failure.reason : { name: typeof failure.reason, message: "", stack: "" };
+    console.error(JSON.stringify({ event: "room_message_failed", error: name, at: (stack ?? "").replace(message, "").split("\n").filter((l) => /^\s+at /.test(l)).slice(0, 4).map((l) => l.trim()) }));
+    const out = this.engine!.detach(at.conn, now);
+    ws.serializeAttachment(null);
+    ws.close(ROOM_CLOSE.flood, "flood");
     await this.apply(out);
+  }
+  /** 丟掉記憶體裡的，從存下來的重建；連線與用掉的配額照舊。 */
+  private rebuild() {
+    const before = this.engine;
+    this.load();
+    if (before) this.engine!.takeOverBuckets(before);
+  }
+  /** 他一再讓房間出錯，這段時間先不讓他連進來。 */
+  private blocked(member: string): boolean {
+    const row = this.exec<{ count: number; at: number }>("SELECT count, at FROM faults WHERE member = ?", member)[0];
+    return !!row && row.count >= FAULTS.max && Date.now() < row.at + FAULTS.ms;
   }
 
   async webSocketClose(ws: WebSocket): Promise<void> { await this.gone(ws); }
@@ -198,11 +244,11 @@ export class Room extends DurableObject<Env> {
   private restart(cause: unknown): never { this.ctx.abort("room state could not be saved"); throw cause; }
   /**
    * 開下一間：先開好才記下來。期間擋住這一間的其他事件，送出的順序才不會亂。
-   * 開不成就重置這一間：還沒寫進去的不算，頁面自己接回來，按的人看到網路錯誤可以再按；多開的空房間會自己過期。
+   * 開不成就整件事不算，按的人看到網路錯誤可以再按；多開的空房間會自己過期。
    */
   private async spawn({ code, version, person, options, barred }: NonNullable<RoomOutput["spawn"]>): Promise<void> {
     const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, person, { create: options, barred }).catch(() => null));
-    if (!made?.ok) this.ctx.abort("next room could not be opened");
+    if (!made?.ok) throw new Unsaved(null, true);
   }
 
   /** 上一間的房主移出了這個人。這一間已經沒了就不用做。 */
@@ -211,14 +257,19 @@ export class Room extends DurableObject<Env> {
     if (this.engine) await this.apply(this.engine.bar(accountKey, by, Date.now()));
   }
 
-  /** 先落盤、再送出、最後收線。寫入是同一個交易，做到一半不會留下半套。 */
+  /** 平台自己的動作（進房、斷線、鬧鐘）：沒存成就重啟整間。 */
   private async apply(out: RoomOutput, also?: () => void): Promise<void> {
+    try { await this.commit(out, also); } catch (e) { if (e instanceof Unsaved) this.restart(e.reason ?? e); throw e; }
+  }
+
+  /** 先落盤、再送出、最後收線。寫入是同一個交易，做到一半不會留下半套；沒存成就丟 Unsaved，什麼都還沒送。 */
+  private async commit(out: RoomOutput, also?: () => void): Promise<void> {
     if (out.spawn) await this.spawn(out.spawn);
     const { bar } = out;
     // 跟開下一間一樣：下一間沒移出成就整件事不算，按的人看到網路錯誤可以再按，不會以為移出了
-    if (bar && !(await this.ctx.blockConcurrencyWhile(() => this.stub(bar.code).bar(bar.accountKey, bar.by).then(() => true, () => false)))) this.ctx.abort("next room could not be reached");
+    if (bar && !(await this.ctx.blockConcurrencyWhile(() => this.stub(bar.code).bar(bar.accountKey, bar.by).then(() => true, () => false)))) throw new Unsaved(null, true);
     const destroyed = out.writes.find((w) => w.t === "destroy");
-    if (!destroyed && (out.writes.length || also)) try { this.ctx.storage.transactionSync(() => { for (const w of out.writes) this.write(w); also?.(); }); } catch (e) { this.restart(e); }
+    if (!destroyed && (out.writes.length || also)) try { this.ctx.storage.transactionSync(() => { for (const w of out.writes) this.write(w); also?.(); }); } catch (e) { throw new Unsaved(e); }
     const byConn = new Map(this.sockets().map(([ws, a]) => [a.conn, ws]));
     for (const { conn, frame } of out.sends) try { byConn.get(conn)?.send(JSON.stringify(frame)); } catch { /* 已經斷了，等關閉通知 */ }
     for (const { conn, reason } of out.closes) {
