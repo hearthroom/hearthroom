@@ -77,7 +77,7 @@ async function copy(){try{await navigator.clipboard.writeText(props.shareUrl??''
   <template v-else-if="phase==='loading'"><div v-for="n in 3" :key="n" class="ghost visibility-skeleton" /></template>
   <div v-else-if="phase==='error'" class="notice notice--error" role="alert">{{ t('visibility.loadFailed') }} <button type="button" class="btn visibility-reload" @click="emit('reload')">{{ t('visibility.reload') }}</button></div>
   <template v-else>
-   <div v-if="value?.rewardRetention" class="notice" data-reward-retention role="status"><p>{{ t('rewardRetention.lock.badge') }}</p><p>{{ retentionText('lock.reason',value.rewardRetention) }}</p></div>
+   <div v-if="value?.rewardRetention&&!value.requiresReview" class="notice" data-reward-retention role="status"><p>{{ t('rewardRetention.lock.badge') }}</p><p>{{ retentionText('lock.reason',value.rewardRetention) }}</p></div>
    <div v-if="event" class="notice" data-event-notice role="status"><p>{{ eventNotice }}</p></div>
    <div v-if="value?.requiresReview" class="notice" data-requires-review role="status">
     <p v-if="value.moderationNote">{{ t('cardModeration.reason',{reason:value.moderationNote}) }}</p>
