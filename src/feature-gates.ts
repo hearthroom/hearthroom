@@ -106,6 +106,37 @@ export const EVENT_API = /^\/v1\/(?:card-events|me\/card-events|review\/card-eve
 /** 聯機房間玩家介面（開房、邀請、進房、去下一間、封鎖、檢舉、近期房間）：受總開關 rooms 保護，預設關；站方審核與到期清理不受限。 */
 export const ROOM_API = /^\/v1\/(?:me\/(?:blocks|room-reports|recent-rooms)|rooms(?:\/[^/]+\/(?:reports|invite|enter|next|card|ai))?)(?:\/|$)/;
 
+const ROOM_REPORT_SUBMIT_PATH = /^\/v1\/rooms\/([A-Za-z0-9]{6,20})\/reports$/;
+const ROOM_REPORT_READ_PATH = /^\/v1\/me\/(?:recent-rooms|room-reports)$/;
+
+/**
+ * 聯機總開關關著（或呼叫者不在分組內）時，仍允許「已是成員、房間還在可檢舉時限內」的人完成檢舉與讀取清單；
+ * 開房、進房、發票、封鎖照舊回 404，對未登入、非成員、或已過可檢舉時限者一律回 404，不呼叫房間服務、不透露房間存在。
+ */
+export async function canReportRoomWhileGateOff(c: Ctx, now = Date.now()): Promise<boolean> {
+  const method = c.req.method;
+  const path = c.req.path;
+  const submitMatch = method === "POST" ? ROOM_REPORT_SUBMIT_PATH.exec(path) : null;
+  const isReportRead = (method === "GET" || method === "HEAD") && ROOM_REPORT_READ_PATH.test(path);
+  if (!submitMatch && !isReportRead) return false;
+  if (!hasCredentials(c)) return false;
+  try {
+    const member = await viewerMember(c);
+    if (!member) return false;
+    if (submitMatch) {
+      const code = submitMatch[1]!.toUpperCase();
+      return !!await c.env.DB.prepare(
+        "SELECT 1 FROM member_recent_rooms WHERE member_id = ?1 AND room_code = ?2 AND report_until > ?3",
+      ).bind(member, code, now).first();
+    }
+    return !!await c.env.DB.prepare(
+      "SELECT 1 FROM member_recent_rooms WHERE member_id = ?1 AND report_until > ?2 LIMIT 1",
+    ).bind(member, now).first();
+  } catch {
+    return false;
+  }
+}
+
 /** 房間邀請頁。網址就是邀請碼，不讓搜尋引擎收。 */
 export const ROOM_INVITE_PATH = /^(?:\/(?:zh-Hant|zh-Hans|en|ja|ko))?\/r\/[^/]+\/?$/;
 
