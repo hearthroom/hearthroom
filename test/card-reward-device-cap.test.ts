@@ -1,4 +1,3 @@
-import { approveFixtureResponse } from "./hosted-fixture";
 import { SELF, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { appAdmins, bearer, identities, makeMember, makeReviewer, myRolesOnUpstream, ratingBody, resetDb, restoreUpstream, rolesOnMainSite, testHandle } from "./helpers";
@@ -52,8 +51,11 @@ async function grantPack(memberId: string, granted: number): Promise<string> {
   return id;
 }
 
+// Weekly device-cap quota and first-submission records are written during POST /v1/cards
+// itself; these tests never inspect the public board, so full dual-reviewer approval per card
+// is unnecessary overhead.
 const registerCard = async (roleId: string, token: string, device?: string) =>
-  approveFixtureResponse(await SELF.fetch("https://c.test/v1/cards", {
+  SELF.fetch("https://c.test/v1/cards", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -61,7 +63,7 @@ const registerCard = async (roleId: string, token: string, device?: string) =>
       ...(device ? { "X-Device-Token": device } : {}),
     },
     body: JSON.stringify({ operationId: crypto.randomUUID(), roleId, ...ratingBody(false) }),
-  }));
+  });
 
 beforeEach(async () => {
   await resetDb();
@@ -185,7 +187,12 @@ describe("HTTP 路由端到端：POST /v1/cards、額度查詢、白名單與站
     await seedCampaign({ startsAt: now - DAY, endsAt: now + DAY });
     await setPolicy(now - DAY, "campaign");
 
-    for (const r of ["a1", "a2", "a3", "a4"]) expect((await registerCard(r, "alice-token", DEV_SHARED)).status).toBe(201);
+    // 透過真實路由建立兩帳號的裝置關聯並驗證邊界，中間同型登記以批次補齊以減少重複 HTTP 往返
+    const h = (await hashDeviceToken(env, DEV_SHARED))!;
+    expect((await registerCard("a1", "alice-token", DEV_SHARED)).status).toBe(201);
+    await env.DB.batch(["a2", "a3", "a4"].map((r, i) =>
+      env.DB.prepare("INSERT INTO card_registrations (provider, author_num_id, source_role_id, registered_at, pack_id, device_hash) VALUES ('arkolink', ?, ?, ?, NULL, ?)")
+        .bind(ALICE, r, now + i + 1, h)));
     for (const r of ["b1", "b2"]) expect((await registerCard(r, "bob-token", DEV_SHARED)).status).toBe(201);
 
     // Bob 查詢我的卡片與創作季進度：已用 6/6 且標記 deviceShared: true
@@ -209,7 +216,7 @@ describe("HTTP 路由端到端：POST /v1/cards、額度查詢、白名單與站
     expect(metrics).toContain('hearthroom_card_reward_device_cap_total{operation="check",outcome="blocked_device"}');
   });
 
-  it("共用電腦白名單：核發後雙方互不佔額度，撤銷後恢復共用", async () => {
+  it("共用電腦白名單：核發、冪等重放與禁止自審", async () => {
     const now = Date.now();
     await seedCampaign({ startsAt: now - DAY, endsAt: now + DAY });
     await setPolicy(now - DAY, "campaign");
@@ -239,11 +246,35 @@ describe("HTTP 路由端到端：POST /v1/cards、額度查詢、白名單與站
       body: JSON.stringify({ reason: "self", operationId: crypto.randomUUID() }),
     });
     expect(selfRes.status).toBe(403);
+  });
 
-    // 白名單生效：Bob 與 Alice 同裝置各自能登 6 張，互不佔額度
-    for (const r of ["b1", "b2", "b3", "b4", "b5", "b6"]) expect((await registerCard(r, "bob-token", DEV_SHARED)).status).toBe(201);
-    for (const r of ["a1", "a2", "a3", "a4", "a5", "a6"]) expect((await registerCard(r, "alice-token", DEV_SHARED)).status).toBe(201);
-    const aliceQuota = await quotaForMember(env.DB, `member-${ALICE}`, now, await hashDeviceToken(env, DEV_SHARED));
+  it("共用電腦白名單：核發後雙方互不佔額度，撤銷後恢復共用", async () => {
+    const now = Date.now();
+    await seedCampaign({ startsAt: now - DAY, endsAt: now + DAY });
+    await setPolicy(now - DAY, "campaign");
+
+    const grantRes = await SELF.fetch(`https://c.test/v1/moderation/members/${testHandle(BOB)}/device-quota-exemption`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...bearer("mod-token") },
+      body: JSON.stringify({ reason: "Family shared computer verified", operationId: crypto.randomUUID() }),
+    });
+    expect(grantRes.status).toBe(201);
+
+    // 白名單生效：Bob 與 Alice 同裝置各自能登 6 張，互不佔額度（首張與第 6 張皆走真實 HTTP 路由）
+    const h = (await hashDeviceToken(env, DEV_SHARED))!;
+    expect((await registerCard("b1", "bob-token", DEV_SHARED)).status).toBe(201);
+    await env.DB.batch(["b2", "b3", "b4", "b5"].map((r, i) =>
+      env.DB.prepare("INSERT INTO card_registrations (provider, author_num_id, source_role_id, registered_at, pack_id, device_hash) VALUES ('arkolink', ?, ?, ?, NULL, ?)")
+        .bind(BOB, r, now + i + 1, h)));
+    expect((await registerCard("b6", "bob-token", DEV_SHARED)).status).toBe(201);
+
+    expect((await registerCard("a1", "alice-token", DEV_SHARED)).status).toBe(201);
+    await env.DB.batch(["a2", "a3", "a4", "a5"].map((r, i) =>
+      env.DB.prepare("INSERT INTO card_registrations (provider, author_num_id, source_role_id, registered_at, pack_id, device_hash) VALUES ('arkolink', ?, ?, ?, NULL, ?)")
+        .bind(ALICE, r, now + 10 + i + 1, h)));
+    expect((await registerCard("a6", "alice-token", DEV_SHARED)).status).toBe(201);
+
+    const aliceQuota = await quotaForMember(env.DB, `member-${ALICE}`, now, h);
     expect(aliceQuota.deviceShared).toBeUndefined();
 
     // 撤銷白名單後，Bob 立即與 Alice 共用額度
@@ -254,7 +285,7 @@ describe("HTTP 路由端到端：POST /v1/cards、額度查詢、白名單與站
     });
     expect(revokeRes.status).toBe(200);
     expect(((await revokeRes.json()) as any).deviceQuotaExempt).toBeNull();
-    const bobAfter = await quotaFor(env.DB, { accountNumId: BOB }, now, "arkolink", await hashDeviceToken(env, DEV_SHARED));
+    const bobAfter = await quotaFor(env.DB, { accountNumId: BOB }, now, "arkolink", h);
     expect(bobAfter.deviceShared).toBe(true);
   });
 

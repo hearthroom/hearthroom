@@ -1,3 +1,4 @@
+import { deferOrRunCleanup } from "./no-network";
 import { componentCache } from '../src/component-catalog-cache';
 import { snapshotCache } from '../src/snapshot-cache';
 import { resetQueueCountsMemo } from '../src/review';
@@ -90,9 +91,11 @@ for (const table of ["card_update_cooldown_exempt", "card_update_events", "card_
 
 const real = { ...upstream };
 export function restoreUpstream(): void {
-  Object.assign(upstream, real);
-  sealed.clear();
-  restoreHostedFixture();
+  deferOrRunCleanup(() => {
+    Object.assign(upstream, real);
+    sealed.clear();
+    restoreHostedFixture();
+  });
 }
 
 /** 這些令牌的主人在供應商那邊是本站應用的 owner／admin（部落格、運營設定、發點數都看這個）。 */
