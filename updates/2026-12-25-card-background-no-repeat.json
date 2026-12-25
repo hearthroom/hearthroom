@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "在寬螢幕遊玩時，部分卡片的輸入框兩側不會再出現重複拼接的背景圖。",
+    "zh-Hans": "在宽屏上游玩时，部分卡片的输入框两侧不会再出现重复拼接的背景图。",
+    "en": "On wide screens, some cards no longer show repeated copies of the background image beside the message box.",
+    "ja": "横に広い画面で、一部のカードの入力欄の両側に背景画像が繰り返し並ばなくなりました。",
+    "ko": "넓은 화면에서 일부 카드의 입력창 양옆에 배경 이미지가 반복되어 보이지 않아요."
+  }
+}
