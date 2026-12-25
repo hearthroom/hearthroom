@@ -183,7 +183,7 @@ it.each(["sandbox", "classic"] as const)("queues, drops/restores, validates skip
   expect(await env.DB.prepare("SELECT COUNT(*) AS c FROM audit_log WHERE subject_kind='game_review'").first("c")).toBe(0);
 });
 
-it.each(["sandbox", "classic"] as const)("approves an updated %s card while leaving it out of Games with a skip reason", async pageMode => {
+it.each(["sandbox", "classic"] as const)("approves an updated %s card while leaving it out of Games, then relists on a later approval", async pageMode => {
   const f = await setupGameReviewFixture(pageMode);
   if (f.adult) await makeAdultReviewer(4702);
   const initial = await f.submitGameVersion();
@@ -203,13 +203,31 @@ it.each(["sandbox", "classic"] as const)("approves an updated %s card while leav
   expect(await env.DB.prepare("SELECT status FROM review_submissions WHERE id=?").bind(update.reviewId).first("status")).toBe("approved");
   // Only the reviewer's skip writes a game decision record.
   expect(await env.DB.prepare("SELECT COUNT(*) AS c FROM audit_log WHERE subject_kind='game_review'").first("c")).toBe(1);
+
+  // A subsequent eligible update approved without skipping relists the card as a game (is_game 0 -> 1).
+  expect((await f.call("/v1/cards/game-review/edit", "author", {})).status).toBe(200);
+  const relisted = await f.submitGameVersion();
+  await f.ordinaryApprove(relisted.reviewId, await f.claim(relisted.reviewId));
+  await f.expectAuthorState("confirmed", relisted.versionId);
+  expect(await f.gameMarker()).toEqual({ is_game: 1, game_engine: f.engine });
+  expect(await env.DB.prepare("SELECT COUNT(*) AS c FROM audit_log WHERE subject_kind='game_review'").first("c")).toBe(1);
 });
 
-it.each(["sandbox", "classic"] as const)("ends a pending %s game on rejection and rejects skip on a plain card", async pageMode => {
+it.each(["sandbox", "classic"] as const)("ends a pending %s game update on rejection and rejects skip on a plain card", async pageMode => {
   const f = await setupGameReviewFixture(pageMode);
   if (f.adult) await makeAdultReviewer(4702);
 
-  // A rejected card ends its pending game submission without a game verdict.
+  // Publish an ordinary (non-game) approved version first so the rejection below exercises
+  // rejecting an update on an already-published card (not a first-time submission).
+  f.state.eligible = false;
+  const { versionId: baseVersion } = await (await f.submit()).json<{ versionId: string }>();
+  const baseReview = (await env.DB.prepare("SELECT submission_id FROM hosting_versions WHERE version_id=?").bind(baseVersion).first<string>("submission_id"))!;
+  await f.ordinaryApprove(baseReview, await f.claim(baseReview));
+  expect(await f.gameMarker()).toEqual({ is_game: 0, game_engine: null });
+
+  // A rejected card update ends its pending game submission without a game verdict.
+  f.state.eligible = true;
+  expect((await f.call("/v1/cards/game-review/edit", "author", {})).status).toBe(200);
   const rejected = await f.submitGameVersion();
   const thirdClaim = await f.claim(rejected.reviewId);
   const refused = await f.stamp(rejected.reviewId, { verdict: "reject", reasons: ["other"], note: "Ordinary card rejection.", generation: thirdClaim });

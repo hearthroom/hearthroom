@@ -1,5 +1,5 @@
 import { createExecutionContext, SELF, env } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { bearer, identities, resetDb, restoreUpstream } from "./helpers";
 import worker from "../src/index";
 import { upstream } from "../src/upstream";
@@ -140,5 +140,105 @@ describe("timeout isolation: direct worker.fetch with waitUntil", () => {
     await new Promise((r) => setTimeout(r, 120));
     const log = await env.TEST_OUTBOUND.fetch("https://test.invalid/drain");
     expect(await log.text()).toBe("");
+  });
+});
+
+describe("timeout isolation: mid-test restoreUpstream() and unhandled rejections", () => {
+  beforeEach(async () => {
+    await resetDb();
+  });
+  afterEach(restoreUpstream);
+
+  it("applies mid-test restoreUpstream() immediately after env.DB and SELF.fetch settle", async () => {
+    const before = upstream.fetchMe;
+    identities({ a: 10006 });
+    expect(upstream.fetchMe).not.toBe(before);
+    await env.DB.prepare("SELECT 1").first();
+    restoreUpstream();
+    expect(upstream.fetchMe).toBe(before);
+
+    identities({ a: 10006 });
+    expect(upstream.fetchMe).not.toBe(before);
+    await SELF.fetch("https://c.test/v1/me", { headers: bearer("a") });
+    restoreUpstream();
+    expect(upstream.fetchMe).toBe(before);
+  });
+
+  it("does not swallow unhandled rejections from unawaited D1 or fetch calls", async () => {
+    const reasons: unknown[] = [];
+    // Capture the exact `process` unhandledRejection event Vitest listens to, while
+    // temporarily detaching Vitest's listener during this probe so the test itself stays green.
+    const existing = process.listeners("unhandledRejection") as ((...args: unknown[]) => void)[];
+    const onProcessUnhandled = (reason: unknown) => { reasons.push(reason); };
+    const onGlobalUnhandled = (event: PromiseRejectionEvent) => { event.preventDefault(); };
+    process.removeAllListeners("unhandledRejection");
+    process.on("unhandledRejection", onProcessUnhandled);
+    globalThis.addEventListener("unhandledrejection", onGlobalUnhandled);
+    try {
+      void env.DB.prepare("SELECT * FROM no_such_timeout_isolation_table").run();
+      void env.DB.batch([env.DB.prepare("INSERT INTO no_such_timeout_isolation_table VALUES (1)")]);
+      void fetch("bad-url://unhandled-probe");
+      await new Promise((r) => setTimeout(r, 80));
+    } finally {
+      globalThis.removeEventListener("unhandledrejection", onGlobalUnhandled);
+      process.off("unhandledRejection", onProcessUnhandled);
+      for (const listener of existing) process.on("unhandledRejection", listener);
+    }
+    expect(reasons).toHaveLength(3);
+  });
+});
+
+describe("timeout isolation: timed-out test's own afterEach D1 cleanup still runs", () => {
+  let cleanupResult = "not-run";
+  beforeAll(async () => {
+    await env.DB.exec("CREATE TABLE IF NOT EXISTS timeout_isolation_cleanup_probe(id INTEGER)");
+  });
+  afterAll(async () => {
+    await env.DB.exec("DROP TABLE IF EXISTS timeout_isolation_cleanup_probe");
+  });
+  afterEach(async () => {
+    await env.DB.prepare("DELETE FROM timeout_isolation_cleanup_probe").run();
+    cleanupResult = "ok";
+  });
+
+  it.fails("writes a row and times out while afterEach cleans the table", async () => {
+    await env.DB.prepare("INSERT INTO timeout_isolation_cleanup_probe VALUES (1)").run();
+    await new Promise((r) => setTimeout(r, 120));
+  }, 40);
+
+  it("sees the table cleaned by the timed-out test's afterEach", async () => {
+    expect(cleanupResult).toBe("ok");
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM timeout_isolation_cleanup_probe").first<number>("n");
+    expect(count).toBe(0);
+  });
+});
+
+describe("timeout isolation: bounded quiesce when background work does not settle in time", () => {
+  let startedAt = 0;
+  beforeEach(async () => {
+    await resetDb();
+  });
+  afterEach(restoreUpstream);
+
+  it.fails("finishes teardown within the quiesce bound when an in-flight request stalls past QUIESCE_TIMEOUT_MS", async () => {
+    startedAt = Date.now();
+    // Stalls for 2.2s (> QUIESCE_TIMEOUT_MS = 1.5s), then settles in its own context so workerd
+    // exits cleanly without cross-DO I/O violations.
+    upstream.fetchMe = () => new Promise((resolve) => {
+      setTimeout(() => resolve({ accountNumId: 10099 }), 2200);
+    });
+    const ctx = createExecutionContext();
+    await worker.fetch(new Request("http://example.com/v1/me", { headers: bearer("tok-stuck") }), env, ctx);
+  }, 40);
+
+  it("reaches the next test at the quiesce bound and restores upstream before the stalled request resolves", async () => {
+    const elapsed = Date.now() - startedAt;
+    // Teardown waited up to QUIESCE_TIMEOUT_MS (1500ms) instead of waiting 2.2s, double-waiting 3s+, or hanging.
+    expect(elapsed).toBeGreaterThanOrEqual(1400);
+    expect(elapsed).toBeLessThan(2100);
+    // Deferred restoreUpstream() must have flushed even though the stalled promise has not resolved yet.
+    await expect(upstream.fetchMe(env, "tok-stuck")).rejects.toThrow(/upstream identity failed with 503/);
+    const probe = await env.TEST_OUTBOUND.fetch("https://test.invalid/drain");
+    expect(await probe.text()).toBe("GET https://api.previous-provider.test/open/v1/me");
   });
 });

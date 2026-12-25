@@ -1,13 +1,16 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { exports as workerExports } from "cloudflare:workers";
 import { createExecutionContext, env } from "cloudflare:test";
-import { afterAll, afterEach, aroundEach, beforeEach } from "vitest";
+import { afterAll, afterEach, aroundEach, beforeEach, TestRunner } from "vitest";
 import worker from "../src/index";
 
 interface TestScope {
   aborted: boolean;
+  quiesced: boolean;
   inFlight: Set<Promise<unknown>>;
   deferredCleanups: (() => void)[];
+  bodyScope?: TestScope;
+  teardownScope?: TestScope;
 }
 
 class TestTimedOutAbortError extends Error {
@@ -17,7 +20,7 @@ class TestTimedOutAbortError extends Error {
   }
 }
 
-const QUIESCE_TIMEOUT_MS = 4000;
+const QUIESCE_TIMEOUT_MS = 1500;
 const origSetTimeout = globalThis.setTimeout.bind(globalThis);
 const origClearTimeout = globalThis.clearTimeout.bind(globalThis);
 const scopeStore = new AsyncLocalStorage<TestScope>();
@@ -25,12 +28,14 @@ let activeScope: TestScope | null = null;
 
 function trackPromise<T>(scope: TestScope | null | undefined, promise: Promise<T>): Promise<T> {
   if (!scope) return promise;
-  const settled = promise.then(() => {}, () => {});
+  let done!: () => void;
+  const settled = new Promise<void>((resolve) => { done = resolve; });
   scope.inFlight.add(settled);
-  settled.finally(() => {
-    scope.inFlight.delete(settled);
-  });
-  return promise;
+  const finish = () => { scope.inFlight.delete(settled); done(); };
+  return promise.then(
+    (value) => { finish(); return value; },
+    (error) => { finish(); throw error; },
+  );
 }
 
 function wrapExecutionContext<T extends ExecutionContext>(ctx: T, scope: TestScope): T {
@@ -42,8 +47,7 @@ function wrapExecutionContext<T extends ExecutionContext>(ctx: T, scope: TestSco
             if (err instanceof TestTimedOutAbortError) return;
             throw err;
           });
-          trackPromise(scope, safe);
-          return target.waitUntil(safe);
+          return target.waitUntil(trackPromise(scope, safe));
         };
       }
       const value = Reflect.get(target, prop, receiver);
@@ -189,8 +193,7 @@ function installTestIsolationGuards(): void {
         if (err instanceof TestTimedOutAbortError) return;
         throw err;
       });
-      if (scope) trackPromise(scope, safe);
-      return origWaitUntil.call(this, safe);
+      return origWaitUntil.call(this, trackPromise(scope, safe));
     };
   }
 
@@ -225,13 +228,17 @@ function installTestIsolationGuards(): void {
 
 installTestIsolationGuards();
 
+function isScopeAborted(scope: TestScope): boolean {
+  return scope.aborted || scope.bodyScope?.aborted === true;
+}
+
 /**
  * Defer synchronous mock/upstream restoration when the current test has timed out or
  * still has in-flight Worker/DB/fetch work. Normal tests run cleanup immediately.
  */
 export function deferOrRunCleanup(fn: () => void): void {
   const scope = scopeStore.getStore() ?? activeScope;
-  if (scope && (scope.aborted || scope.inFlight.size > 0)) {
+  if (scope && (isScopeAborted(scope) || scope.inFlight.size > 0)) {
     scope.deferredCleanups.push(fn);
     return;
   }
@@ -244,7 +251,10 @@ function flushDeferredCleanups(scope: TestScope): void {
 }
 
 async function quiesceScope(scope: TestScope): Promise<void> {
-  if (scope.inFlight.size === 0 && !scope.aborted) return;
+  if (scope.quiesced) return;
+  scope.quiesced = true;
+  const aborted = isScopeAborted(scope);
+  if (scope.inFlight.size === 0 && !aborted) return;
   const deadline = Date.now() + QUIESCE_TIMEOUT_MS;
   while (scope.inFlight.size > 0) {
     const remaining = deadline - Date.now();
@@ -260,7 +270,7 @@ async function quiesceScope(scope: TestScope): Promise<void> {
   }
   // If timed out, give one macrotask turn so immediate post-timeout continuations unwind
   // before deferred cleanup restores real upstream implementations.
-  if (scope.aborted) {
+  if (aborted) {
     await new Promise<void>((resolve) => origSetTimeout(resolve, 0));
     if (scope.inFlight.size > 0) {
       const remaining = Math.max(0, deadline - Date.now());
@@ -283,31 +293,83 @@ async function assertNoExternalRequests() {
   if (requests) throw new Error(`Unmocked outbound requests:\n${requests}`);
 }
 
+const wrappedAfterEachHooks = new WeakSet<Function>();
+
+function wrapSuiteAfterEachHooks(suite: unknown): void {
+  let current = suite as { suite?: unknown; file?: unknown } | null | undefined;
+  while (current) {
+    const hooks = TestRunner.getSuiteHooks(current as Parameters<typeof TestRunner.getSuiteHooks>[0]);
+    if (hooks?.afterEach) {
+      for (let i = 0; i < hooks.afterEach.length; i++) {
+        const orig = hooks.afterEach[i];
+        if (!orig || wrappedAfterEachHooks.has(orig)) continue;
+        // Run each afterEach hook inside the test's non-aborted teardownScope so a
+        // timed-out test's own cleanup (e.g. D1 DELETE / DROP TRIGGER) succeeds while
+        // zombie continuations from the timed-out test body stay in aborted bodyScope.
+        const wrapped = Object.assign(function teardownScopeHook(this: unknown, ...args: unknown[]) {
+          const scope = scopeStore.getStore() ?? activeScope;
+          const teardown = scope?.teardownScope;
+          if (!teardown) return (orig as (...a: unknown[]) => unknown).apply(this, args);
+          const prevActive = activeScope;
+          activeScope = teardown;
+          try {
+            const result = scopeStore.run(teardown, () => (orig as (...a: unknown[]) => unknown).apply(this, args));
+            if (result && typeof (result as PromiseLike<unknown>).then === "function") {
+              return Promise.resolve(result).finally(() => {
+                if (activeScope === teardown) activeScope = prevActive;
+              });
+            }
+            if (activeScope === teardown) activeScope = prevActive;
+            return result;
+          } catch (err) {
+            if (activeScope === teardown) activeScope = prevActive;
+            throw err;
+          }
+        }, orig);
+        wrappedAfterEachHooks.add(wrapped);
+        hooks.afterEach[i] = wrapped as typeof orig;
+      }
+    }
+    const next = "filepath" in current ? null : (current.suite ?? current.file);
+    current = next === current ? null : (next as typeof current);
+  }
+}
+
 aroundEach(async (runTest) => {
-  const scope: TestScope = { aborted: false, inFlight: new Set(), deferredCleanups: [] };
-  activeScope = scope;
+  const bodyScope: TestScope = { aborted: false, quiesced: false, inFlight: new Set(), deferredCleanups: [] };
+  const teardownScope: TestScope = {
+    aborted: false,
+    quiesced: false,
+    inFlight: bodyScope.inFlight,
+    deferredCleanups: bodyScope.deferredCleanups,
+    bodyScope,
+  };
+  bodyScope.teardownScope = teardownScope;
+  activeScope = bodyScope;
   try {
-    await scopeStore.run(scope, () => runTest());
+    await scopeStore.run(bodyScope, () => runTest());
   } finally {
-    await quiesceScope(scope);
-    flushDeferredCleanups(scope);
-    if (activeScope === scope) activeScope = null;
+    await quiesceScope(bodyScope);
+    flushDeferredCleanups(bodyScope);
+    if (activeScope === bodyScope || activeScope === teardownScope) activeScope = null;
   }
 });
 
 beforeEach((ctx) => {
-  const scope = scopeStore.getStore() ?? activeScope;
-  if (!scope) return;
+  const bodyScope = scopeStore.getStore() ?? activeScope;
+  if (!bodyScope) return;
+  wrapSuiteAfterEachHooks(ctx.task.suite ?? ctx.task.file);
   ctx.signal.addEventListener("abort", () => {
-    scope.aborted = true;
+    bodyScope.aborted = true;
   }, { once: true });
 });
 
 afterEach(async () => {
   const scope = scopeStore.getStore() ?? activeScope;
-  if (scope) {
-    await quiesceScope(scope);
-    flushDeferredCleanups(scope);
+  const target = scope?.bodyScope ?? scope;
+  if (target) {
+    await quiesceScope(target);
+    flushDeferredCleanups(target);
   }
   await assertNoExternalRequests();
 });
