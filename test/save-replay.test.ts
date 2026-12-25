@@ -4,6 +4,7 @@
  */
 import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:test";
 import { beforeEach, describe, expect, it } from "vitest";
+import { BEACON_DETAILS, BEACON_EVENTS } from "../src/analytics";
 import worker from "../src/index";
 import { replaySaves, type ReplayItem } from "../src/save-replay";
 import { checkedSave, putSave, removeSave, saveSnapshot, type SaveVersion } from "../src/saves";
@@ -155,6 +156,10 @@ describe("網站路徑", () => {
       expect((await call("POST", "/replay", { items })).status, JSON.stringify(items)?.slice(0, 80)).toBe(400);
     }
     expect((await now()).saves).toEqual({});
+  });
+
+  it("補不成而丟掉的次數由頁面回報：名稱在收得下的清單裡", () => {
+    expect([BEACON_EVENTS.has("card_save_replay"), BEACON_DETAILS.has("dropped")]).toEqual([true, true]);
   });
 
   it("別人的存檔碰不到", async () => {
