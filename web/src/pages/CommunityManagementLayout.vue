@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { RouterLink, RouterView, useRoute } from 'vue-router';
 import { useReviewer } from '@/lib/review';
 import { useSession } from '@/lib/session';
@@ -10,10 +10,11 @@ import { siteName } from '../../../shared/site-name';
 import ReviewBadge from '@/components/ReviewBadge.vue';
 import { REPORT_QUEUE_API } from '@/lib/card-reports';
 import { communityRequest } from '@/lib/community';
-import { eventsOpen, roomsOpen } from '@/lib/features';
+import { eventsOpen, roomsOpen, roomsPending } from '@/lib/features';
 import { useRoomModerationMessages } from '@/lib/games-messages';
 import { fetchRoomQueue } from '@/lib/room-moderation';
 import { revealInScroller } from '@/lib/scroll-reveal';
+const NotFoundPage = defineAsyncComponent(() => import('@/pages/NotFoundPage.vue'));
 const route = useRoute();
 const reviewer = useReviewer();
 const session = useSession();
@@ -42,6 +43,7 @@ const canPay = ref(false);
 const pendingReports = ref<number | null>(null);
 /** 待處理的房間檢舉；null 是讀不到或沒有資格 */
 const pendingRooms = ref<number | null>(null);
+const roomsAsked = ref(false);
 const roomTextReady = useRoomModerationMessages();
 watch([() => route.path, () => reviewer.reviewer, () => session.me?.accountNumId], async () => {
   if (!reviewer.reviewer) return;
@@ -63,7 +65,7 @@ watch([() => route.path, () => reviewer.reviewer, () => session.me?.accountNumId
     const queue = token && await fetchRoomQueue(token, 'open', 0, 1);
     if (queue) next = queue.total ?? queue.items.length;
   } catch { /* 讀不到就不顯示；直接打網址時頁面會說明原因 */ }
-  if (routeKey === route.path && account === session.me?.accountNumId) pendingRooms.value = next;
+  if (routeKey === route.path && account === session.me?.accountNumId) { pendingRooms.value = next; roomsAsked.value = true; }
 }, { immediate: true });
 onMounted(async () => {
   try { const token = await session.accessToken(); if (token) canPay.value = (await campaignsCached(token)).canEdit; } catch { /* 讀不到就不顯示發放分頁 */ }
@@ -86,6 +88,9 @@ const visible = computed(() => {
 });
 /** 沒開的功能跟亂打的網址看到同一頁：整頁的找不到頁，不套工作台 */
 const closed = computed(() => route.meta.feature === 'events' && !eventsOpen.value);
+/** 房間檢舉：開關關著時，還有沒處理完的、或正在看某一件才開得出來；問到之前先不畫，免得閃一下 */
+const roomsShut = computed(() => route.meta.managementTab !== 'roomReports' || roomsOpen.value || route.query.case ? ''
+  : roomsPending.value || (reviewer.reviewer && !roomsAsked.value) ? 'asking' : pendingRooms.value === 0 ? 'shut' : '');
 const { locale } = useI18n();
 const brand = computed(() => siteName(String(locale.value)));
 // 窄螢幕的分頁列是橫向捲動：作用中的分頁沒有完整落在列裡就捲進來，不被右緣切掉。
@@ -112,6 +117,8 @@ onBeforeUnmount(() => navObserver?.disconnect());
 </script>
 <template>
   <RouterView v-if="closed" />
+  <NotFoundPage v-else-if="roomsShut === 'shut'" />
+  <template v-else-if="roomsShut" />
   <!-- 卡片審核每天要進出很多次：手機上收起站名、大標與說明，只留分頁條，第一張卡不必捲（2026-11-02 體檢 R6） -->
   <div v-else class="page community-management" :class="{ 'community-management--compact': ['reviews','reports','roomReports','cases','history','cards'].includes(String(route.meta.managementTab)) }">
     <header class="management-head">

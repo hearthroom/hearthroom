@@ -51,7 +51,7 @@ describe("開房", () => {
     const { room, open, page, panels, tell, port } = rig();
     await open(create);
     expect(asked).toEqual([{ path: "/rooms/extensions?card=7", body: undefined }, { path: "/rooms", body: { card: "7", options: { capacity: 4 }, page: { roleId: "role", workshopHash: "h", assetVersion: 3 } } }]);
-    expect(panels.confirmStart).toHaveBeenCalledWith(24, []);
+    expect(panels.confirmStart).toHaveBeenCalledWith([]);
     expect([page.mark.mock.calls, page.load.mock.calls.length]).toEqual([[[CODE]], 0]);
     // 離開後舞台要一頁乾淨的：載入不帶房間的那一頁
     port!.goSolo!();

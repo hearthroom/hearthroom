@@ -4,26 +4,26 @@
  *
  * 由站台畫在卡片之上，卡片關不掉、也不能代按。宿主交進 RoomPanelHost，並用露出的兩個方法開面板：
  *   open(panel, memberId?, anchor?)  卡片要求打開面板時叫；開不了回 false
- *   confirmStart(retentionHours?, extensions?)  開房之前叫；第一次看須知，之後直接回 true；有開擴充時每次都列出這間房會用哪些
+ *   confirmStart(extensions?)  開房之前叫；有開擴充才問，列出這間房會用哪些，沒有就直接回 true
  *   showWithdrawn()  房間因為這張卡不能再玩而結束時叫；別的結束原因不要叫
  * 倒數的那一條看 info.closingAt 自己出現。
  * 停住的那一條只給旁觀的人：玩家在畫面前時系統一定已經挑了人接手，閃一下反而嚇到人。
  *
  * 檢舉與封鎖不靠房間連線，所以房間結束時這兩張留著，其餘的關掉。
  */
-import { computed, nextTick, ref, watch } from "vue";
+import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useSession } from "@/lib/session";
 import { dateTime } from "@/lib/format";
 import { useLocalePath } from "@/lib/use-locale";
 import { useRoomsMessages } from "@/lib/games-messages";
+import { installPrompt } from "@/lib/pwa";
 import { blockRoomMember, roomErrorCode, type RoomAnchor, type RoomExtension, type RoomPanelHost, type RoomPanelMember, type RoomPanelName } from "@/lib/rooms";
 import PresetSheet from "@/components/preset/PresetSheet.vue";
 import ActionToast from "@/components/ActionToast.vue";
 import RoomClosing from "./RoomClosing.vue";
 import RoomInvite from "./RoomInvite.vue";
 import RoomExtensions from "./RoomExtensions.vue";
-import RoomNotes from "./RoomNotes.vue";
 import RoomReport from "./RoomReport.vue";
 import RoomRow from "./RoomRow.vue";
 
@@ -36,7 +36,7 @@ const ready = useRoomsMessages();
 type Person = Pick<RoomPanelMember, "id" | "name" | "avatarUrl">;
 interface RoomRef { code: string; cardName: string }
 type View =
-  | { name: "start"; retentionHours?: number | null; extensions?: readonly RoomExtension[]; /** 須知看過了，只列擴充 */ seen?: boolean }
+  | { name: "start"; extensions: readonly RoomExtension[] }
   | { name: "restricted"; until: number }
   | { name: "invite" | "members" | "end" }
   | { name: "member" | "remove"; who: Person }
@@ -49,6 +49,9 @@ const state = computed(() => props.host.state);
 const info = computed(() => state.value?.info ?? null);
 const closing = computed(() => info.value?.closingAt ?? null);
 const withdrawn = ref(false);
+/** 玩到一半、或正要看房間為什麼結束時，不跳「裝到主畫面」。 */
+watch(() => !!state.value || withdrawn.value, (on) => { installPrompt.inRoom = on; }, { immediate: true });
+onUnmounted(() => { installPrompt.inRoom = false; });
 const isHost = computed(() => !!info.value && info.value.host === info.value.self);
 const busy = ref(false);
 const error = ref("");
@@ -84,18 +87,14 @@ function open(panel: RoomPanelName, memberId?: string | null, anchor?: RoomAncho
 const person = ({ id, name, avatarUrl }: Person): Person => ({ id, name, avatarUrl });
 const roomRef = (): RoomRef | null => state.value ? { code: state.value.code, cardName: state.value.cardName } : null;
 
-const SEEN = "rooms.notes.seen";
 let startDone: ((ok: boolean) => void) | null = null;
-function seenNotes(): boolean { try { return localStorage.getItem(SEEN) === "1"; } catch { return false; } }
-function confirmStart(retentionHours?: number | null, extensions: readonly RoomExtension[] = []): Promise<boolean> {
-  const seen = seenNotes();
-  if (seen && !extensions.length) return Promise.resolve(true);
+function confirmStart(extensions: readonly RoomExtension[] = []): Promise<boolean> {
+  if (!extensions.length) return Promise.resolve(true);
   startDone?.(false);
-  void show([{ name: "start", retentionHours, extensions, seen }]);
+  void show([{ name: "start", extensions }]);
   return new Promise((resolve) => { startDone = resolve; });
 }
 function finishStart(ok: boolean) {
-  if (ok) { try { localStorage.setItem(SEEN, "1"); } catch { /* 存不了就下次再看一次 */ } }
   void closeAll();
   startDone?.(ok);
   startDone = null;
@@ -195,7 +194,7 @@ const title = computed(() => {
     <Teleport v-if="paused" to="body">
       <section class="room-paused" role="status" data-testid="room-paused">
         <strong>{{ $t("rooms.paused.title") }}</strong>
-        <!-- 房間要結束時不說進度還在 -->
+        <!-- 房間要結束時不說會繼續 -->
         <p v-if="closing === null">{{ $t("rooms.paused.body") }}</p>
       </section>
     </Teleport>
@@ -205,7 +204,6 @@ const title = computed(() => {
         <template v-if="view.name === 'start'">
           <p class="muted">{{ $t("rooms.start.body") }}</p>
           <RoomExtensions :items="view.extensions" mine />
-          <RoomNotes v-if="!view.seen" :retention-hours="view.retentionHours" />
           <div class="modal__actions">
             <button type="button" class="btn" @click="finishStart(false)">{{ $t("dialog.cancel") }}</button>
             <button type="button" class="btn btn--primary" data-autofocus data-testid="room-start" @click="finishStart(true)">{{ $t("rooms.start.open") }}</button>
@@ -226,7 +224,7 @@ const title = computed(() => {
           <button v-if="closing === null" type="button" class="btn btn--lg" data-testid="room-invite" @click="push({ name: 'invite' })">{{ $t("rooms.invite.title") }}</button>
           <div v-if="isHost" class="room-panel__rows room-panel__host">
             <label v-if="closing === null" class="room-panel__switch">
-              <span><strong>{{ $t("rooms.members.lock") }}</strong><small>{{ $t("rooms.members.lockHint") }}</small></span>
+              <strong>{{ $t("rooms.members.lock") }}</strong>
               <input type="checkbox" role="switch" :checked="state.info.locked" :disabled="busy" data-testid="room-lock" @change="($event.target as HTMLInputElement).checked = state!.info.locked; setLocked(!state!.info.locked)" />
             </label>
             <RoomRow action danger :title="$t('rooms.members.end')" data-testid="room-end" @click="push({ name: 'end' })">
@@ -302,9 +300,7 @@ const title = computed(() => {
 .room-panel__rows { display: grid; margin: 0 calc(-1 * var(--s-2)); }
 .room-panel__host { padding-top: var(--s-2); border-top: 1px solid var(--line); }
 .room-panel__switch { display: flex; align-items: center; gap: var(--s-3); min-height: 56px; padding: var(--s-1) var(--s-2); cursor: pointer; }
-.room-panel__switch span { flex: 1; min-width: 0; display: grid; gap: 1px; }
-.room-panel__switch strong { font-weight: 500; font-size: 15px; }
-.room-panel__switch small { font-size: 13px; line-height: 1.45; color: var(--text-2); }
+.room-panel__switch strong { flex: 1; min-width: 0; font-weight: 500; font-size: 15px; }
 .room-panel__switch input { width: 20px; height: 20px; flex: none; accent-color: var(--accent-btn); }
 .room-panel__confirm { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-1); }
 .room-panel__danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: transparent; }
