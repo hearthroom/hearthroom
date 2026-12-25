@@ -18,12 +18,19 @@ import { HttpError, type Env } from "./types";
 type Ctx = Context<{ Bindings: Env }>;
 
 /** 房間服務給主站叫的（rooms/src/room.ts）。accountKey 是站內成員編號，只在伺服器之間用，不送到頁面。 */
-export interface RoomPerson { accountKey: string; name: string; avatarUrl: string; mutes: string[] }
+export interface RoomPerson { accountKey: string; name: string; avatarUrl: string; mutes: string[]; /** 封鎖名單的版次：先後顛倒時，舊的不會蓋掉新的。 */ mutesRev: number }
 type Failure = { ok: false; code: string; data?: Record<string, unknown> };
 export interface RoomStub {
   enter(code: string, version: string, person: RoomPerson, request: { create: unknown } | { join: { spectator: boolean; resume?: number } }): Promise<{ ok: true; ticket: string; page: number } | Failure>;
   next(person: RoomPerson, options: unknown, opening: { code: string; version: string } | null): Promise<{ ok: true; code: string | null } | Failure>;
   preview(accountKey: string): Promise<{ version: string; host: { name: string; avatarUrl: string }; people: Array<{ name: string; avatarUrl: string }>; capacity: number; full: boolean; spectatable: boolean } | null>;
+  /** 檢舉用：檢舉的人自己看得到的一段文字。target 與 people 是站內成員編號。結束後一天內也拿得到。 */
+  evidence(reporterKey: string, targetId: string, anchor: number | null): Promise<
+    | { ok: true; evidence: { target: string; /** 檢舉的人在房裡的代號。 */ reporter: string; version: string; endedAt: number | null; people: string[]; messages: Array<{ seq: number; at: number; from: string; lead: boolean; text: string }> } }
+    | { ok: false; code: "ROOM_NOT_FOUND" | "NOT_PARTICIPANT" | "TARGET_NOT_FOUND" }>;
+  /** 待過這間房的人，才能把房內的成員代號換成站內成員編號。 */
+  accountOf(requesterKey: string, memberId: string): Promise<string | null>;
+  setMutes(accountKey: string, mutes: string[], rev: number): Promise<void>;
   membership(accountKey: string): Promise<{ roomId: string; memberId: string; version: string; from: string | null } | null>;
 }
 export interface RoomNamespace { idFromName(code: string): { toString(): string }; get(id: { toString(): string }): RoomStub }
@@ -105,8 +112,8 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     return code;
   };
   const personOf = async (c: Ctx, member: Member, roomId: string): Promise<RoomPerson> => {
-    const [face, { mutes }] = await Promise.all([roomFace(c.env, member.id, roomId), readBlockedSnapshot(c.env.DB, member.id)]);
-    return { accountKey: member.id, ...face, mutes };
+    const [face, { mutes, revision }] = await Promise.all([roomFace(c.env, member.id, roomId), readBlockedSnapshot(c.env.DB, member.id)]);
+    return { accountKey: member.id, ...face, mutes, mutesRev: revision };
   };
   const body = async (c: Ctx) => { const b: unknown = await c.req.json().catch(() => null); if (!record(b)) throw refuse("INVALID_ARGS"); return b; };
   const pageOf = (raw: unknown): RoomPageVersion => {

@@ -165,5 +165,3 @@ export function createMemberBlockRoutes(getRoomBridge?: (env: Env) => RoomBlockS
 
   return routes;
 }
-
-export const memberBlockRoutes = createMemberBlockRoutes();

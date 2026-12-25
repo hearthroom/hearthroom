@@ -6,7 +6,7 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import { ROOM_FRAME_MAX, roomCreateArgs, roomError, type ClientFrame, type ServerFrame } from "../../stage/src/common/room";
-import { RoomEngine, type RoomEntry, type RoomOutput, type RoomPerson, type RoomPreview, type RoomMembership, type RoomSnapshot, type RoomTrace, type RoomWrite } from "../../stage/src/common/room-engine";
+import { RoomEngine, roomAccountOf, roomEvidence, type RoomEvidenceResult, type RoomEntry, type StoredMessage, type RoomOutput, type RoomPerson, type RoomPreview, type RoomMembership, type RoomSnapshot, type RoomTrace, type RoomWrite } from "../../stage/src/common/room-engine";
 import { ROOM_CLOSE, ROOM_PROTOCOL, type ResumeFrame } from "../../stage/src/common/room-socket";
 import { signTicket } from "./ticket";
 
@@ -53,7 +53,7 @@ export const ticketOf = (request: Request): string | null => {
   return request.headers.get("Upgrade") === "websocket" && protocol === ROOM_PROTOCOL && ticket ? ticket : null;
 };
 const RESERVED = /[\u0000-\u001f]/g;
-const tidy = ({ accountKey, name, avatarUrl, mutes }: RoomPerson): RoomPerson => ({ accountKey, name: name.replace(RESERVED, "").slice(0, 40), avatarUrl, mutes: mutes?.slice(0, MUTES_MAX) });
+const tidy = ({ accountKey, name, avatarUrl, mutes, mutesRev }: RoomPerson): RoomPerson => ({ accountKey, name: name.replace(RESERVED, "").slice(0, 40), avatarUrl, mutes: mutes?.slice(0, MUTES_MAX), mutesRev });
 
 export class Room extends DurableObject<Env> {
   private engine: RoomEngine | null = null;
@@ -100,7 +100,7 @@ export class Room extends DurableObject<Env> {
   /** 這一間已經結束，但開好的下一間還在、他又是原本的成員，就告訴他入口。別間還是這一間結束的，對其他人都一樣。問不到就不帶入口。 */
   private async unavailable(accountKey: string) {
     const trace = this.trace();
-    const found = trace && Date.now() < trace.until && trace.members.includes(accountKey) && (await this.stub(trace.next).entry(accountKey, false).catch(() => "gone" as const)) !== "gone";
+    const found = trace?.next && Date.now() < trace.until && trace.people.some((p) => !p.removed && p.accountKey === accountKey) && (await this.stub(trace.next).entry(accountKey, false).catch(() => "gone" as const)) !== "gone";
     return roomError("ROOM_UNAVAILABLE", undefined, found ? { next: trace.next } : undefined);
   }
   private trace(): RoomTrace | null {
@@ -209,10 +209,26 @@ export class Room extends DurableObject<Env> {
   /** 進房前的平台頁面用。進不去的一律 null。 */
   async preview(accountKey: string): Promise<RoomPreview | null> { return this.engine?.preview(accountKey) ?? null; }
 
-  /** 他在房間裡封鎖或解除封鎖了人。 */
-  async setMutes(accountKey: string, mutes: string[]): Promise<void> {
+  /** 結束後保留的期限內才有。 */
+  private kept(): RoomTrace | null { const trace = this.trace(); return trace && Date.now() < trace.until ? trace : null; }
+  /** 檢舉：只有待過這間房的人，拿得到他自己看得到的那一段文字。結束後保留的期限內也行。 */
+  async evidence(reporterKey: string, targetId: string, anchor: number | null): Promise<RoomEvidenceResult | { ok: false; code: "ROOM_NOT_FOUND" }> {
+    if (this.engine) return this.engine.evidence(reporterKey, targetId, anchor);
+    const kept = this.kept();
+    if (!kept) return { ok: false, code: "ROOM_NOT_FOUND" };
+    return roomEvidence(kept, this.exec<{ json: string }>("SELECT json FROM log ORDER BY seq").map((r) => JSON.parse(r.json) as StoredMessage), reporterKey, targetId, anchor);
+  }
+  /** 封鎖：把房內的成員代號換成帳號鍵。 */
+  async accountOf(requesterKey: string, memberId: string): Promise<string | null> {
+    if (this.engine) return this.engine.accountOf(requesterKey, memberId);
+    const kept = this.kept();
+    return kept && roomAccountOf(kept, requesterKey, memberId);
+  }
+
+  /** 他封鎖或解除封鎖了人；rev 是名單的版次。 */
+  async setMutes(accountKey: string, mutes: string[], rev?: number): Promise<void> {
     await this.wake();
-    if (this.engine) await this.apply(this.engine.setMutes(accountKey, mutes.slice(0, MUTES_MAX), Date.now()));
+    if (this.engine) await this.apply(this.engine.setMutes(accountKey, mutes.slice(0, MUTES_MAX), Date.now(), rev));
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -331,7 +347,11 @@ export class Room extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     const now = Date.now();
-    if (!this.engine) { if ((this.trace()?.until ?? 0) <= now) await this.ctx.storage.deleteAll(); return; }
+    if (!this.engine) {
+      const until = this.trace()?.until ?? 0;
+      if (until <= now) await this.ctx.storage.deleteAll(); else await this.setAlarm(until);
+      return;
+    }
     await this.wake();
     // 行動網路斷掉時常常收不到關閉通知：太久沒有 ping 的連線自己收掉
     for (const [ws, at] of this.sockets()) {
@@ -388,13 +408,18 @@ export class Room extends DurableObject<Env> {
     }
     if (destroyed) {
       this.engine = null;
-      // 一次全刪，鬧鐘也一起；刪的時候執行環境不會放別的事件進來
-      await this.ctx.storage.deleteAll();
-      if (destroyed.trace) {
+      const { trace } = destroyed;
+      // 沒有要留的就一次全刪，鬧鐘也一起；刪的時候執行環境不會放別的事件進來
+      if (!trace.next && !this.exec("SELECT 1 FROM log WHERE json_extract(json, '$.text') IS NOT NULL LIMIT 1").length) { await this.ctx.storage.deleteAll(); return; }
+      // 只留說過的文字（檢舉要用）與下一間的入口；卡片資料、憑證與其他的都刪掉
+      try { this.ctx.storage.transactionSync(() => {
+        this.exec("DELETE FROM log WHERE json_extract(json, '$.text') IS NULL");
+        this.exec("UPDATE log SET json = json_remove(json, '$.data') WHERE json_extract(json, '$.data') IS NOT NULL");
+        for (const table of ["meta", "members", "entries", "tickets", "faults"]) this.exec(`DROP TABLE ${table}`);
         this.exec("CREATE TABLE trace (json TEXT NOT NULL)");
-        this.exec("INSERT INTO trace (json) VALUES (?)", JSON.stringify(destroyed.trace));
-        await this.setAlarm(destroyed.trace.until);
-      }
+        this.exec("INSERT INTO trace (json) VALUES (?)", JSON.stringify(trace));
+      }); } catch (e) { this.restart(e); }
+      await this.setAlarm(trace.until);
       return;
     }
     if (out.alarmAt === null) return;

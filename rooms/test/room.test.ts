@@ -338,23 +338,67 @@ it("看不懂或太大的內容：不算有人在動，太多就收線；太大�
   expect(await two.closed).toBe(4003);
 });
 
-it("房間結束就刪掉全部內容；開過下一間的只留入口與原本的成員，一天後也刪掉", async () => {
+it("房間結束就刪掉內容；說過的文字與下一間的入口多留一天，之後也刪掉", async () => {
   const tables = (code: string) => runInDurableObject(stubOf(code), (_o, state) => state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE name NOT LIKE '\\_cf%' ESCAPE '\\'").toArray().map((r) => r.name));
-  for (const onward of [false, true]) {
+  for (const [onward, talked] of [[false, false], [false, true], [true, false]]) {
     const rooms = harness();
     const [a, b] = [rooms.person("A"), rooms.person("B")];
     const { code } = await a.sdk.room.create({ capacity: 2 });
-    await b.sdk.room.join({ code }); await a.sdk.room.data.set("secret", "x"); await a.sdk.room.send({ text: "hello" }); await rooms.settle();
+    await b.sdk.room.join({ code }); await a.sdk.room.data.set("secret", "x"); await a.sdk.room.send({ data: { hidden: 1 } }); if (talked) await a.sdk.room.send({ text: "hello", data: { hidden: 1 } }); await rooms.settle();
     if (onward) { await a.sdk.room.next(); await rooms.settle(); }
     await (onward ? b : a).sdk.room.end(); await rooms.settle();
-    expect(await tables(code)).toEqual(onward ? ["trace"] : []);
-    if (!onward) { expect(await alarmOf(code)).toBe(null); continue; }
+    expect(await tables(code)).toEqual(onward || talked ? ["log", "trace"] : []);
+    if (!onward && !talked) { expect(await alarmOf(code)).toBe(null); continue; }
     const [row] = await runInDurableObject(stubOf(code), (_o, state) => state.storage.sql.exec<{ json: string }>("SELECT json FROM trace").toArray());
-    expect(Object.keys(JSON.parse(row.json))).toEqual(["next", "members", "until"]);
+    expect(Object.keys(JSON.parse(row.json)).sort()).toEqual(["endedAt", "lead", "next", "people", "until", "version"]);
+    const log = await runInDurableObject(stubOf(code), (_o, state) => state.storage.sql.exec<{ json: string }>("SELECT json FROM log").toArray());
+    expect(log.map((r) => [JSON.parse(r.json).text, r.json.includes("hidden")])).toEqual(talked ? [["hello", false]] : []);
     vi.setSystemTime((await alarmOf(code))! + 1);
     await runDurableObjectAlarm(stubOf(code));
     expect(await tables(code)).toEqual([]);
   }
+});
+
+it("檢舉：只有待過的人拿得到，而且只有他當時看得到的文字；房間結束後一天內也行", async () => {
+  const rooms = harness();
+  const [a, b, c, d] = ["A", "B", "C", "D"].map((n) => rooms.person(n));
+  const { code } = await a.sdk.room.create({ capacity: 4 });
+  for (const p of [b, c, d]) await p.sdk.room.join({ code });
+  await rooms.settle();
+  const id = (p: typeof a) => p.sdk.room.info()!.self;
+  const [who, whom] = [id(b), id(c)];
+  await b.sdk.room.send({ text: "one" }); await b.sdk.room.send({ text: "whisper", to: [id(a)] }); await b.sdk.room.send({ data: { move: 1 } }); await rooms.settle();
+  vi.setSystemTime(Date.now() + 10); await d.sdk.room.leave(); vi.setSystemTime(Date.now() + 10);
+  await b.sdk.room.send({ text: "two" }); await rooms.settle();
+  const keys = await runInDurableObject(stubOf(code), (_o, state) => Object.fromEntries(state.storage.sql.exec<{ json: string }>("SELECT json FROM members").toArray().map((r) => { const m = JSON.parse(r.json); return [m.name, m.accountKey]; }))) as Record<string, string>;
+  const said = async (reporter: string, target = who) => { const r = await stubOf(code).evidence(keys[reporter] ?? reporter, target, null); return r.ok ? [r.evidence.target, r.evidence.endedAt !== null, r.evidence.messages.map((m) => m.text)] : r.code; };
+  for (const ended of [false, true]) {
+    if (ended) { await a.sdk.room.end(); await rooms.settle(); }
+    expect(await said("A")).toEqual([keys.B, ended, ["one", "whisper", "two"]]);
+    expect(await said("C")).toEqual([keys.B, ended, ["one", "two"]]);
+    expect(await said("D")).toEqual([keys.B, ended, ["one"]]);
+    expect(await said("C", whom)).toEqual([keys.C, ended, []]);
+    expect([await said("nobody"), await said("A", "m_none")]).toEqual(["NOT_PARTICIPANT", "TARGET_NOT_FOUND"]);
+    expect([await stubOf(code).accountOf(keys.A, who), await stubOf(code).accountOf("nobody", who), await stubOf(code).accountOf(keys.A, "m_none")]).toEqual([keys.B, null, null]);
+  }
+  vi.setSystemTime(Date.now() + 24 * 3_600_000 + 1);
+  expect([await said("A"), await stubOf(code).accountOf(keys.A, who)]).toEqual(["ROOM_NOT_FOUND", null]);
+});
+
+it("封鎖名單帶版次：比手上舊的不收，不管從哪一條路來", async () => {
+  const rooms = harness();
+  const [a, b] = [rooms.person("A"), rooms.person("B")];
+  const { code } = await a.sdk.room.create({ capacity: 2 });
+  await b.sdk.room.join({ code }); await rooms.settle();
+  const key = async (name: string) => runInDurableObject(stubOf(code), (_o, state) => state.storage.sql.exec<{ json: string }>("SELECT json FROM members").toArray().map((r) => JSON.parse(r.json)).find((m) => m.name === name).accountKey as string);
+  const [ka, kb] = [await key("A"), await key("B")];
+  const muted = async () => { await rooms.settle(); return a.sdk.room.members().find((m) => m.name === "B")!.muted; };
+  const person = { accountKey: ka, name: "A", avatarUrl: "" };
+  await stubOf(code).setMutes(ka, [kb], 3); expect(await muted()).toBe(true);
+  await stubOf(code).setMutes(ka, [], 2); expect(await muted()).toBe(true);
+  const version = (await stubOf(code).membership(ka))!.version;
+  await stubOf(code).enter(code, version, { ...person, mutes: [], mutesRev: 1 }, { join: { spectator: false, resume: 1 } }); expect(await muted()).toBe(true);
+  await stubOf(code).setMutes(ka, [], 4); expect(await muted()).toBe(false);
 });
 
 it("一條連線一接上就送太大的內容，或剛醒來就重複要整間：只收掉他自己，別人不斷線", async () => {

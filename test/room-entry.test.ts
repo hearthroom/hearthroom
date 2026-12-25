@@ -21,6 +21,7 @@ function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?
     preview: async () => ({ version: "v1", host: { name: "Host", avatarUrl: "" }, people: [{ name: "Host", avatarUrl: "" }], capacity: 4, full: false, spectatable: true }),
     enter: async () => ({ ok: true, ticket: "t.t.t", page: 1 }),
     next: async (_p, _o, opening) => ({ ok: true, code: opening?.code ?? null }),
+    evidence: async () => ({ ok: false, code: "ROOM_NOT_FOUND" }), accountOf: async () => null, setMutes: async () => {},
     ...over.room,
   };
   const stub = { enter: note("enter", room.enter), next: note("next", room.next), preview: note("preview", room.preview), membership: note("membership", room.membership) } as RoomStub;
@@ -82,7 +83,7 @@ describe("房間的主站入口", () => {
     expect(names().slice(0, 2)).toEqual(["capture", "enter"]);
     expect(names()).not.toContain("release");
     expect(calls[0][2]).toMatchObject({ roomId: `id-of-${NEXT}`, card: { ref: "7" }, page: { roleId: "r1" } });
-    expect(calls[1].slice(1)).toEqual([NEXT, "v2", { accountKey: alice, name: expect.any(String), avatarUrl: "", mutes: [] }, { create: { capacity: 4 } }]);
+    expect(calls[1].slice(1)).toEqual([NEXT, "v2", { accountKey: alice, name: expect.any(String), avatarUrl: "", mutes: [], mutesRev: expect.any(Number) }, { create: { capacity: 4 } }]);
     expect(await env.DB.prepare("SELECT room_code, card_id, card_name, room_member_id FROM member_recent_rooms WHERE member_id = ?").bind(alice).all().then((r) => r.results)).toEqual([{ room_code: NEXT, card_id: 7, card_name: "測試卡", room_member_id: "m_1" }]);
   });
 

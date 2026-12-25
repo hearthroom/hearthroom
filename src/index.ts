@@ -5,8 +5,8 @@ import { moderationProposalRoutes, proposalById, proposalForCard, reconcileModer
 import { reviewerNames } from "./reviewer-name";
 import { moderationV2Enabled, moderationVisibilityEnabled } from "./moderation-v2";
 import { cardReportRoutes } from "./card-report-routes";
-import { memberBlockRoutes } from "./member-block-routes";
-import { roomReportRoutes } from "./room-report-routes";
+import { createMemberBlockRoutes } from "./member-block-routes";
+import { createRoomReportRoutes } from "./room-report-routes";
 import { roomModerationRoutes } from "./room-moderation-routes";
 import { roomAvatar } from "./room-avatar";
 import { purgeExpiredRoomReportData } from "./room-reports";
@@ -63,6 +63,7 @@ import { bumpOp, bumpApiProxy, failureRoute, refreshRewardBacklog } from './ops-
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { apiProxyRequestPath, proxyApi } from './api-proxy';
 import { createRoomEntryRoutes, newRoomCode } from './room-entry';
+import { roomBlockBridge, roomReportBridge } from './room-bridges';
 import { bindRoomMembership, roomCards, roomsOf } from './room-cards';
 import { roomVersionRoutes, sweepExpiredRoomCardVersions } from './room-version';
 import { accountAuthRoutes, accountAuthMaintenance, canReadSiteSession, siteSessionCookie, siteSessionIdentity, syncNickname } from './account-auth';
@@ -444,8 +445,8 @@ app.route("/", gameSourceRoutes);
 app.route("/", reviewerCardDeleteRoutes);
 app.route("/", commentModerationRoutes);
 app.route("/", cardReportRoutes);
-app.route("/", memberBlockRoutes);
-app.route("/", roomReportRoutes);
+app.route("/", createMemberBlockRoutes(roomBlockBridge));
+app.route("/", createRoomReportRoutes(roomReportBridge));
 app.route("/", roomModerationRoutes);
 app.route("/", reviewAiRoutes);
 app.use('/v1/*',async(c,next)=>{

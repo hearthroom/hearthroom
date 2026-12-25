@@ -101,5 +101,3 @@ export function createRoomReportRoutes(getRoomBridge?: (env: Env) => RoomReportB
 
   return routes;
 }
-
-export const roomReportRoutes = createRoomReportRoutes();
