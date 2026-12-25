@@ -8,12 +8,16 @@
  * 倒數的那一條看 info.closingAt 自己出現。
  * 停住的那一條只給旁觀的人：玩家在畫面前時系統一定已經挑了人接手，閃一下反而嚇到人。
  *
+ * AI 積分：房間給了 state.funding 才有。誰在支付寫在成員面板；AI 停下來時出一條，不蓋住遊戲。
+ *
  * 檢舉與封鎖不靠房間連線，所以房間結束時這兩張留著，其餘的關掉。
  */
 import { computed, nextTick, onUnmounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useSession } from "@/lib/session";
-import { dateTime } from "@/lib/format";
+import { topUpUrl } from "@/lib/topup";
+import { dateTime, whole } from "@/lib/format";
+import { stopFunding, useRoomFunding, type FundingEvent } from "@/lib/room-funding";
 import { useLocalePath } from "@/lib/use-locale";
 import { useRoomsMessages } from "@/lib/games-messages";
 import { installPrompt } from "@/lib/pwa";
@@ -22,8 +26,11 @@ import PresetSheet from "@/components/preset/PresetSheet.vue";
 import ActionToast from "@/components/ActionToast.vue";
 import RoomClosing from "./RoomClosing.vue";
 import RoomInvite from "./RoomInvite.vue";
+import RoomPay from "./RoomPay.vue";
+import RoomPayment from "./RoomPayment.vue";
 import RoomReport from "./RoomReport.vue";
 import RoomRow from "./RoomRow.vue";
+import RoomSpending from "./RoomSpending.vue";
 
 const props = defineProps<{ host: RoomPanelHost; /** 封鎖名單的網址；卡片子網域沒有站內路由時由宿主給完整網址。 */ blocksHref?: string }>();
 const { t } = useI18n();
@@ -35,7 +42,10 @@ type Person = Pick<RoomPanelMember, "id" | "name" | "avatarUrl">;
 interface RoomRef { code: string; cardName: string }
 type View =
   | { name: "restricted"; until: number }
-  | { name: "invite" | "members" | "end" }
+  | { name: "invite" | "members" | "end" | "payment" | "about" }
+  /** 有 limit 就是改上限。 */
+  | { name: "pay"; roomId: string; limit?: number | null }
+  | { name: "spending"; roomId: string; total: number }
   | { name: "member" | "remove"; who: Person }
   | { name: "blocksFull"; who: Person; room: RoomRef }
   | { name: "report"; who: Person; room: RoomRef; anchor?: RoomAnchor };
@@ -53,6 +63,7 @@ const isHost = computed(() => !!info.value && info.value.host === info.value.sel
 const busy = ref(false);
 const error = ref("");
 const reportTitle = ref("");
+const payTitle = ref("");
 const blocksUrl = computed(() => props.blocksHref ?? lp("/settings/content#blocked"));
 
 // ---- 面板的進出 ----
@@ -64,7 +75,8 @@ async function show(next: View[], focus = true) {
   stack.value = next;
   if (!inside || !next.length || !focus) return;
   await nextTick();
-  (body.value?.querySelector<HTMLElement>("[data-autofocus]") ?? body.value?.querySelector<HTMLElement>("input, textarea, button, a"))?.focus();
+  const first = body.value?.querySelector<HTMLElement>("[data-autofocus], input[type=radio], textarea") ?? body.value;
+  first?.focus({ preventScroll: first === body.value });
 }
 const push = (next: View) => show([...stack.value, next]);
 const back = () => show(stack.value.slice(0, -1));
@@ -73,6 +85,7 @@ const closeAll = () => show([]);
 function open(panel: RoomPanelName, memberId?: string | null, anchor?: RoomAnchor): boolean {
   const now = state.value;
   if (!now) return false;
+  if (panel === "payment") { if (!payStep.value) return false; void show([payStep.value]); return true; }
   if (panel === "invite" || panel === "members") { void show([{ name: panel }]); return true; }
   // 舞台認得、這一版還沒有的面板：說做不到，不開一張空的
   if (panel !== "member") return false;
@@ -93,7 +106,7 @@ defineExpose({ open, showRestricted, showWithdrawn });
 
 watch(state, (now) => {
   if (now) { withdrawn.value = false; return; }
-  const keep = stack.value.filter((v) => v.name === "report" || v.name === "blocksFull" || v.name === "restricted");
+  const keep = stack.value.filter((v) => v.name === "report" || v.name === "blocksFull" || v.name === "restricted" || v.name === "spending");
   if (keep.length !== stack.value.length) void show(keep);
 });
 
@@ -168,6 +181,92 @@ async function undoBlock(id: string, who: Person, room: RoomRef) {
   }
 }
 
+// ---- AI 積分 ----
+const funding = useRoomFunding({
+  link: () => state.value?.funding ?? null,
+  token: () => session.accessToken(),
+  reopen: async () => props.host.openFunding?.(),
+  told: toldFunding,
+});
+const money = funding.state;
+const nameOf = (id: string) => state.value?.members.find((m) => m.id === id)?.name ?? "";
+const payer = computed(() => money.value?.funding?.payers[0] ?? null);
+const payNote = computed(() => {
+  const now = money.value;
+  if (!now) return "";
+  if (!now.available || now.ai.status === "off") return t("rooms.pay.off");
+  if (now.ai.status === "card_unavailable") return t("rooms.pay.cardOff");
+  if (now.ai.status === "payer_short") return t("rooms.pay.paused");
+  if (!payer.value) return t("rooms.pay.nobody");
+  return payer.value.isSelf ? t("rooms.pay.byYou") : t("rooms.pay.by", { name: nameOf(payer.value.memberId) });
+});
+/** 沒有人支付，或支付的人暫停了：這時別人可以支付。 */
+const canPay = computed(() => { const now = money.value; return !!now?.available && !payer.value?.isSelf && ["needs_payer", "payer_short"].includes(now.ai.status); });
+/** 成員面板的「AI 積分」點下去到哪裡；沒有他能做的就只是一列字。 */
+const payStep = computed<View | null>(() => {
+  const now = money.value, roomId = state.value?.funding?.roomId;
+  if (!now || !roomId) return null;
+  if (payer.value?.isSelf && now.mine) return { name: "payment" };
+  if (canPay.value) return { name: "pay", roomId };
+  return now.mine?.status === "ended" && now.mine.spent ? { name: "spending", roomId, total: now.mine.spent } : null;
+});
+/** AI 停了，請別人接著付。支付的人暫停時也算：不說是誰、為什麼。 */
+const offer = computed(() => canPay.value && (funding.dropped.value || money.value!.ai.status === "payer_short"));
+const offerHidden = ref(false);
+// 請人接著付只說一次：收起過、或已經有人接過，這間房就不再出現；之後從成員面板付
+watch([() => state.value?.funding?.roomId, offer], ([id, on], [was, before]) => { if (id !== was) offerHidden.value = false; else if (before && !on) offerHidden.value = true; });
+/** 自己支付、但暫停了：積分不夠或上限不夠。收起只收這一次，換了上限還是不夠會再說。 */
+const pause = computed(() => { const m = money.value?.mine; return payer.value?.isSelf && m?.status === "paused" && m.pauseReason ? `${m.pauseReason} ${m.paymentId}` : ""; });
+const pauseHidden = ref("");
+watch(pause, (now) => { if (!now) pauseHidden.value = ""; });
+/** 一次只出一條；房間要結束時都不出。 */
+const payBar = computed(() => !state.value || closing.value !== null || paused.value ? null
+  : pause.value ? pause.value === pauseHidden.value ? null : pause.value.startsWith("limit") ? "limit" as const : "credits" as const
+  : offer.value && !offerHidden.value ? "dropped" as const : null);
+// 開始、暫停和停止都會動到積分：右上角跟著更新
+watch(() => { const m = money.value?.mine; return m ? `${m.paymentId} ${m.status}` : ""; }, (now) => { if (now) void session.refreshWallet?.(); });
+// 自己的支付停了，或這時已經有別人在付：開著的面板不留著
+watch([payer, canPay], ([now, can]) => {
+  if (stack.value.some((v) => v.name === "payment" || (v.name === "pay" && v.limit !== undefined)) ? !now?.isSelf : view.value?.name === "pay" && !can) void closeAll();
+});
+
+let endedToast: typeof toast.value = null;
+function toldFunding(event: FundingEvent) {
+  if (event.kind === "started") {
+    const name = nameOf(event.payer.memberId);
+    if (event.payer.isSelf) toast.value = { message: t("rooms.pay.startedMine") };
+    else if (name) toast.value = { message: t("rooms.pay.started", { name }) };
+    return;
+  }
+  // 結束的提示還開著就換數字；已經收掉就不再跳一次，明細裡看得到最新的
+  if (event.kind === "recounted") { if (toast.value && toast.value === endedToast) endedToast.message = t("rooms.pay.ended", { n: whole(event.spent) }); return; }
+  const { roomId, reason, spent } = event;
+  if (spent) { toast.value = { message: t("rooms.pay.ended", { n: whole(spent) }), label: t("rooms.pay.detail"), act: () => { toast.value = null; void show([{ name: "spending", roomId, total: money.value?.mine?.spent ?? spent }]); } }; endedToast = toast.value; }
+  else if (reason === "stopped") toast.value = { message: t("rooms.pay.stopped") };
+  else if (reason === "time_limit") toast.value = { message: t("rooms.pay.timeUp") };
+  else if (reason === "other_room") toast.value = { message: t("rooms.pay.otherRoom") };
+}
+async function stopPaying() {
+  const roomId = state.value?.funding?.roomId, paymentId = money.value?.mine?.paymentId;
+  if (busy.value || !roomId || !paymentId) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    const token = await session.accessToken();
+    if (!token) throw new Error("session required");
+    funding.apply(await stopFunding(token, { roomId, paymentId }));
+  } catch {
+    if (view.value) error.value = t("rooms.actionFailed"); else toast.value = { message: t("rooms.actionFailed") };
+    void funding.refresh();
+  } finally {
+    busy.value = false;
+  }
+}
+const setLimit = (from: View[]) => {
+  const roomId = state.value?.funding?.roomId, mine = money.value?.mine;
+  if (roomId && mine) void show([...from, { name: "pay", roomId, limit: mine.creditLimit }]);
+};
+
 // ---- 遊戲停住 ----
 const paused = computed(() => !!info.value?.leadPaused && !!selfMember.value?.spectator);
 const selfMember = computed(() => state.value?.members.find((m) => m.id === info.value?.self) ?? null);
@@ -176,6 +275,10 @@ const title = computed(() => {
   const v = view.value;
   switch (v?.name) {
     case "restricted": return t("rooms.restricted.title");
+    case "pay": return payTitle.value;
+    case "payment": return t("rooms.pay.method");
+    case "about": return t("rooms.pay.about");
+    case "spending": return t("rooms.spending.title");
     case "invite": return t("rooms.invite.title");
     case "members": return t("rooms.members.title");
     case "end": return t("rooms.end.title");
@@ -201,6 +304,21 @@ const title = computed(() => {
       </section>
     </Teleport>
 
+    <Teleport v-if="payBar" to="body">
+      <section class="room-paused room-bar" role="status" :data-testid="`room-pay-${payBar}`">
+        <div class="room-bar__text">
+          <strong>{{ $t("rooms.pay.aiPaused") }}</strong>
+          <p>{{ $t(payBar === "credits" ? "rooms.pay.creditsShort" : payBar === "limit" ? "rooms.pay.limitShort" : "rooms.pay.dropped") }}</p>
+        </div>
+        <div class="room-bar__actions">
+          <button v-if="payBar === 'credits'" type="button" class="btn" :disabled="busy" data-testid="room-pay-stop" @click="stopPaying">{{ $t("rooms.pay.stop") }}</button>
+          <button v-else type="button" class="btn" @click="payBar === 'limit' ? pauseHidden = pause : offerHidden = true">{{ $t("rooms.pay.close") }}</button>
+          <a v-if="payBar === 'credits'" class="btn btn--primary" :href="topUpUrl()" target="_blank" rel="noopener" data-testid="room-pay-main">{{ $t("rooms.pay.topUp") }}</a>
+          <button v-else type="button" class="btn btn--primary" data-testid="room-pay-main" @click="payBar === 'limit' ? setLimit([]) : open('payment')">{{ $t(payBar === "limit" ? "rooms.pay.adjust" : "rooms.pay.title") }}</button>
+        </div>
+      </section>
+    </Teleport>
+
     <PresetSheet v-if="view" :title="title" testid="room-panel" @close="back">
       <!-- 從卡片裡打開時瀏覽器當成用鍵盤，焦點落在關閉鈕會多一圈框：沒有指定按鈕的面板，焦點先放在內容 -->
       <div ref="body" class="room-panel" :data-view="view.name" tabindex="-1" :data-autofocus="['restricted', 'remove', 'end'].includes(view.name) ? undefined : ''">
@@ -214,6 +332,9 @@ const title = computed(() => {
         <template v-else-if="view.name === 'members' && state">
           <div class="room-panel__rows">
             <RoomRow v-for="m in state.members" :key="m.id" person :title="display(m)" :avatar="m.avatarUrl" :note="memberNote(m)" :action="m.id !== state.info.self" @click="m.id !== state.info.self && push({ name: 'member', who: person(m) })" />
+          </div>
+          <div v-if="payNote" class="room-panel__rows room-panel__host">
+            <RoomRow :title="$t('rooms.pay.method')" :note="payNote" :action="!!payStep" data-testid="room-payment" @click="payStep && push(payStep)" />
           </div>
           <button v-if="closing === null" type="button" class="btn btn--lg" data-testid="room-invite" @click="push({ name: 'invite' })">{{ $t("rooms.invite.title") }}</button>
           <div v-if="isHost" class="room-panel__rows room-panel__host">
@@ -265,6 +386,17 @@ const title = computed(() => {
           </div>
         </template>
 
+        <!-- 改完上限回到上一張，看得到新的上限 -->
+        <RoomPay
+          v-else-if="view.name === 'pay'" :key="view.roomId" v-model:title="payTitle" :room-id="view.roomId" :limit="view.limit"
+          @close="back" @done="(now) => { stack[stack.length - 2]?.name === 'payment' ? back() : closeAll(); funding.apply(now); }" @gone="closeAll(); funding.refresh()"
+        />
+        <RoomPayment v-else-if="view.name === 'payment' && money?.mine" :mine="money.mine" :busy="busy" @stop="stopPaying" @limit="setLimit(stack)" @about="push({ name: 'about' })" />
+        <ul v-else-if="view.name === 'about'" class="room-panel__about" data-testid="pay-about">
+          <li v-for="n in 4" :key="n">{{ $t(`rooms.pay.about${n}`) }}</li>
+        </ul>
+        <RoomSpending v-else-if="view.name === 'spending'" :key="view.roomId" :room-id="view.roomId" :total="view.total" />
+
         <RoomReport
           v-else-if="view.name === 'report'" :key="view.who.id" v-model:title="reportTitle" :can-block="!live(view.who)?.muted"
           :target="{ roomCode: view.room.code, memberId: view.who.id, nickname: view.who.name, avatarUrl: view.who.avatarUrl, anchor: view.anchor }"
@@ -276,7 +408,7 @@ const title = computed(() => {
     </PresetSheet>
 
     <Teleport to="body">
-      <ActionToast v-if="toast" class="room-toast" :message="toast.message" :action-label="toast.label" :busy="busy" @action="toast.act?.()" @dismiss="toast = null" />
+      <ActionToast v-if="toast" class="room-toast" :class="{ 'room-toast--top': payBar || paused }" :message="toast.message" :action-label="toast.label" :busy="busy" @action="toast.act?.()" @dismiss="toast = null" />
     </Teleport>
   </template>
 </template>
@@ -286,7 +418,11 @@ const title = computed(() => {
 .room-panel :deep(p) { margin: 0; }
 .room-panel__rows { display: grid; margin: 0 calc(-1 * var(--s-2)); }
 .room-panel__host { padding-top: var(--s-2); border-top: 1px solid var(--line); }
+.room-panel__about { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; font-size: 14px; line-height: 1.6; color: var(--text-2); }
 .room-panel:focus { outline: none; }
+/* 長的清單還能往下捲時，底部淡出，不把最後一列攔腰切斷；捲到底時落在面板的留白裡，看不見 */
+.room-panel:is([data-view="members"], [data-view="spending"]) { display: flex; flex-direction: column; padding-bottom: 12px; }
+.room-panel:is([data-view="members"], [data-view="spending"])::after { content: ""; position: sticky; bottom: calc(-1 * var(--s-4)); flex: none; height: 28px; margin: calc(-1 * var(--s-3)) calc(-1 * var(--s-2)) -28px; background: linear-gradient(transparent, var(--surface)); pointer-events: none; }
 .room-panel__switch { display: flex; align-items: center; gap: var(--s-3); min-height: 56px; padding: var(--s-1) var(--s-2); cursor: pointer; }
 .room-panel__switch strong { flex: 1; min-width: 0; font-weight: 500; font-size: 15px; }
 .room-panel__switch input { appearance: none; position: relative; flex: none; width: 36px; height: 22px; margin: 0; border-radius: var(--r-pill); background: var(--border-strong); cursor: pointer; transition: background var(--dur) var(--ease); }
@@ -294,6 +430,11 @@ const title = computed(() => {
 .room-panel__switch input:checked { background: var(--accent-btn); }
 .room-panel__switch input:checked::after { transform: translateX(14px); }
 .room-panel__switch input:disabled { opacity: .5; cursor: default; }
+/* 矮的手機：每列收窄，一般人數的房間不用捲就看得到最後的「結束房間」 */
+@media (max-height: 700px) {
+  .room-panel[data-view="members"] { gap: var(--s-2); }
+  .room-panel[data-view="members"] :deep(.room-row), .room-panel__switch { min-height: 48px; }
+}
 .room-panel__confirm { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-1); }
 .room-panel__danger { color: var(--danger); border-color: color-mix(in srgb, var(--danger) 55%, transparent); background: transparent; }
 @media (max-width: 480px) {
@@ -303,10 +444,19 @@ const title = computed(() => {
 /* 停住的橫條與失敗提示都壓過安裝提示（z-index 95），不然看不到，「再試一次」也按不到。
    提示一句話加一顆按鈕，不讓它縮成半個螢幕寬 */
 .room-toast { width: max-content; z-index: 97; }
+/* 下方已經有橫條時換到上面，不蓋住它的字與按鈕 */
+.room-toast--top { bottom: auto; top: calc(72px + env(safe-area-inset-top)); }
 .room-paused {
   position: fixed; z-index: 96; left: 50%; bottom: calc(var(--s-3) + env(safe-area-inset-bottom)); transform: translateX(-50%);
   width: min(560px, calc(100vw - 2 * var(--s-3))); padding: var(--s-3) var(--s-4);
   background: var(--surface); color: var(--text); border-radius: var(--r-lg); box-shadow: 0 0 0 1px var(--line), var(--shadow-md);
 }
+.room-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-4); }
+.room-bar__text { flex: 1 1 14em; min-width: 0; }
+.room-bar__actions { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-inline-start: auto; }
+.room-panel :deep(.room-sum) { display: grid; margin: 0; }
+.room-panel :deep(.room-sum div) { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s-4); min-height: 32px; font-size: 14px; }
+.room-panel :deep(.room-sum dt) { color: var(--text-2); }
+.room-panel :deep(.room-sum dd) { margin: 0; font-weight: 500; text-align: end; font-variant-numeric: tabular-nums; }
 .room-paused p { margin: 2px 0 0; font-size: 14px; line-height: 1.5; color: var(--text-2); }
 </style>

@@ -7,9 +7,10 @@
  */
 import { communityRequest } from "./community";
 import { ApiError } from "./api";
+import type { RoomFundingLink } from "./room-funding";
 
 export type RoomPresence = "online" | "away" | "offline";
-export type RoomPanelName = "invite" | "members" | "member";
+export type RoomPanelName = "invite" | "members" | "member" | "payment";
 
 export interface RoomPanelMember {
   id: string;
@@ -43,7 +44,7 @@ export interface RoomPanelState {
   /** 現任主控者。停住時是空著的，或是還沒回來的那一位。 */
   leadId: string | null;
   /** 這間房能由一個人支付 AI 的積分才有。每次通知或重新連上都換一個新的物件，面板才會重讀。 */
-  funding?: { roomId: string; revision: number } | null;
+  funding?: RoomFundingLink | null;
 }
 
 /** 動作失敗時丟帶 code 的錯誤，code 照舞台的 RoomErrorCode。 */

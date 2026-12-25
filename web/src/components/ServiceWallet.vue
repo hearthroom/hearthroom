@@ -103,7 +103,7 @@ function passItemOf(r: ScoreRecord): string {
   return "";
 }
 /** 流水的項目名：獎勵入帳用來源的名字（簽到寶箱、任務獎勵…）；記憶壓縮另外記帳，分類仍是 chat，要另外點名；其餘照服務給的分類。 */
-const itemOf = (r: ScoreRecord) => r.rewardRecovery?t("rewardRetention.reward.reclaimed"):r.memoryCompaction?t("wallet.reason.memory"):passItemOf(r) || planItemOf(r) || honorItemOf(r) || (r.recordType === "add" && r.rewardKind && SOURCE[r.rewardKind] ? sourceOf(r.rewardKind) : reason(r.record));
+const itemOf = (r: ScoreRecord) => r.rewardRecovery?t("rewardRetention.reward.reclaimed"):r.memoryCompaction?t("wallet.reason.memory"):r.roomPayment?t("wallet.reason.room"):passItemOf(r) || planItemOf(r) || honorItemOf(r) || (r.recordType === "add" && r.rewardKind && SOURCE[r.rewardKind] ? sourceOf(r.rewardKind) : reason(r.record));
 /** 高頻返點（作者返點、自玩返點）按台北時間整點彙總：第二行顯示筆數，時間欄顯示整點時段。 */
 const isHourlyRebate = (r: ScoreRecord) =>
   r.recordType === "add" && (r.record === "rebate" || r.record === "self_rebate") && (r.count !== undefined || r.hourStart !== undefined);

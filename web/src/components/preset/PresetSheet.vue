@@ -21,7 +21,9 @@ onMounted(async () => {
   restore = document.activeElement as HTMLElement | null;
   document.addEventListener("keydown", onKey);
   await nextTick();
-  (box.value?.querySelector<HTMLElement>("[data-autofocus]") ?? box.value?.querySelector<HTMLElement>("input, textarea, button"))?.focus();
+  const first = box.value?.querySelector<HTMLElement>("[data-autofocus]") ?? box.value?.querySelector<HTMLElement>("input, textarea, button");
+  // 焦點放在整塊內容上時不要為它捲動，不然標題會被捲出去
+  first?.focus({ preventScroll: first.tabIndex < 0 });
 });
 onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); restore?.focus?.(); });
 </script>

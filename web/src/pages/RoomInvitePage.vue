@@ -104,6 +104,7 @@ async function enter(spectator: boolean) {
         <p>{{ open.seatsLeft > 0 ? $t("rooms.page.people", { n: open.memberCount, seats: open.seatsLeft }) : $t(open.canSpectate ? "rooms.page.fullWatch" : "rooms.page.full") }}</p>
         <p v-if="!blocked.length && (open.seatsLeft > 0 || open.canSpectate)" class="room-invite__self">{{ $t("rooms.page.as", { name: open.self.name }) }}</p>
         <RoomExtensions :items="extensions" />
+        <p v-if="open.funding?.mode === 'host' && open.funding.payers[0]" class="muted" data-testid="room-paid">{{ $t("rooms.pay.started", { name: open.funding.payers[0].name }) }}</p>
         <p v-if="blocked.length" class="notice" role="status" data-testid="room-ext-blocked">{{ $t("rooms.extensions.blocked", { names: blockedNames, host: open.hostName }, blocked.length) }}</p>
         <p v-if="enterFailed" class="notice notice--error" role="alert">{{ $t("rooms.page.joinFailed") }}</p>
         <div v-if="blocked.length" class="room-invite__actions"><RouterLink class="btn btn--primary btn--lg" :to="lp('/')">{{ $t("notFound.back") }}</RouterLink></div>

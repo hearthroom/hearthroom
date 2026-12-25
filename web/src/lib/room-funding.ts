@@ -1,0 +1,159 @@
+/**
+ * 多人房間由一個人支付共同 AI 的積分，回覆一則扣一則：向計費伺服器讀寫（契約 docs：2026-12-25-mp-billing/host-pay-api.md）。
+ *
+ * 房間服務只通知「支付狀態變了」，內容由這裡用玩家自己的登入重讀。這些請求只能從平台面板發出：
+ * 不經卡片的橋接，roomId 也不交給卡片。金額、上限、時間一律用伺服器給的，畫面不自己算。
+ */
+import { onScopeDispose, shallowRef, watch } from "vue";
+import { authHeaders } from "./api";
+import { UPSTREAM_API } from "./config";
+
+/** 房間那一側給的：哪一間、支付狀態第幾版。每次重新連上都換一個新的物件。 */
+export interface RoomFundingLink { roomId: string; revision: number }
+
+/** 「由我支付」與「積分說明」是哪一版。改了那兩處的意思，要和計費伺服器一起換。 */
+export const FUNDING_TERMS = "2026-12-26";
+export type FundingAi = "ready" | "needs_payer" | "payer_short" | "card_unavailable" | "off";
+export interface FundingPayer { memberId: string; isSelf: boolean }
+export interface FundingState {
+  revision: number;
+  available: boolean;
+  ai: { status: FundingAi };
+  /** null：現在沒有人支付。暫停時不是 null。 */
+  funding: { mode: string; payers: FundingPayer[] } | null;
+  /** 自己在這間房最近一次支付，只有本人拿得到。 */
+  mine: {
+    paymentId: string;
+    status: "active" | "paused" | "ended";
+    /** credits：積分不夠下一則。limit：自己設的上限不夠下一則。 */
+    pauseReason: "credits" | "limit" | null;
+    endReason: string | null;
+    creditLimit: number | null;
+    /** 在這間房總共付了多少。null：現在不能說。 */
+    spent: number | null;
+    latestEndAt: string | null;
+  } | null;
+}
+export interface FundingSpending {
+  total: number;
+  payers: (FundingPayer & { charged: number })[];
+  items: { memberId: string; kind: string; at: string; credits: number }[];
+  nextCursor: string | null;
+}
+
+/** code 是計費伺服器的錯誤碼；連不上是 network。 */
+export class FundingError extends Error {
+  constructor(readonly code: string, readonly status = 0, readonly retryAfter = 0) { super(code); }
+}
+export const fundingCode = (err: unknown): string => err instanceof FundingError ? err.code : "";
+
+async function call<T>(token: string, path: string, body?: unknown, key?: string): Promise<T> {
+  let res: Response;
+  try {
+    res = await fetch(`${UPSTREAM_API}/open/v1/room-funding${path}`, {
+      method: body === undefined ? "GET" : "POST",
+      headers: { ...authHeaders(token), ...(body === undefined ? {} : { "Content-Type": "application/json" }), ...(key ? { "Idempotency-Key": key } : {}) },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch { throw new FundingError("network"); }
+  const out = await res.json().catch(() => null) as Record<string, any> | null;
+  if (res.ok && out) return out as T;
+  throw new FundingError(typeof out?.error === "string" ? out.error : "network", res.status, Number(out?.retry_after ?? res.headers.get("Retry-After")) || 0);
+}
+const query = (params: Record<string, string>) => `?${new URLSearchParams(params)}`;
+
+export const fetchFundingState = (token: string, roomId: string) => call<FundingState>(token, `/state${query({ roomId })}`);
+export const fetchFundingSpending = (token: string, roomId: string, cursor = "") =>
+  call<FundingSpending>(token, `/spending${query({ roomId, ...(cursor ? { cursor } : {}) })}`);
+/** 開始支付；已經在支付的人再送一次就是換上限，中間不停。 */
+export const startFunding = (token: string, input: { roomId: string; creditLimit: number | null }, key: string) =>
+  call<FundingState>(token, "/start", { roomId: input.roomId, mode: "host", termsVersion: FUNDING_TERMS, creditLimit: input.creditLimit }, key);
+export const stopFunding = (token: string, input: { roomId: string; paymentId: string }) => call<FundingState>(token, "/stop", input);
+
+/** 這間房沒有支付這回事：沒開放、卡片不支援、已經離開。畫面整個不出現。 */
+export const FUNDING_GONE: ReadonlySet<string> = new Set(["room_funding_unavailable", "room_funding_unsupported"]);
+
+export type FundingEvent =
+  | { kind: "started"; payer: FundingPayer }
+  /** 自己的支付停了；或停的時候還不能說花費，現在能說了。 */
+  | { kind: "ended"; roomId: string; reason: string; spent: number | null }
+  /** 停的時候還有一則在寫，寫完後數字多了。 */
+  | { kind: "recounted"; spent: number };
+
+const NOT_READY_TRIES = 5, NOT_READY_MS = 1_000, LAST_MS = 3_000, LAST_TRIES = 20, RETRY_MS = [3_000, 10_000, 30_000];
+
+/**
+ * 跟著房間把支付狀態留在手上：房間通知、重新連上、回到前景時重讀；晚回來的舊資料丟掉。
+ * told 只說這一頁親眼看到的變化，重新整理後不會把舊事再說一次。
+ */
+export function useRoomFunding(deps: {
+  link(): RoomFundingLink | null;
+  token(): Promise<string | null>;
+  /** 計費伺服器還不認得這間房時，請主站補開局。 */
+  reopen(): Promise<unknown>;
+  told(event: FundingEvent): void;
+}) {
+  const state = shallowRef<FundingState | null>(null);
+  /** 看著支付停下來的：這時才請人接著付。還沒有人付過的房間由卡片的等待室說；自己按停的不用再請他。 */
+  const dropped = shallowRef(false);
+  let run = 0, timer: ReturnType<typeof setTimeout> | undefined, notReady = 0, failures = 0, reopened = false;
+
+  function apply(next: FundingState) {
+    const before = state.value;
+    if (before && next.revision < before.revision) return;
+    // 這個版本只會「由一個人支付」；看不懂的方式當作不支援
+    if (next.funding && next.funding.mode !== "host") { state.value = null; return; }
+    state.value = next;
+    if (!before) return;
+    const payer = next.funding?.payers[0], last = before.funding?.payers[0], { mine } = next, was = before.mine;
+    if (payer && payer.memberId !== last?.memberId) deps.told({ kind: "started", payer });
+    // 換上限時舊的那次也會結束，不是停下來
+    if (was && mine?.status === "ended" && mine.endReason !== "renewed" && (was.status !== "ended" || (was.spent === null && mine.spent !== null)))
+      deps.told({ kind: "ended", roomId: room, reason: mine.endReason ?? "", spent: mine.spent });
+    else if (was?.status === "ended" && mine?.paymentId === was.paymentId && mine.spent !== null && mine.spent !== was.spent) deps.told({ kind: "recounted", spent: mine.spent });
+    if (payer || !next.available) dropped.value = false;
+    else if (last) dropped.value = !last.isSelf || mine?.endReason === "time_limit";
+  }
+
+  async function refresh(): Promise<void> {
+    const mine = ++run;
+    clearTimeout(timer);
+    if (!room || document.hidden) return;
+    const again = (ms: number) => { timer = setTimeout(() => { void refresh(); }, ms); };
+    try {
+      const token = await deps.token();
+      if (!token) return;
+      const next = await fetchFundingState(token, room);
+      if (mine !== run) return;
+      notReady = failures = 0;
+      apply(next);
+      if (!deps.link()) { if (untold() && ++lastTries <= LAST_TRIES) again(LAST_MS); else leave(""); }
+    } catch (err) {
+      if (mine !== run) return;
+      const code = fundingCode(err);
+      if (FUNDING_GONE.has(code)) state.value = null;
+      else if (code === "room_funding_not_ready") {
+        if (++notReady > NOT_READY_TRIES) { state.value = null; return; }
+        if (!reopened) { reopened = true; await deps.reopen().catch(() => {}); if (mine !== run) return; }
+        again(NOT_READY_MS);
+      } else if (failures < RETRY_MS.length) again(Math.max((err as FundingError).retryAfter * 1000 || 0, RETRY_MS[failures++]!));
+    }
+  }
+
+  /** 正在看的房間。自己付過的那一間結束後多留一會兒：花了多少要在這一頁說完。先離開的人還不能知道，就不等。 */
+  let room = "", lastTries = 0;
+  const untold = () => { const m = state.value?.mine; return !!m && (m.status !== "ended" || (m.spent === null && !["left", "removed"].includes(m.endReason ?? ""))); };
+  function leave(next: string) {
+    room = next; lastTries = 0;
+    state.value = null; dropped.value = false; reopened = false;
+  }
+  const stop = watch(deps.link, (at) => {
+    if ((at?.roomId ?? "") !== room && (at || !untold())) leave(at?.roomId ?? "");
+    notReady = failures = 0;
+    void refresh();
+  }, { immediate: true });
+  const visible = () => { if (!document.hidden) { notReady = failures = 0; void refresh(); } };
+  document.addEventListener("visibilitychange", visible);
+  onScopeDispose(() => { stop(); run++; clearTimeout(timer); document.removeEventListener("visibilitychange", visible); });
+  return { state, dropped, refresh, apply };
+}
