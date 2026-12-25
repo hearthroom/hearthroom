@@ -192,7 +192,8 @@ import { gameSourceRoutes } from "./game-source-routes";
 import { EVENT_API, FEATURES, GAME_API, ROOM_API, ROOM_INVITE_PATH, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
 import { gameSubmissionNotice, pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
-import { checkedSave, parseSaveCondition, parseSaveRev, putSave, removeSave, sandboxSources, saveSnapshot, SAVE_MAX_VALUE_BYTES } from "./saves";
+import { checkedSave, openSaves, parseSaveCondition, parseSaveRev, putSave, removeSave, sandboxSources, SAVE_MAX_VALUE_BYTES } from "./saves";
+import { parseReplay, replayBase, replaySaves } from "./save-replay";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, requireCommentViewer, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
 import { livePost, publicPostById } from "./blog";
 import { reportComment } from "./comment-moderation";
@@ -2331,11 +2332,18 @@ app.get("/v1/me/cards/:roleId/draft", async (c) => {
  *
  * versions 是每一格的版本。頁面看到有這個欄位（沒有存檔時是空物件）才讓卡片附條件存檔，所以要等舊版網站
  * 完全退場才打開 CARD_SAVE_VERSIONS；要停用也是關它，已開著的頁面照樣存得了。?fresh=1 是寫入結果不明時的重讀，一律附上。
+ *
+ * replay（CARD_SAVE_REPLAY）是另一件事：網站自己補送離頁沒送完的存檔要用的，不交給卡片，所以不能放在 versions 裡。
  */
 app.get("/v1/me/cards/:roleId/saves", async (c) => {
   const member = await requireMember(c);
-  const { saves, versions } = await saveSnapshot(c.env.DB, await saveMemberId(c.env.DB, member), c.req.param("roleId"));
-  return c.json(c.env.CARD_SAVE_VERSIONS === "on" || c.req.query("fresh") === "1" ? { saves, versions } : { saves }, 200, { "Cache-Control": "no-store" });
+  const memberId = await saveMemberId(c.env.DB, member);
+  const { card, snapshot: { saves, versions } } = await openSaves(c.env.DB, memberId, c.req.param("roleId"));
+  return c.json({
+    saves,
+    ...(c.env.CARD_SAVE_VERSIONS === "on" || c.req.query("fresh") === "1" ? { versions } : {}),
+    ...(c.env.CARD_SAVE_REPLAY === "on" && c.req.query("fresh") !== "1" ? { replay: await replayBase(memberId, card, versions) } : {}),
+  }, 200, { "Cache-Control": "no-store" });
 });
 
 /**
@@ -2394,6 +2402,22 @@ app.post("/v1/me/cards/:roleId/saves/:key/checked", saveBodyLimit, async (c) => 
   note(c, { event: "card_save", detail: result === "ok" ? (remove ? "checked_remove" : "checked_set") : result });
   if (result === "ok") return c.json({ ok: true, saves, versions }, 200, { "Cache-Control": "no-store" });
   return c.json({ error: result === "full" ? "saves_full" : "outdated", saves, versions }, result === "full" ? 400 : 409, { "Cache-Control": "no-store" });
+});
+
+/**
+ * 離頁沒送完的存檔整包補送（save-replay.ts）：{items: [{key, accept, value, rev} | {key, accept, remove: true}]}。
+ * 四種結果都是 200 並帶回整份存檔；頁面拿它當進頁讀到的那一份。開關關掉之後仍收，已經開著的頁面還會送。
+ */
+const replayBodyLimit = bodyLimit({ maxSize: SAVE_MAX_VALUE_BYTES + 64 * 1024, onError: (c) => c.json({ error: "value_too_large" }, 400) });
+app.post("/v1/me/cards/:roleId/saves/replay", replayBodyLimit, async (c) => {
+  const member = await requireMember(c);
+  const body = (await c.req.json().catch(() => null)) as { items?: unknown } | null;
+  const items = parseReplay(body?.items);
+  const memberId = await saveMemberId(c.env.DB, member);
+  await limitSaveWrites(c, memberId);
+  const done = await replaySaves(c.env.DB, memberId, c.req.param("roleId"), items, Date.now());
+  note(c, { event: "card_save", detail: `replay_${done.result}` });
+  return c.json(done, 200, { "Cache-Control": "no-store" });
 });
 
 app.delete("/v1/me/cards/:roleId/saves/:key", async (c) => {

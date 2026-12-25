@@ -29,7 +29,7 @@ export function assertSaveKey(key: string): void {
 
 /** 存檔的版本：不透明的字串；null 是「這一格是空的」。 */
 export type SaveVersion = string | null;
-const VERSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
+export const VERSION_RE = /^[A-Za-z0-9_-]{1,64}$/;
 /** 頁面替這次寫入產生的新版本。至少 16 字，才不會跟沒有 rev 的舊列（t 加 13 位時間）撞在一起。 */
 const REV_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
@@ -67,16 +67,16 @@ export async function saveScope(db: D1Database, roleId: string): Promise<SaveSco
 }
 
 export interface SaveSnapshot { saves: Record<string, unknown>; versions: Record<string, string> }
-interface SaveRow { key: string; value: string; version: string }
+export interface SaveRow { key: string; value: string; version: string }
 
 // roleId 清單用一個 JSON 參數傳：不受 D1 每句 100 個參數的限制，版本再多的卡也不會漏掉舊列。
-const SCOPE = "SELECT value FROM json_each(?2)";
+export const SAVE_SCOPE = "SELECT value FROM json_each(?2)";
 const VERSION = "coalesce(rev, 't' || updated_at)";
-// 同一個 key 的最新一列排在最後；時間相同時的先後，要跟 CURRENT 與 putSave 的總額度一致。
-const readRows = (db: D1Database, memberId: string, scope: SaveScope) =>
-  db.prepare(`SELECT key, value, ${VERSION} AS version FROM card_saves WHERE member_id = ?1 AND role_id IN (${SCOPE}) ORDER BY key, updated_at, role_id`).bind(memberId, JSON.stringify(scope.ids));
+// 同一個 key 的最新一列排在最後；時間相同時的先後，要跟 CURRENT_SAVES 與 putSave 的總額度一致。
+export const readRows = (db: D1Database, memberId: string, scope: SaveScope) =>
+  db.prepare(`SELECT key, value, ${VERSION} AS version FROM card_saves WHERE member_id = ?1 AND role_id IN (${SAVE_SCOPE}) ORDER BY key, updated_at, role_id`).bind(memberId, JSON.stringify(scope.ids));
 
-function snapshotOf(rows: SaveRow[]): SaveSnapshot {
+export function snapshotOf(rows: SaveRow[]): SaveSnapshot {
   const out: SaveSnapshot = { saves: {}, versions: {} };
   for (const r of rows) {
     // 壞列跳過：不讓一筆壞資料把整張卡的存檔弄掛。內容和版本取自同一列。
@@ -85,14 +85,18 @@ function snapshotOf(rows: SaveRow[]): SaveSnapshot {
   return out;
 }
 
-export async function saveSnapshot(db: D1Database, memberId: string, roleId: string): Promise<SaveSnapshot> {
-  return snapshotOf((await readRows(db, memberId, await saveScope(db, roleId)).all<SaveRow>()).results);
+/** 整份存檔，與它落在哪一份（saveScope 的 key）。 */
+export async function openSaves(db: D1Database, memberId: string, roleId: string): Promise<{ card: string; snapshot: SaveSnapshot }> {
+  const scope = await saveScope(db, roleId);
+  return { card: scope.key, snapshot: snapshotOf((await readRows(db, memberId, scope).all<SaveRow>()).results) };
 }
+
+export const saveSnapshot = async (db: D1Database, memberId: string, roleId: string) => (await openSaves(db, memberId, roleId)).snapshot;
 
 export const listSaves = async (db: D1Database, memberId: string, roleId: string) => (await saveSnapshot(db, memberId, roleId)).saves;
 
 /** 存進資料庫的文字與它的位元組數；單值的上限在這裡擋。 */
-function saveText(value: unknown): { text: string; size: number } {
+export function saveText(value: unknown): { text: string; size: number } {
   let text: string;
   try {
     text = JSON.stringify(value === undefined ? null : value);
@@ -104,7 +108,10 @@ function saveText(value: unknown): { text: string; size: number } {
   return { text, size };
 }
 
-/** rev 不能是空的：更新時寫進空值，觸發器不會補，版本就退回成時間。 */
+/**
+ * rev 不能是空的：更新時寫進空值，觸發器不會補，版本就退回成時間。
+ * 已經是這一版就不動、算成功：同一筆又到（離頁時補過，原本的請求才到），再寫一次會讓觸發器換成別的版本。
+ */
 export async function putSave(db: D1Database, memberId: string, roleId: string, key: string, value: unknown, now: number, rev: string = crypto.randomUUID()): Promise<void> {
   assertSaveKey(key);
   const { text, size } = saveText(value);
@@ -128,25 +135,28 @@ export async function putSave(db: D1Database, memberId: string, roleId: string, 
          WHERE c.member_id = ?1 AND c.role_id IN (${ids}) AND c.key <> ?2
            AND NOT EXISTS (SELECT 1 FROM card_saves d WHERE d.member_id = ?1 AND d.role_id IN (${ids}) AND d.key = c.key
              AND (d.updated_at > c.updated_at OR (d.updated_at = c.updated_at AND d.role_id > c.role_id)))) <= ?${n + 7}
-       ON CONFLICT (member_id, role_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, rev = excluded.rev`,
+       ON CONFLICT (member_id, role_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, rev = excluded.rev
+         WHERE card_saves.rev IS NOT excluded.rev`,
     )
     .bind(memberId, key, ...roleIds, scope.key, text, now, size, SAVE_MAX_TOTAL_BYTES, rev)
     .run();
-  if (!written.meta.changes) throw new HttpError(400, "saves_full");
+  if (written.meta.changes) return;
+  const same = await db.prepare("SELECT 1 FROM card_saves WHERE member_id = ? AND role_id = ? AND key = ? AND rev = ?").bind(memberId, scope.key, key, rev).first();
+  if (!same) throw new HttpError(400, "saves_full");
 }
 
 export async function removeSave(db: D1Database, memberId: string, roleId: string, key: string): Promise<void> {
   assertSaveKey(key);
   // 刪掉這張卡每一版的這個 key，否則舊版留下的那列會在下次讀取時「復活」
   const scope = await saveScope(db, roleId);
-  await db.prepare(`DELETE FROM card_saves WHERE member_id = ?1 AND role_id IN (${SCOPE}) AND key = ?3`).bind(memberId, JSON.stringify(scope.ids), key).run();
+  await db.prepare(`DELETE FROM card_saves WHERE member_id = ?1 AND role_id IN (${SAVE_SCOPE}) AND key = ?3`).bind(memberId, JSON.stringify(scope.ids), key).run();
 }
 
 // 每一格現在是哪一列：更新時間最大的，相同時取 role_id 較大的。只取內容的長度，不讀內容。
-const CURRENT = `SELECT key, len, updated_at, version FROM (
+export const CURRENT_SAVES = `SELECT key, len, updated_at, version FROM (
   SELECT key, octet_length(value) AS len, updated_at, ${VERSION} AS version,
     row_number() OVER (PARTITION BY key ORDER BY updated_at DESC, role_id DESC) AS n
-  FROM card_saves WHERE member_id = ?1 AND role_id IN (${SCOPE})) WHERE n = 1`;
+  FROM card_saves WHERE member_id = ?1 AND role_id IN (${SAVE_SCOPE})) WHERE n = 1`;
 
 export interface CheckedSave extends SaveSnapshot { result: "ok" | "outdated" | "full" }
 
@@ -164,7 +174,7 @@ export async function checkedSave(db: D1Database, memberId: string, roleId: stri
   const matches = (current: string) => `EXISTS (SELECT 1 FROM json_each(?4) w WHERE w.value IS (SELECT version FROM ${current} WHERE key = ?3))`;
   const write = change
     // 寫入時間一定比現在那一列晚，留在舊 roleId 的列才不會蓋回來
-    ? db.prepare(`WITH cur AS MATERIALIZED (${CURRENT})
+    ? db.prepare(`WITH cur AS MATERIALIZED (${CURRENT_SAVES})
         INSERT INTO card_saves (member_id, role_id, key, value, updated_at, rev)
         SELECT ?1, ?5, ?3, ?6, max(?7, 1 + coalesce((SELECT updated_at FROM cur WHERE key = ?3), 0)), ?8
         WHERE ${matches("cur")}
@@ -172,7 +182,7 @@ export async function checkedSave(db: D1Database, memberId: string, roleId: stri
           AND octet_length(?6) + coalesce((SELECT sum(len) FROM cur WHERE key <> ?3), 0) <= ${SAVE_MAX_TOTAL_BYTES}
         ON CONFLICT (member_id, role_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, rev = excluded.rev`)
       .bind(memberId, ids, key, want, scope.key, text, now, change.rev)
-    : db.prepare(`DELETE FROM card_saves WHERE member_id = ?1 AND role_id IN (${SCOPE}) AND key = ?3 AND ${matches(`(${CURRENT})`)}`)
+    : db.prepare(`DELETE FROM card_saves WHERE member_id = ?1 AND role_id IN (${SAVE_SCOPE}) AND key = ?3 AND ${matches(`(${CURRENT_SAVES})`)}`)
       .bind(memberId, ids, key, want);
   const rows = (await db.batch<SaveRow>([write, readRows(db, memberId, scope)]))[1].results;
   const current = rows.filter((r) => r.key === key).at(-1)?.version ?? null;
