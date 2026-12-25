@@ -140,6 +140,39 @@ it("入場券只能用一次；沒有入場券連不上", async () => {
   ok.webSocket!.close();
 });
 
+it("假的、過期的、別間的入場券在門口就擋掉，不會叫醒房間", async () => {
+  const open = async (account: string) => (await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify({ account, name: "A", create: { capacity: 2 } }) })).json<RoomTicket>();
+  const [made, other] = [await open("a"), await open("b")];
+  const dial = (ticket: string) => SELF.fetch(made.url.replace(/^ws/, "http"), { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": `room.v1, ${ticket}` } });
+  let asked = 0;
+  await runInDurableObject(stubOf(made.code), (o) => { const room = o as unknown as { fetch(r: Request): Promise<Response> }; const real = room.fetch.bind(o); room.fetch = (r) => { asked += 1; return real(r); }; });
+  const [exp, nonce, sig] = made.ticket.split(".");
+  for (const bad of ["nope", other.ticket, `${exp}.${nonce}x.${sig}`, `${(parseInt(exp, 36) + 60_000).toString(36)}.${nonce}.${sig}`, `${exp}.${nonce}.`, ""]) expect((await dial(bad)).status).toBe(404);
+  vi.setSystemTime(Date.now() + 31_000);
+  expect((await dial(made.ticket)).status).toBe(404);
+  expect(asked).toBe(0);
+});
+
+it("看不懂或太大的內容：不算有人在動，太多就收線；太大的直接收線", async () => {
+  const made = await (await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify({ account: "a", name: "A", create: { capacity: 2 } }) })).json<RoomTicket>();
+  const dial = async (ticket: string) => {
+    const ws = (await SELF.fetch(made.url.replace(/^ws/, "http"), { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": `room.v1, ${ticket}` } })).webSocket!;
+    const closed = new Promise<number>((resolve) => { ws.addEventListener("close", (e) => resolve(e.code)); });
+    ws.accept();
+    return { ws, closed };
+  };
+  const one = await dial(made.ticket);
+  one.ws.send("{"); one.ws.send("{}"); one.ws.send(new Uint8Array(10)); await wait(30);
+  expect(await runInDurableObject(stubOf(made.code), (o) => (o as unknown as { activeAt: number }).activeAt)).toBe(0);
+  for (let i = 0; i < 300; i += 1) one.ws.send(i % 2 ? "{" : new Uint8Array(10));
+  expect(await one.closed).toBe(4003);
+  vi.setSystemTime(Date.now() + 20_000);
+  const again = await (await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify({ account: "a", name: "A", code: made.code }) })).json<RoomTicket>();
+  const two = await dial(again.ticket);
+  two.ws.send(JSON.stringify({ t: "list", id: "x", pad: "x".repeat(1_500_000) }));
+  expect(await two.closed).toBe(4003);
+});
+
 it("存不進去就整間重建：沒存成的內容不會留在記憶體裡，重建後還能用", async () => {
   const code = "CCCCCCCCCC";
   const who = { accountKey: "a", name: "A", avatarUrl: "" };

@@ -5,12 +5,13 @@
  * 醒來時從資料表與連線附帶的小資料重建。唯一不落盤的是限流配額，休眠過就等於重新算，影響很小。
  */
 import { DurableObject } from "cloudflare:workers";
-import { roomError, type ClientFrame, type RoomCreateOptions } from "../../stage/src/common/room";
+import { ROOM_FRAME_MAX, roomError, type ClientFrame, type RoomCreateOptions } from "../../stage/src/common/room";
 import { RoomEngine, type RoomOutput, type RoomPerson, type RoomPreview, type RoomSnapshot, type RoomWrite } from "../../stage/src/common/room-engine";
 import { ROOM_CLOSE, ROOM_PROTOCOL } from "../../stage/src/common/room-socket";
+import { signTicket } from "./ticket";
 
-export interface Env { ROOMS: DurableObjectNamespace<Room> }
-export type EnterRequest = { create: Required<RoomCreateOptions> } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } };
+export interface Env { ROOMS: DurableObjectNamespace<Room>; /** 簽入場券用；沒設就誰都連不上。 */ ROOM_TICKET_SECRET?: string }
+export type EnterRequest = { create: Required<RoomCreateOptions>; /** 先前幾間移出過的帳號鍵；從上一間開過來的才有。 */ barred?: string[] } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } };
 export type EnterResult = { ok: true; ticket: string; page: number } | { ok: false; code: string; data?: Record<string, unknown> };
 type Attachment = { conn: string; member: string; ready: boolean; at: number };
 
@@ -26,6 +27,11 @@ const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 /** 邀請碼：32 個字取 10 位，猜不到。 */
 export const newRoomCode = () => [...crypto.getRandomValues(new Uint8Array(10))].map((n) => CODE_CHARS[n % 32]).join("");
 const MUTES_MAX = 1000;
+/** 這是不是一個帶著入場券的連線請求。 */
+export const ticketOf = (request: Request): string | null => {
+  const [protocol, ticket] = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(",").map((s) => s.trim());
+  return request.headers.get("Upgrade") === "websocket" && protocol === ROOM_PROTOCOL && ticket ? ticket : null;
+};
 const RESERVED = /[\u0000-\u001f]/g;
 
 export class Room extends DurableObject<Env> {
@@ -80,6 +86,8 @@ export class Room extends DurableObject<Env> {
 
   /** 主站驗過身分、卡片與地區之後才叫。回一次性的入場券，憑它開連線。 */
   async enter(code: string, version: string, person: RoomPerson, request: EnterRequest): Promise<EnterResult> {
+    // 要等的先做完：動到房間狀態之後、存檔之前不能讓別的事件插進來
+    const ticket = await signTicket(this.env.ROOM_TICKET_SECRET, code, Date.now() + TICKET_MS);
     await this.wake();
     try {
       const now = Date.now();
@@ -90,14 +98,13 @@ export class Room extends DurableObject<Env> {
       if ("create" in request) {
         if (this.engine) return { ok: false, code: "CONFLICT" };
         this.tables();
-        const made = RoomEngine.create(code, version, who, request.create, id, newRoomCode, now);
+        const made = RoomEngine.create(code, version, who, request.create, id, newRoomCode, now, request.barred);
         this.engine = made.engine; memberId = made.memberId; out = made.out;
       } else {
         if (!this.engine) throw roomError("ROOM_UNAVAILABLE");
         const admitted = this.engine.admit(who, request.join.spectator, version, now, request.join.resume);
         memberId = admitted.memberId; page = admitted.page; out = admitted.out;
       }
-      const ticket = crypto.randomUUID().replaceAll("-", "") + id();
       await this.apply(out, () => {
         this.exec("DELETE FROM tickets WHERE expires < ?", now);
         this.exec("INSERT INTO tickets (ticket, member, page, expires) VALUES (?, ?, ?, ?)", ticket, memberId, page, now + TICKET_MS);
@@ -120,8 +127,8 @@ export class Room extends DurableObject<Env> {
   }
 
   async fetch(request: Request): Promise<Response> {
-    const [protocol, ticket] = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(",").map((s) => s.trim());
-    if (request.headers.get("Upgrade") !== "websocket" || protocol !== ROOM_PROTOCOL || !ticket || !this.engine) return new Response(null, { status: 404 });
+    const ticket = ticketOf(request);
+    if (!ticket || !this.engine) return new Response(null, { status: 404 });
     const row = this.exec<{ member: string; page: number; expires: number }>("DELETE FROM tickets WHERE ticket = ? RETURNING member, page, expires", ticket)[0];
     if (!row || row.expires < Date.now()) return new Response(null, { status: 404 });
     await this.wake();
@@ -135,16 +142,20 @@ export class Room extends DurableObject<Env> {
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
     const at = ws.deserializeAttachment() as Attachment | null;
-    if (!at || !this.engine || typeof message !== "string" || message.length > 4 * 1024 * 1024) return;
+    if (!at || !this.engine) return;
     await this.wake();
-    let frame: ClientFrame;
-    try { frame = JSON.parse(message); } catch { return; }
-    this.activeAt = Date.now();
-    const next = this.engine.nextToCheck(at.conn, frame, this.activeAt);
+    const now = Date.now();
+    const size = typeof message === "string" ? message.length : message.byteLength;
+    // 看不懂或太大的不解析，但照樣交給引擎算配額，太多就收線
+    let frame: ClientFrame | undefined;
+    if (typeof message === "string" && size <= ROOM_FRAME_MAX) try { frame = JSON.parse(message); } catch { /* 看不懂 */ }
+    const next = frame && this.engine.nextToCheck(at.conn, frame, now);
     // 期間擋住其他事件，跟開下一間一樣；問不到就當作還在，讓進房那一步去判斷
     if (next && !(await this.ctx.blockConcurrencyWhile(() => this.stub(next).alive().catch(() => true)))) this.engine.forgetNext();
     let out: RoomOutput;
-    try { out = this.engine.receive(at.conn, frame, this.activeAt); } catch (e) { return this.restart(e); }
+    try { out = this.engine.receive(at.conn, frame, now, size); } catch (e) { return this.restart(e); }
+    // 沒有引起任何變化或回覆的不算有人在動，才不會讓一直送垃圾的連線把房間撐著不睡
+    if (out.sends.length || out.writes.length) this.activeAt = now;
     if (frame?.t === "hello" && !at.ready) ws.serializeAttachment({ ...at, ready: true });
     await this.apply(out);
   }
@@ -178,8 +189,8 @@ export class Room extends DurableObject<Env> {
    * 開下一間：先開好才記下來。期間擋住這一間的其他事件，送出的順序才不會亂。
    * 開不成就重置這一間：還沒寫進去的不算，頁面自己接回來，按的人看到網路錯誤可以再按；多開的空房間會自己過期。
    */
-  private async spawn({ code, version, person, options }: NonNullable<RoomOutput["spawn"]>): Promise<void> {
-    const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, person, { create: options }).catch(() => null));
+  private async spawn({ code, version, person, options, barred }: NonNullable<RoomOutput["spawn"]>): Promise<void> {
+    const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, person, { create: options, barred }).catch(() => null));
     if (!made?.ok) this.ctx.abort("next room could not be opened");
   }
 
@@ -198,9 +209,8 @@ export class Room extends DurableObject<Env> {
     }
     if (destroyed) {
       this.engine = null;
-      // 先刪內容：停在兩步之間的話，剩下的鬧鐘叫醒一間空房間，沒有影響
+      // 一次全刪，鬧鐘也一起；刪的時候執行環境不會放別的事件進來
       await this.ctx.storage.deleteAll();
-      await this.ctx.storage.deleteAlarm();
       return;
     }
     if (out.alarmAt === null) return;
