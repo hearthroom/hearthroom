@@ -4,6 +4,7 @@
   "rooms.notes.end": "所有人離線 {minutes} 分鐘，或開房滿 {hours} 小時，房間就會結束。",
   "rooms.notes.keep": "聊天內容（包括會自動消失的訊息）在房間結束 {hours} 小時後刪除，被檢舉的片段會留到處理完。",
   "rooms.notes.keepPlain": "聊天內容（包括會自動消失的訊息）會在房間結束一段時間後刪除，被檢舉的片段會留到處理完。",
+  "rooms.notes.extensionsOff": "房間裡暫時不使用擴充內容。",
   "rooms.start.title": "和朋友一起玩",
   "rooms.start.body": "房間開好後，把連結傳給朋友就能加入。",
   "rooms.start.open": "開房間",

@@ -6,6 +6,7 @@ import { i18n } from '../src/lib/i18n';
 const mocks = vi.hoisted(() => ({
   summary: { reviewer: true, pending: 5, reviews: 2, cases: 3, role: 'reviewer' },
   queue: vi.fn(async () => ({ items: [] })),
+  rooms: { fail: true, total: 0 },
   moderation: vi.fn(async (_path: string) => ({ items: [], hasNext: false })),
 }));
 vi.mock('../src/lib/session', () => ({ useSession: () => ({ me: { accountNumId: 7 }, accessToken: async () => 'synthetic' }) }));
@@ -18,6 +19,10 @@ vi.mock('../src/lib/api', async (original) => ({
 vi.mock('../src/lib/community', async (original) => ({
   ...await original<object>(),
   communityRequest: async (path: string) => {
+    if (path.startsWith('/moderation/room-reports?')) {
+      if (mocks.rooms.fail) throw new Error('agent_not_allowed');
+      return { items: [], hasNext: false, total: mocks.rooms.total };
+    }
     if (path === '/moderation/capabilities') return { moderationV2: false };
     if (path.endsWith('/count')) return { pending: 4 };
     if (path.endsWith('/settings')) return { canEdit: false, hours: { minor: 12, other: 72 } };
@@ -29,7 +34,7 @@ vi.mock('../src/lib/moderation', () => ({ moderationRequest: mocks.moderation })
 vi.mock('../src/lib/campaign', async (original) => ({ ...await original<object>(), fetchCampaigns: async () => ({ items: [], canEdit: false }), campaignsCached: async () => ({ items: [], canEdit: false }), fetchQueue: async () => ({ total: 0, items: [] }) }));
 vi.mock('../src/pages/ReviewDetailPage.vue', () => ({ default: { template: '<h2>Review detail fixture</h2>' } }));
 import { useReviewer } from '../src/lib/review';
-import { setEventsForTest } from '../src/lib/features';
+import { setEventsForTest, setRoomsForTest } from '../src/lib/features';
 import { router as siteRouter } from '../src/router';
 let app: App, host: HTMLElement, router: Router;
 beforeEach(async () => {
@@ -63,6 +68,21 @@ it('keeps card review, reports, cases, works, comments, share campaign, members,
   expect(host.textContent).toContain('Review detail fixture');
   expect(host.querySelector('.community-management')).toBe(shell);
   expect(links()[0]!.getAttribute('aria-current')).toBe('page');
+});
+it('shows room reports to people who may read them while rooms are open or a report is still waiting', async () => {
+  const room = () => links().find(a => a.getAttribute('href') === '/review/rooms');
+  const visit = async (path: string) => { await router.push(path); await new Promise(r => setTimeout(r, 20)); await nextTick(); };
+  // AI 帳號讀佇列會被拒：開關開著也不顯示
+  setRoomsForTest(true); await visit('/review/comments');
+  expect(room()).toBeUndefined();
+  mocks.rooms.fail = false; await visit('/review/members');
+  expect(room()!.textContent).toContain('房間檢舉');
+  // 開關關掉：沒有案件就收起，還有沒處理的就留著
+  setRoomsForTest(false); await visit('/review/comments');
+  expect(room()).toBeUndefined();
+  mocks.rooms.total = 3; await visit('/review/members');
+  expect(room()!.querySelector('.review-badge')!.textContent).toBe('3');
+  mocks.rooms.fail = true; mocks.rooms.total = 0; setRoomsForTest(null);
 });
 it('keeps legacy management bookmarks and all navigation in the selected language', async () => {
   await router.push('/en/review/manage?from=bookmark#pending'); await nextTick();

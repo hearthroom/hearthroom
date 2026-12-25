@@ -15,8 +15,8 @@ const LOCALES_DIR = new URL("../src/locales/", import.meta.url).pathname;
 const SRC_DIR = new URL("../src/", import.meta.url).pathname;
 const SOURCE = "zh-Hant";
 
-// 遊戲專區（只有成員載入）與組件庫（進去才載）的文案另放在子資料夾：檢查時併回同一個語言一起看
-const PACKS = ["components", "games"];
+// 遊戲專區、聯機房間（開著的人才載）、組件庫與房間審核（進去才載）的文案另放在子資料夾：檢查時併回同一個語言一起看
+const PACKS = ["components", "games", "rooms", "room-moderation"];
 const read = (f) => Object.assign({}, ...["", ...PACKS]
   .map((dir) => join(LOCALES_DIR, dir, f)).filter((p) => existsSync(p)).map((p) => JSON.parse(readFileSync(p, "utf8"))));
 const files = readdirSync(LOCALES_DIR).filter((f) => f.endsWith(".json"));

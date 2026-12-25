@@ -129,6 +129,17 @@ export async function loadRoomsMessages(code: string): Promise<void> {
   }));
 }
 
+const roomModerationLoaded = new Set<string>();
+/** 審核員處理房間檢舉的文案（locales/room-moderation/）：只有工作台需要，玩家的房間文案裡不帶；檢舉原因沿用房間那一份。 */
+export async function loadRoomModerationMessages(code: string): Promise<void> {
+  await Promise.all([loadRoomsMessages(code), ...packCodes(code).filter((c) => !roomModerationLoaded.has(c)).map(async (c) => {
+    await loadLocale(c);
+    const messages = (await import(`../locales/room-moderation/${c}.json`)).default as Record<string, string>;
+    i18n.global.mergeLocaleMessage(c, withSiteName(messages, c));
+    roomModerationLoaded.add(c);
+  })]);
+}
+
 /** 切語言時把回退鏈上的語言也載進來，否則缺 key 會退到一份還沒下載的訊息。 */
 export async function applyLocale(code: string): Promise<void> {
   // 只等這個語言本身；回退鏈在背景載。每種語言都要求 100% 覆蓋（scripts/i18n-check），回退幾乎用不到，

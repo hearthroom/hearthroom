@@ -4,6 +4,7 @@
   "rooms.notes.end": "所有人离线 {minutes} 分钟，或开房满 {hours} 小时，房间就会结束。",
   "rooms.notes.keep": "聊天内容（包括会自动消失的消息）在房间结束 {hours} 小时后删除，被举报的片段会留到处理完。",
   "rooms.notes.keepPlain": "聊天内容（包括会自动消失的消息）会在房间结束一段时间后删除，被举报的片段会留到处理完。",
+  "rooms.notes.extensionsOff": "房间里暂时不使用扩展包内容。",
   "rooms.start.title": "和朋友一起玩",
   "rooms.start.body": "房间开好后，把链接发给朋友就能加入。",
   "rooms.start.open": "开房间",

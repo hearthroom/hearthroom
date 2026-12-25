@@ -480,7 +480,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
   <EventChoiceDialog />
   <!-- 裝到主畫面的提示：對話與遊戲頁是全螢幕的，不在那裡打擾 -->
   <!-- 卡片 App 網域的頁全是 bare，但「加到主畫面」的提示卡就在那裡 -->
-  <InstallToast v-if="(!route.meta.bare || isPlayHost()) && !route.meta.readingNotice" :defer="route.meta.workspace === true || route.meta.feature === 'rooms' || (route.meta.managementTab === 'reviews' && typeof route.params.id === 'string')" />
+  <InstallToast v-if="(!route.meta.bare || isPlayHost()) && !route.meta.readingNotice" :defer="route.meta.workspace === true || route.meta.feature === 'rooms' || (route.meta.managementTab === 'reviews' && typeof route.params.id === 'string') || (route.meta.managementTab === 'roomReports' && typeof route.query.case === 'string')" />
   <RoutesLayer v-if="routesOn" />
 
   <!--

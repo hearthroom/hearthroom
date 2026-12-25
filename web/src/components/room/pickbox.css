@@ -1,0 +1,7 @@
+/* 審核頁的單選與勾選：整塊都按得到，選中時描邊加底色，不只靠顏色（原生的圓點與勾還在） */
+.pickbox { display: flex; align-items: center; gap: var(--s-3); min-height: 44px; padding: var(--s-2) var(--s-3); border-radius: var(--r-md); box-shadow: inset 0 0 0 1px var(--line-strong); font-size: 15px; cursor: pointer; }
+.pickbox:hover { background: var(--surface-2); }
+.pickbox:has(input:checked) { background: var(--accent-soft); box-shadow: inset 0 0 0 2px var(--accent-btn); }
+.pickbox:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.pickbox input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent-btn); }
+.pickbox small { display: block; font-size: 13px; color: var(--text-2); }
