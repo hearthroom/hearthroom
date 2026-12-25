@@ -22,7 +22,7 @@
     "migrate:local": "wrangler d1 migrations apply DB --local",
     "migrate:remote": "wrangler d1 migrations apply DB --remote",
     "migrate:self-host": "node scripts/self-host-migrations.mjs",
-    "preflight": "node scripts/deploy-preflight.mjs",
+    "preflight": "node scripts/deploy-preflight.mjs && node scripts/check-funding-terms.mjs",
     "build:web": "npm run build -w web",
     "predeploy": "npm run preflight && npm run typecheck && npm run build:stage && npm run test && npm run build:web",
     "archive:assets": "node scripts/archive-assets.mjs",

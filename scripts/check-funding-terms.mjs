@@ -1,25 +1,28 @@
 /**
- * 付款面板顯示的條款版本，要跟計費伺服器收的那一版一樣；不一樣時玩家按下同意會被退回。
- * node scripts/check-funding-terms.mjs <server 倉庫> [提交或分支，預設 origin/main]
- * 兩個倉庫分開放，網頁的測試讀不到另一邊，所以交件與上線前各跑一次；讀不到就算失敗，不跳過。
+ * 付款面板顯示的條款版本，要跟計費伺服器收的那一版一樣；不一樣時沒有人付得了房間的 AI。
+ * HARBOR_SERVER_REPO=<server 倉庫> HARBOR_SERVER_COMMIT=<正式站計費伺服器正在跑的提交> node scripts/check-funding-terms.mjs
+ * 接在 npm run preflight 裡，部署前一定會跑。兩個倉庫分開放，讀不到對方就算失敗，不跳過。
  */
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
-const [repo, ref = "origin/main"] = process.argv.slice(2);
-const fail = (why) => { console.error(`條款版本比對失敗：${why}`); process.exit(1); };
-if (!repo) fail("沒有給 server 倉庫的位置");
-const only = (where, text, re) => {
-  const found = [...text.matchAll(re)].map((m) => m[1]);
-  if (found.length !== 1) fail(`${where} 找到 ${found.length} 個版本，應該剛好 1 個`);
+const site = fileURLToPath(new URL("..", import.meta.url));
+const { HARBOR_SERVER_REPO: repo, HARBOR_SERVER_COMMIT: commit = "" } = process.env;
+const fail = (why) => { console.error(`❌ 條款版本比對失敗：${why}`); process.exit(1); };
+if (!repo) fail("要用 HARBOR_SERVER_REPO 給 server 倉庫的位置");
+// 分支會動，本機的也可能是舊的
+if (!/^[0-9a-f]{7,40}$/.test(commit)) fail("要用 HARBOR_SERVER_COMMIT 寫明正式站計費伺服器正在跑的提交編號，不能用分支名稱");
+const git = (where, ...args) => { try { return execFileSync("git", ["-C", where, ...args], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); } catch { return fail(`${where} 讀不到 ${args.at(-1)}`); } };
+const id = (where, ref) => git(where, "rev-parse", "--verify", `${ref}^{commit}`).trim();
+const only = (name, where, at, file, re) => {
+  const found = [...git(where, "show", `${at}:${file}`).matchAll(re)].map((m) => m[1]);
+  if (found.length !== 1) fail(`${name}找到 ${found.length} 個版本，應該剛好 1 個`);
   return found[0];
 };
-const panel = only("付款面板", readFileSync(fileURLToPath(new URL("../web/src/lib/room-funding.ts", import.meta.url)), "utf8"), /^export const FUNDING_TERMS = "([^"]+)";$/gm);
-let source = "";
-try { source = execFileSync("git", ["-C", repo, "show", `${ref}:provider/internal/service/roomfund/roomfund.go`], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }); } catch { fail(`${ref} 讀不到計費伺服器的付款程式`); }
-const server = only("計費伺服器", source, /^const TermsVersion = "([^"]+)"$/gm);
-const drill = only("關閉演練", readFileSync(fileURLToPath(new URL("./drill-room-ai-killswitch.mjs", import.meta.url)), "utf8"), /^const TERMS = "([^"]+)";$/gm);
+const page = id(site, "HEAD"), server = id(repo, commit);
+const panel = only("付款面板", site, page, "web/src/lib/room-funding.ts", /^export const FUNDING_TERMS = "([^"]+)";$/gm);
+const drill = only("關閉演練", site, page, "scripts/drill-room-ai-killswitch.mjs", /^const TERMS = "([^"]+)";$/gm);
+const billing = only("計費伺服器", repo, server, "provider/internal/service/roomfund/roomfund.go", /^const TermsVersion = "([^"]+)"$/gm);
 if (drill !== panel) fail(`付款面板是 ${panel}，關閉演練是 ${drill}`);
-if (panel !== server) fail(`付款面板是 ${panel}，計費伺服器是 ${server}`);
-console.log(`條款版本一致：${panel}`);
+if (billing !== panel) fail(`付款面板是 ${panel}（網站 ${page}），計費伺服器是 ${billing}（${server}）`);
+console.log(`✅ 條款版本一致：${panel}\n   網站 ${page}\n   計費伺服器 ${server}`);
