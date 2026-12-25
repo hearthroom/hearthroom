@@ -56,6 +56,7 @@
   "games.cp.cap.saves": "セーブ",
   "games.cp.cap.archive": "会話保管",
   "games.cp.cap.shared": "共有データ",
+  "games.cp.cap.rooms": "マルチプレイのルーム",
   "games.cp.requires.deps": "依存先",
   "games.cp.requires.note": "カードツールが必要なカードは、Agent モード中は遊べません。",
   "games.cp.files.title": "ファイル",

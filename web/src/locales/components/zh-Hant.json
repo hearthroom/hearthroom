@@ -56,6 +56,7 @@
   "games.cp.cap.saves": "存檔",
   "games.cp.cap.archive": "對話存檔",
   "games.cp.cap.shared": "共用資料",
+  "games.cp.cap.rooms": "多人房間",
   "games.cp.requires.deps": "相依組件",
   "games.cp.requires.note": "用到卡片工具的卡片，在玩家開著 Agent 模式時無法遊玩。",
   "games.cp.files.title": "檔案",
