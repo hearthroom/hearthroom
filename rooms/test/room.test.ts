@@ -2,7 +2,7 @@
 import { env, runDurableObjectAlarm, runInDurableObject, SELF, evictDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoomApi, roomCreateArgs, roomError, type RoomEventName } from "../../stage/src/common/room";
-import { createRoomSocket, type RoomTicket } from "../../stage/src/common/room-socket";
+import { createRoomSocket, type RoomTicket, type RoomWebSocketClass } from "../../stage/src/common/room-socket";
 import type { LocalPerson, LocalPersonOptions } from "../../stage/src/common/room-local";
 import { roomConformance, type RoomHarness } from "../../stage/src/common/__tests__/room-conformance";
 import type { Env } from "../src/room";
@@ -32,7 +32,7 @@ function socketClass(up: () => boolean, live: Set<{ close(): void }>, touched: (
     private finish(code: number) { if (this.done) return; this.done = true; this.readyState = 3; live.delete(this); touched(); this.onclose?.({ code }); }
     send(data: string) { touched(); this.ws!.send(data); }
     close() { try { this.ws?.close(1000); } catch { /* 已經關了 */ } this.finish(1000); }
-  } as unknown as new (url: string, protocols: string[]) => WebSocket;
+  } satisfies RoomWebSocketClass;
 }
 
 const stops: Array<() => void> = [];
@@ -74,7 +74,7 @@ function harness(evict = false): RoomHarness {
       },
     });
     stops.push(() => socket.stop());
-    const port = { ...socket, open: (request: Parameters<typeof socket.open>[0], sink: Parameters<typeof socket.open>[1], admitted: () => Promise<void>) => {
+    const port = { ...socket, close() { reconnecting = false; socket.close(); }, open: (request: Parameters<typeof socket.open>[0], sink: Parameters<typeof socket.open>[1], admitted: () => Promise<void>) => {
       let joined: string | undefined;
       return socket.open(request, {
         frame: (f) => { if (f.t === "end") { reconnecting = false; if (current.get(account) === joined) current.delete(account); } touched(); sink.frame(f); },
