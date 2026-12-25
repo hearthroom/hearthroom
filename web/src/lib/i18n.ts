@@ -118,6 +118,17 @@ export async function loadGamesMessages(code: string): Promise<void> {
   })]);
 }
 
+const roomsLoaded = new Set<string>();
+/** 聯機房間的文案另放在 locales/rooms/：功能開著的人才載入，其他人的主文案檔裡沒有這些字。 */
+export async function loadRoomsMessages(code: string): Promise<void> {
+  await Promise.all(packCodes(code).filter((c) => !roomsLoaded.has(c)).map(async (c) => {
+    await loadLocale(c);
+    const messages = (await import(`../locales/rooms/${c}.json`)).default as Record<string, string>;
+    i18n.global.mergeLocaleMessage(c, withSiteName(messages, c));
+    roomsLoaded.add(c);
+  }));
+}
+
 /** 切語言時把回退鏈上的語言也載進來，否則缺 key 會退到一份還沒下載的訊息。 */
 export async function applyLocale(code: string): Promise<void> {
   // 只等這個語言本身；回退鏈在背景載。每種語言都要求 100% 覆蓋（scripts/i18n-check），回退幾乎用不到，

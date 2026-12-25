@@ -63,6 +63,8 @@ export async function communityRequest<T>(
   method = "GET",
   body?: unknown,
   signal?: AbortSignal,
+  /** 失敗時先把整份回應交給呼叫端：錯誤碼之外還帶資料的才用。 */
+  onFailure?: (result: Record<string, unknown>) => void,
 ): Promise<T> {
   const response = await fetch(COMMUNITY_API + path, {
     method,
@@ -78,6 +80,7 @@ export async function communityRequest<T>(
   });
   const result = await response.json();
   if (!response.ok) {
+    onFailure?.(result);
     const code = typeof result.error === "string" ? result.error : "";
     const key =
       code === "community_supporter_required" ? "supporterRequired"

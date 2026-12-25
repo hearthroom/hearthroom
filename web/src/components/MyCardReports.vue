@@ -6,6 +6,8 @@ import { communityRequest } from "@/lib/community";
 import { dateTime } from "@/lib/format";
 import { reportCardName } from "@/lib/card-reports";
 import type { MyReport } from "@/lib/card-reports";
+import { roomsOpen } from "@/lib/features";
+import MyRoomReports from "@/components/room/MyRoomReports.vue";
 
 const { t, locale } = useI18n();
 const session = useSession();
@@ -65,6 +67,7 @@ watch(() => session.me?.accountNumId, id => {
       <button class="btn" type="button" :disabled="loading || !page" @click="load(page - 30)">{{ t("pager.prev") }}</button>
       <button class="btn" type="button" :disabled="loading || !more" @click="load(page + 30)">{{ t("pager.next") }}</button>
     </nav>
+    <MyRoomReports v-if="roomsOpen" />
   </section>
 </template>
 
