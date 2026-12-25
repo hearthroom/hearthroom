@@ -7,6 +7,7 @@ import { moderationV2Enabled, moderationVisibilityEnabled } from "./moderation-v
 import { cardReportRoutes } from "./card-report-routes";
 import { memberBlockRoutes } from "./member-block-routes";
 import { roomReportRoutes } from "./room-report-routes";
+import { roomModerationRoutes } from "./room-moderation-routes";
 import { deliverRoomReportAlerts, purgeExpiredRoomReportData } from "./room-reports";
 import { markCardReportsOverdue } from "./card-reports";
 import { CHAT_BODY_MISSING, chatBodyObservation } from "../shared/chat-body-observation";
@@ -441,6 +442,7 @@ app.route("/", commentModerationRoutes);
 app.route("/", cardReportRoutes);
 app.route("/", memberBlockRoutes);
 app.route("/", roomReportRoutes);
+app.route("/", roomModerationRoutes);
 app.route("/", reviewAiRoutes);
 app.use('/v1/*',async(c,next)=>{
   if(c.req.header('X-Provider'))parseProvider(c.req.header('X-Provider'));

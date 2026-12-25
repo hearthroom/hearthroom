@@ -37,10 +37,17 @@ const METRICS = {
   },
   room_reports: {
     name: "hearthroom_room_reports_total",
-    help: "Multiplayer room report submissions, follow-up appends, urgent alerts and retention purges.",
+    help: "Multiplayer room report submissions, follow-up appends, urgent alerts, volume caps and retention purges.",
     label: "operation",
-    operations: ["submit", "append", "replace", "dedup", "alert", "purge"],
-    outcomes: ["success", "denied", "rate_limited", "error"],
+    operations: ["submit", "append", "replace", "dedup", "alert", "purge", "expiring_open", "urgent_cap"],
+    outcomes: ["success", "denied", "rate_limited", "alerted", "error"],
+  },
+  room_moderation: {
+    name: "hearthroom_room_moderation_total",
+    help: "Human staff room-report moderation reads, claims, closures, and room-mute updates.",
+    label: "operation",
+    operations: ["queue", "view", "claim", "close", "mute", "unmute"],
+    outcomes: ["success", "denied", "conflict", "error"],
   },
   moderation_proposal: {
     name:"hearthroom_moderation_proposals_total",help:"Moderation proposals, decisions and issuer reconciliation.",

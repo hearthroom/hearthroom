@@ -65,9 +65,18 @@ CREATE TABLE room_report_groups (
  evidence_purged_at INTEGER
 );
 CREATE UNIQUE INDEX room_report_groups_open_target ON room_report_groups(room_code, target_member_id) WHERE closed_at IS NULL;
-CREATE INDEX room_report_groups_open_due ON room_report_groups(priority DESC, due_at ASC) WHERE closed_at IS NULL;
+CREATE INDEX room_report_groups_open_due ON room_report_groups(priority DESC, due_at ASC, created_at ASC) WHERE closed_at IS NULL;
 CREATE INDEX room_report_groups_closed ON room_report_groups(closed_at DESC, id) WHERE closed_at IS NOT NULL;
 CREATE INDEX room_report_groups_target ON room_report_groups(target_member_id, created_at DESC);
+
+-- Durable participant snapshot per report group so bystander reviewer recusal survives
+-- member_recent_rooms retention expiry (24-48h) across 72h SLA and Option 2 appeal hold.
+CREATE TABLE room_report_group_participants (
+ group_id TEXT NOT NULL REFERENCES room_report_groups(id) ON DELETE CASCADE,
+ member_id TEXT NOT NULL,
+ PRIMARY KEY(group_id, member_id)
+);
+CREATE INDEX room_report_group_participants_member ON room_report_group_participants(member_id, group_id);
 
 -- Individual room reports. A reporter may append follow-up evidence (up to 3 snippets per room+target)
 -- and escalate an open group to urgent ('minor') without being dropped as duplicate.
@@ -80,6 +89,7 @@ CREATE TABLE room_reports (
  target_member_id TEXT NOT NULL,
  target_room_member_id TEXT NOT NULL,
  anchor_seq INTEGER,
+ evidence_hash TEXT,
  reason TEXT NOT NULL CHECK(reason IN ('spam','abuse','sexual','privacy','other','minor')),
  note TEXT NOT NULL DEFAULT '' CHECK(length(note) <= 300),
  operation_id TEXT NOT NULL,
@@ -89,10 +99,12 @@ CREATE TABLE room_reports (
  closed_at INTEGER,
  UNIQUE(reporter_member_id, operation_id)
 );
-CREATE INDEX room_reports_group ON room_reports(group_id, created_at ASC);
+CREATE INDEX room_reports_group ON room_reports(group_id, created_at ASC, id ASC);
 CREATE INDEX room_reports_mine ON room_reports(reporter_member_id, created_at DESC, id) WHERE reporter_member_id IS NOT NULL;
 CREATE INDEX room_reports_room_target_reporter ON room_reports(room_code, target_member_id, reporter_member_id);
+CREATE INDEX room_reports_room_reporter ON room_reports(room_code, reporter_member_id) WHERE reporter_member_id IS NOT NULL;
 CREATE UNIQUE INDEX room_reports_urgent_seq_dedup ON room_reports(group_id, reporter_member_id, anchor_seq) WHERE reason = 'minor' AND anchor_seq IS NOT NULL AND reporter_member_id IS NOT NULL;
+CREATE UNIQUE INDEX room_reports_urgent_hash_dedup ON room_reports(group_id, reporter_member_id, evidence_hash) WHERE reason = 'minor' AND evidence_hash IS NOT NULL AND reporter_member_id IS NOT NULL;
 
 CREATE TRIGGER qa_room_reports_insert BEFORE INSERT ON room_reports
  WHEN NEW.reporter_member_id IS NOT NULL
@@ -115,8 +127,9 @@ CREATE TABLE room_report_evidence (
  expires_at INTEGER NOT NULL,
  purged_at INTEGER
 );
-CREATE INDEX room_report_evidence_group ON room_report_evidence(group_id);
+CREATE INDEX room_report_evidence_group ON room_report_evidence(group_id, created_at ASC, report_id ASC);
 CREATE INDEX room_report_evidence_expire ON room_report_evidence(expires_at) WHERE purged_at IS NULL;
+CREATE INDEX room_report_evidence_created ON room_report_evidence(created_at) WHERE purged_at IS NULL;
 
 -- Coalesced urgent Discord alert queue (at most 1 alert per room report group; never includes text/nicknames/room code).
 CREATE TABLE room_report_alerts (
@@ -134,6 +147,24 @@ CREATE TABLE room_mutes (
  by_member_id TEXT NOT NULL,
  created_at INTEGER NOT NULL
 );
+
+CREATE TRIGGER qa_room_mutes_insert BEFORE INSERT ON room_mutes
+ WHEN (SELECT account_class FROM members WHERE id = NEW.member_id)
+   <> (SELECT account_class FROM members WHERE id = NEW.by_member_id)
+ BEGIN SELECT RAISE(ABORT, 'test_account_operation_not_allowed'); END;
+
+CREATE TRIGGER qa_room_mutes_update BEFORE UPDATE ON room_mutes
+ WHEN (SELECT account_class FROM members WHERE id = NEW.member_id)
+   <> (SELECT account_class FROM members WHERE id = NEW.by_member_id)
+ BEGIN SELECT RAISE(ABORT, 'test_account_operation_not_allowed'); END;
+
+CREATE TRIGGER legacy_room_mutes_insert BEFORE INSERT ON room_mutes
+ WHEN EXISTS(SELECT 1 FROM legacy_account_fence WHERE member_id = NEW.member_id)
+ BEGIN SELECT RAISE(ABORT, 'legacy_account_retired'); END;
+
+CREATE TRIGGER legacy_room_mutes_update BEFORE UPDATE ON room_mutes
+ WHEN EXISTS(SELECT 1 FROM legacy_account_fence WHERE member_id = NEW.member_id)
+ BEGIN SELECT RAISE(ABORT, 'legacy_account_retired'); END;
 
 -- Off-room reporting history (D-20261225-17 Rule 2): lets left/removed/post-end members find
 -- reportable rooms within each room's frozen retention window without needing an active WS or ticket.

@@ -117,16 +117,20 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
     // Lock acquired and released cleanly after D1 commit
     expect(events).toEqual(["lock:lock-1", "release:lock-1"]);
 
-    // Verify stored evidence: AI line dropped, asLead preserved, cardVersion preserved, NO member IDs in JSON
+    // Verify stored evidence: AI context line KEPT with speakerRole="ai", fromAi=true (for continuity, never blamed on human); asLead & cardVersion preserved; NO member IDs in JSON
     const evRow = await env.DB.prepare("SELECT messages_json FROM room_report_evidence WHERE report_id = ?")
       .bind(receipt.id).first<{ messages_json: string }>();
     expect(evRow).toBeTruthy();
     expect(evRow!.messages_json).not.toContain(aliceId);
     expect(evRow!.messages_json).not.toContain(bobId);
-    expect(evRow!.messages_json).not.toContain("ai narration should be dropped");
-    const parsedEv = JSON.parse(evRow!.messages_json) as { cardVersion: string; messages: Array<{ seq: number; asLead: boolean }> };
+    const parsedEv = JSON.parse(evRow!.messages_json) as { cardVersion: string; messages: Array<{ seq: number; speakerRole: string; asLead: boolean; fromAi: boolean }> };
     expect(parsedEv.cardVersion).toBe("v1.2.0");
-    expect(parsedEv.messages.map((m) => [m.seq, m.asLead])).toEqual([[10, false], [11, false], [12, true]]);
+    expect(parsedEv.messages.map((m) => [m.seq, m.speakerRole, m.asLead, m.fromAi])).toEqual([
+      [10, "reporter", false, false],
+      [11, "target", false, false],
+      [12, "target", true, false],
+      [13, "ai", false, true],
+    ]);
 
     // Exact replay with same operationId returns 200 without re-calling DO
     const replay = await call("/v1/rooms/ROOMAA1122/reports", {
@@ -423,9 +427,10 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
       bridge,
     })).json() as { id: string; groupId: string };
 
+    await env.DB.prepare("UPDATE room_report_groups SET closed_at = ?, result = 'dismissed' WHERE id = ?").bind(now - 600, rep.groupId).run();
     await env.DB.prepare("UPDATE room_report_evidence SET expires_at = ? WHERE report_id = ?").bind(now - 500, rep.id).run();
     const purged = await purgeExpiredRoomReportData(env.DB, now);
-    expect(purged).toEqual({ evidencePurged: 1, recentRoomsDeleted: 1 });
+    expect(purged).toEqual({ evidencePurged: 1, expiringOpenAlerts: 0, recentRoomsDeleted: 1 });
 
     const evAfter = await env.DB.prepare("SELECT messages_json, purged_at FROM room_report_evidence WHERE report_id = ?")
       .bind(rep.id).first<{ messages_json: string | null; purged_at: number | null }>();
@@ -438,6 +443,97 @@ describe("room reports, evidence archival, urgent alerts, and expiry purge (Phas
 
     const metrics = await opsMetrics(env.DB);
     expect(metrics).toContain('hearthroom_room_reports_total{operation="purge",outcome="success"} 1');
+  });
+
+  it("Phase 2 fixes (TDD): unclosed evidence is never silently purged, AI context lines are kept & tagged ai, urgent without anchorSeq deduplicates by hash & caps volume, and recent_rooms always has a fallback deadline", async () => {
+    const aliceId = await makeMember(61001);
+    const bobId = await makeMember(61002);
+    const now = Date.now();
+    const bridge = makeBridge(bobId, { participants: new Set([aliceId, bobId]) });
+
+    // Fix 2: AI context lines are preserved with speakerRole="ai", fromAi=true (not stripped!)
+    const r1 = await (await call("/v1/rooms/ROOMFX1001/reports", {
+      method: "POST", token: "alice",
+      body: { targetMemberId: "m_bob", anchorSeq: 11, reason: "abuse", operationId: crypto.randomUUID() },
+      bridge,
+    })).json() as { id: string; groupId: string };
+    const ev1 = await env.DB.prepare("SELECT messages_json FROM room_report_evidence WHERE report_id = ?")
+      .bind(r1.id).first<{ messages_json: string }>();
+    const parsed1 = JSON.parse(ev1!.messages_json) as { messages: Array<{ seq: number; speakerRole: string; fromAi: boolean; text: string }> };
+    const aiLine = parsed1.messages.find((m) => m.seq === 13);
+    expect(aiLine).toMatchObject({ seq: 13, speakerRole: "ai", fromAi: true, text: "ai narration should be dropped" });
+
+    // Fix 1: Unclosed case evidence MUST NOT be silently purged even when expires_at <= now; instead alerts expiringOpenAlerts!
+    await env.DB.prepare("UPDATE room_report_evidence SET expires_at = ? WHERE report_id = ?").bind(now - 500, r1.id).run();
+    const openSweep = await purgeExpiredRoomReportData(env.DB, now);
+    expect(openSweep.evidencePurged).toBe(0);
+    expect(openSweep.expiringOpenAlerts).toBeGreaterThanOrEqual(1);
+    const stillThere = await env.DB.prepare("SELECT messages_json, purged_at FROM room_report_evidence WHERE report_id = ?")
+      .bind(r1.id).first<{ messages_json: string | null; purged_at: number | null }>();
+    expect(stillThere?.messages_json).not.toBeNull();
+    expect(stillThere?.purged_at).toBeNull();
+
+    // Once closed, expired evidence IS purged cleanly
+    await env.DB.prepare("UPDATE room_report_groups SET closed_at = ?, result = 'dismissed' WHERE id = ?").bind(now - 1000, r1.groupId).run();
+    const closedSweep = await purgeExpiredRoomReportData(env.DB, now);
+    expect(closedSweep.evidencePurged).toBe(1);
+
+    // Fix 3: Urgent minor WITHOUT anchorSeq deduplicates by content hash (200 deduplicated: true)
+    const urgNoSeq1 = await call("/v1/rooms/ROOMFX2002/reports", {
+      method: "POST", token: "alice",
+      body: { targetMemberId: "m_bob", reason: "minor", operationId: crypto.randomUUID() },
+      bridge,
+    });
+    expect(urgNoSeq1.status).toBe(201);
+    const u1 = await urgNoSeq1.json() as { id: string; groupId: string };
+    const urgNoSeq2 = await call("/v1/rooms/ROOMFX2002/reports", {
+      method: "POST", token: "alice",
+      body: { targetMemberId: "m_bob", reason: "minor", operationId: crypto.randomUUID() },
+      bridge,
+    });
+    expect(urgNoSeq2.status).toBe(200);
+    expect(await urgNoSeq2.json()).toMatchObject({ id: u1.id, deduplicated: true });
+
+    // Fix 4: member_recent_rooms without explicit reportUntil gets automatic fallback deadline (<= 48h) and purges after it
+    await recordMemberRoomParticipation(env.DB, {
+      memberId: aliceId, roomCode: "ROOMNOEND1", cardId: 100001, cardName: "NoEnd", now: now - 1000, reportUntil: null,
+    });
+    const rec = await env.DB.prepare("SELECT report_until FROM member_recent_rooms WHERE member_id = ? AND room_code = 'ROOMNOEND1'")
+      .bind(aliceId).first<{ report_until: number | null }>();
+    expect(rec?.report_until).not.toBeNull();
+    expect(rec!.report_until!).toBeLessThanOrEqual(now - 1000 + 48 * 3_600_000);
+    const futurePurge = await purgeExpiredRoomReportData(env.DB, rec!.report_until! + 1);
+    expect(futurePurge.recentRoomsDeleted).toBeGreaterThanOrEqual(1);
+
+    // Fix 3b: Per-reporter-per-group urgent DB flood guard: 9th distinct urgent snippet is STILL accepted (201)
+    // but stored as compact <= 4KB summary with compactCapped: true + urgent_cap metric!
+    for (let k = 1; k <= 9; k++) {
+      const seqBridge = makeBridge(bobId, {
+        participants: new Set([aliceId, bobId]),
+        messages: [
+          { seq: 100 + k, at: 1000 + k, speakerRole: "target", asLead: false, text: `urgent-msg-${k}-` + "x".repeat(1500) },
+          { seq: 200 + k, at: 2000 + k, speakerRole: "target", asLead: false, text: `context-${k}-` + "y".repeat(1500) },
+          { seq: 300 + k, at: 3000 + k, speakerRole: "target", asLead: false, text: `more-${k}-` + "z".repeat(1500) },
+        ],
+      });
+      const res = await call("/v1/rooms/ROOMFX3003/reports", {
+        method: "POST", token: "alice",
+        body: { targetMemberId: "m_bob", reason: "minor", operationId: crypto.randomUUID() },
+        bridge: seqBridge,
+      });
+      expect(res.status).toBe(201);
+      const body = await res.json() as { id: string; compactCapped?: boolean };
+      if (k <= 8) {
+        expect(body.compactCapped).toBeUndefined();
+      } else {
+        expect(body.compactCapped).toBe(true);
+        const ev = await env.DB.prepare("SELECT messages_json FROM room_report_evidence WHERE report_id = ?")
+          .bind(body.id).first<{ messages_json: string }>();
+        expect(new TextEncoder().encode(ev!.messages_json).byteLength).toBeLessThanOrEqual(4096);
+      }
+    }
+    const capMetrics = await opsMetrics(env.DB);
+    expect(capMetrics).toContain('hearthroom_room_reports_total{operation="urgent_cap",outcome="alerted"} 1');
   });
 
   it("uses indexed SEARCH (zero full table SCAN) on all hot room_reports & recent_rooms D1 queries", async () => {

@@ -113,8 +113,12 @@ export async function listBlockedIds(db: D1Database, blockerMemberId: string): P
   return results.map((r) => r.blocked_member_id);
 }
 
-/** Reads the consistent `(mutes, revision)` snapshot atomically in a single D1 batch. */
-async function readBlockedSnapshot(db: D1Database, blockerMemberId: string): Promise<{ mutes: string[]; revision: number }> {
+/**
+ * Reads the consistent `(mutes, revision)` snapshot atomically in a single D1 batch.
+ * Passed to the Room DO on `enter` / `preview` / `next` / `setMutes` so a slower initial join
+ * can never overwrite a newer live `setMutes` revision (aligned with SDK room wiring).
+ */
+export async function readBlockedSnapshot(db: D1Database, blockerMemberId: string): Promise<{ mutes: string[]; revision: number }> {
   const [idsRes, revRes] = await db.batch([
     db.prepare("SELECT blocked_member_id FROM member_blocks WHERE blocker_member_id = ? ORDER BY created_at DESC LIMIT ?")
       .bind(blockerMemberId, MAX_MEMBER_BLOCK_LIMIT),

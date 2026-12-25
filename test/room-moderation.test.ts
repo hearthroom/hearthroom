@@ -1,0 +1,607 @@
+import { env, SELF } from "cloudflare:test";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { opsMetrics } from "../src/ops-metrics";
+import {
+  ROOM_REPORT_APPEAL_HOLD_DAYS_SETTING_KEY,
+  roomMutedUntil,
+} from "../src/room-moderation";
+import {
+  purgeExpiredRoomReportData,
+  recordMemberRoomParticipation,
+  submitRoomReport,
+  type RoomReportBridge,
+} from "../src/room-reports";
+import { upstream } from "../src/upstream";
+import { bearer, identities, makeAgent, makeMember, makeReviewer, resetDb, restoreUpstream } from "./helpers";
+
+const origin = "https://c.test";
+
+const call = (path: string, init: { method?: string; token?: string; body?: unknown } = {}) =>
+  SELF.fetch(origin + path, {
+    method: init.method ?? "GET",
+    headers: {
+      ...(init.token ? bearer(init.token) : {}),
+      ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}),
+    },
+    ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}),
+  });
+
+async function handleOf(memberId: string): Promise<string> {
+  const row = await env.DB.prepare("SELECT handle FROM members WHERE id = ?").bind(memberId).first<{ handle: string }>();
+  if (!row) throw new Error(`missing member ${memberId}`);
+  return row.handle;
+}
+
+function makeBridge(targetAccountKey: string, restricted = false): RoomReportBridge {
+  return {
+    async extractEvidence({ roomCode }) {
+      return {
+        ok: true,
+        evidence: {
+          roomCode,
+          targetAccountKey,
+          cardId: 100001,
+          cardVersion: "v2.0.0",
+          restricted,
+          roomEndedAt: Date.now() - 10_000,
+          retentionMs: 24 * 3_600_000,
+          messages: [
+            { seq: 1, at: 1000, speakerRole: "reporter", asLead: false, text: "hi" },
+            { seq: 2, at: 2000, speakerRole: "target", asLead: false, text: "targeted harassment" },
+            { seq: 3, at: 2500, speakerRole: "ai", asLead: false, fromAi: true, text: "narrator cue" },
+          ],
+        },
+      };
+    },
+  };
+}
+
+beforeEach(async () => {
+  await resetDb();
+  identities({
+    alice: 71001,
+    bob: 71002,
+    rev1: 72001,
+    rev2: 72002,
+    revCn: 72003,
+    revYoung: 72004,
+    manager: 72005,
+    agent: 72006,
+    qa1: 71050,
+    qa2: 71051,
+  });
+  upstream.fetchCommunityStatus = async () => ({ admin: false, featuredUsed: 0, featuredQuota: 50 });
+});
+
+afterEach(restoreUpstream);
+
+describe("room moderation API, RBAC, audit trail, closure policy, and room-mute (Phase 3)", () => {
+  it("enforces human-only staff RBAC, self-review/participant recusal, adult+region gate on restricted rooms, and logs evidence_viewed without verbatim text", async () => {
+    const aliceId = await makeMember(71001);
+    const bobId = await makeMember(71002);
+    const rev1Id = await makeReviewer(72001);
+    const rev2Id = await makeReviewer(72002);
+    const revCnId = await makeReviewer(72003);
+    const revYoungId = await makeReviewer(72004);
+    await makeAgent(72006);
+
+    // rev1: verified adult non-CN; rev2: verified adult non-CN (will participate in room -> recused!);
+    // revCn: verified adult CN; revYoung: unverified non-CN
+    await env.DB.batch([
+      env.DB.prepare("UPDATE members SET age_verified_at = 1, country_region = 'TW' WHERE id IN (?, ?)").bind(rev1Id, rev2Id),
+      env.DB.prepare("UPDATE members SET age_verified_at = 1, country_region = 'CN' WHERE id = ?").bind(revCnId),
+      env.DB.prepare("UPDATE members SET age_verified_at = NULL, country_region = 'US' WHERE id = ?").bind(revYoungId),
+    ]);
+
+    // Submit 1 normal room report + 1 restricted R-rated room report
+    const repNormal = await submitRoomReport(env.DB, {
+      roomCode: "ROOMMOD001",
+      reporterId: aliceId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      note: "insulted me",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      now: Date.now(),
+    });
+    const repRestricted = await submitRoomReport(env.DB, {
+      roomCode: "ROOMMOD002",
+      reporterId: aliceId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "minor",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, true),
+      now: Date.now(),
+    });
+    // Record rev2 as a participant in ROOMMOD001 -> must be recused!
+    await recordMemberRoomParticipation(env.DB, { memberId: rev2Id, roomCode: "ROOMMOD001", now: Date.now() });
+
+    // 1. Non-staff (alice, bob) and AI review agent -> 403!
+    expect((await call("/v1/moderation/room-reports", { token: "alice" })).status).toBe(403);
+    expect((await call(`/v1/moderation/room-reports/${repNormal.groupId}`, { token: "bob" })).status).toBe(403);
+    expect((await call("/v1/moderation/room-reports", { token: "agent" })).status).toBe(403);
+    expect((await call(`/v1/moderation/room-reports/${repNormal.groupId}`, { token: "agent" })).status).toBe(403);
+
+    // 2. rev2 participated in ROOMMOD001 -> hidden from queue AND 403 moderation_self_review on detail!
+    const rev2Queue = await (await call("/v1/moderation/room-reports?tab=open", { token: "rev2" })).json() as { items: Array<{ id: string }> };
+    expect(rev2Queue.items.map((x) => x.id)).toEqual([repRestricted.groupId]);
+    const rev2Recused = await call(`/v1/moderation/room-reports/${repNormal.groupId}`, { token: "rev2" });
+    expect(rev2Recused.status).toBe(403);
+    expect(await rev2Recused.text()).toContain("moderation_self_review");
+
+    // 3. Restricted room gate: revCn (CN) and revYoung (not age-verified) cannot see or open ROOMMOD002 (403)!
+    for (const token of ["revCn", "revYoung"]) {
+      const q = await (await call("/v1/moderation/room-reports?tab=open", { token })).json() as { items: Array<{ id: string }> };
+      expect(q.items.map((x) => x.id)).toEqual([repNormal.groupId]);
+      const denied = await call(`/v1/moderation/room-reports/${repRestricted.groupId}`, { token });
+      expect(denied.status).toBe(403);
+      expect(await denied.text()).toContain("age_verification_required");
+    }
+
+    // 4. rev1 sees both sorted by priority DESC (urgent ROOMMOD002 first!), opens detail, and logs evidence_viewed audit with NO verbatim chat text!
+    const q1 = await (await call("/v1/moderation/room-reports?tab=open", { token: "rev1" })).json() as { items: Array<{ id: string; priority: number }> };
+    expect(q1.items.map((x) => [x.id, x.priority])).toEqual([
+      [repRestricted.groupId, 2],
+      [repNormal.groupId, 0],
+    ]);
+
+    const detailRes = await call(`/v1/moderation/room-reports/${repNormal.groupId}`, { token: "rev1" });
+    expect(detailRes.status).toBe(200);
+    expect(detailRes.headers.get("Cache-Control")).toBe("private, no-store");
+    const detail = await detailRes.json() as {
+      id: string;
+      targetHandle: string;
+      reports: Array<{ reporterCode: string; evidence: { messages: Array<{ speakerRole: string; text: string }> } }>;
+    };
+    expect(detail.targetHandle).toBe(await handleOf(bobId));
+    expect(detail.reports[0].evidence.messages).toHaveLength(3);
+    expect(detail.reports[0].evidence.messages[2].speakerRole).toBe("ai");
+
+    // Audit log MUST have evidence_viewed entry and MUST NOT contain verbatim chat text!
+    const auditRow = await env.DB.prepare(
+      "SELECT actor_member_id, action, reason, after_json FROM audit_log WHERE subject_kind = 'room_report' AND subject_id = ? AND action = 'evidence_viewed'",
+    ).bind(repNormal.groupId).first<{ actor_member_id: string; action: string; reason: string; after_json: string }>();
+    expect(auditRow).toBeTruthy();
+    expect(auditRow!.actor_member_id).toBe(rev1Id);
+    expect(auditRow!.after_json).not.toContain("targeted harassment");
+    expect(auditRow!.reason).not.toContain("targeted harassment");
+  });
+
+  it("handles claim, overdue takeover, close with mandatory structured rationale, Option 1 immediate purge vs Option 2 appeal hold (manager-only unseal), and room_mute sanctions", async () => {
+    const aliceId = await makeMember(71001);
+    const bobId = await makeMember(71002);
+    const bobHandle = await handleOf(bobId);
+    await makeReviewer(72001);
+    await makeReviewer(72002);
+    const managerId = await makeReviewer(72005);
+    await env.DB.prepare("UPDATE reviewers SET role = 'manager' WHERE member_id = ?").bind(managerId).run();
+
+    // Case A: Option 1 (default appealHoldDays=0) -> upheld with room_mute_7d purges evidence immediately!
+    const repA = await submitRoomReport(env.DB, {
+      roomCode: "ROOMCLS001",
+      reporterId: aliceId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      now: Date.now(),
+    });
+
+    // Claim by rev1 (revision=1 after 1 report)
+    const claim1 = await call(`/v1/moderation/room-reports/${repA.groupId}/claim`, {
+      method: "POST", token: "rev1",
+      body: { revision: 1, operationId: crypto.randomUUID() },
+    });
+    expect(claim1.status).toBe(200);
+    // rev2 cannot take over before due_at -> 409
+    expect((await call(`/v1/moderation/room-reports/${repA.groupId}/claim`, {
+      method: "POST", token: "rev2",
+      body: { revision: 2, operationId: crypto.randomUUID() },
+    })).status).toBe(409);
+    // Once overdue, rev2 CAN take over!
+    await env.DB.prepare("UPDATE room_report_groups SET due_at = 1 WHERE id = ?").bind(repA.groupId).run();
+    const takeover = await call(`/v1/moderation/room-reports/${repA.groupId}/claim`, {
+      method: "POST", token: "rev2",
+      body: { revision: 2, operationId: crypto.randomUUID() },
+    });
+    expect(takeover.status).toBe(200);
+
+    // Close without structured internalNote -> 400
+    expect((await call(`/v1/moderation/room-reports/${repA.groupId}/close`, {
+      method: "POST", token: "rev2",
+      body: { result: "upheld", disposition: "room_mute_7d", internalNote: "   ", revision: 3, operationId: crypto.randomUUID() },
+    })).status).toBe(400);
+
+    // Close upheld + room_mute_7d -> purges evidence immediately & applies 7-day room_mute & notifies reporter!
+    const closedA = await call(`/v1/moderation/room-reports/${repA.groupId}/close`, {
+      method: "POST", token: "rev2",
+      body: {
+        result: "upheld",
+        disposition: "room_mute_7d",
+        internalNote: "Repeated personal insults verified across context; 7-day multiplayer room mute applied.",
+        revision: 3,
+        operationId: crypto.randomUUID(),
+      },
+    });
+    expect(closedA.status).toBe(200);
+    expect(await closedA.json()).toMatchObject({ result: "upheld", disposition: "room_mute_7d", evidencePurged: true, appealHoldDays: 0 });
+
+    // Evidence is purged immediately and unreadable
+    const evA = await env.DB.prepare("SELECT messages_json, purged_at FROM room_report_evidence WHERE group_id = ?")
+      .bind(repA.groupId).first<{ messages_json: string | null; purged_at: number | null }>();
+    expect(evA?.messages_json).toBeNull();
+    expect(evA?.purged_at).not.toBeNull();
+
+    // roomMutedUntil reflects active 7d mute; direct unmute clears it and logs audit!
+    const muted = await roomMutedUntil(env.DB, bobId, Date.now());
+    expect(typeof muted).toBe("number");
+    const unmuteRes = await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
+      method: "DELETE", token: "manager",
+      body: { reason: "Appeal accepted after review", operationId: crypto.randomUUID() },
+    });
+    expect(unmuteRes.status).toBe(200);
+    expect(await roomMutedUntil(env.DB, bobId, Date.now())).toBe(false);
+
+    // Case B: Option 2 (appealHoldDays = 7) -> upheld seals evidence for 7 days; normal reviewer sees sealedForAppeal=true, manager CAN unseal (logged as appeal_evidence_viewed), and cron purges after 7 days!
+    await env.DB.prepare("INSERT INTO community_settings(key, value, updated_by, updated_at) VALUES (?, '7', 'owner', 1)")
+      .bind(ROOM_REPORT_APPEAL_HOLD_DAYS_SETTING_KEY).run();
+    const repB = await submitRoomReport(env.DB, {
+      roomCode: "ROOMCLS002",
+      reporterId: aliceId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      now: Date.now(),
+    });
+    const closedB = await call(`/v1/moderation/room-reports/${repB.groupId}/close`, {
+      method: "POST", token: "rev1",
+      body: {
+        result: "upheld",
+        disposition: "room_mute_30d",
+        internalNote: "Escalated harassment; 30-day room mute.",
+        revision: 1,
+        operationId: crypto.randomUUID(),
+      },
+    });
+    expect(closedB.status).toBe(200);
+    expect(await closedB.json()).toMatchObject({ evidencePurged: false, appealHoldDays: 7 });
+
+    // Normal reviewer (rev1) sees sealedForAppeal=true, evidence=null
+    const rev1Sealed = await (await call(`/v1/moderation/room-reports/${repB.groupId}`, { token: "rev1" })).json() as {
+      reports: Array<{ sealedForAppeal: boolean; evidence: unknown }>;
+    };
+    expect(rev1Sealed.reports[0].sealedForAppeal).toBe(true);
+    expect(rev1Sealed.reports[0].evidence).toBeNull();
+
+    // Manager CAN unseal for appeal review, audited as appeal_evidence_viewed!
+    const mgrDetail = await (await call(`/v1/moderation/room-reports/${repB.groupId}`, { token: "manager" })).json() as {
+      reports: Array<{ sealedForAppeal: boolean; evidence: { messages: unknown[] } | null }>;
+    };
+    expect(mgrDetail.reports[0].sealedForAppeal).toBe(false);
+    expect(mgrDetail.reports[0].evidence?.messages).toHaveLength(3);
+    const appealAudit = await env.DB.prepare("SELECT action FROM audit_log WHERE subject_kind='room_report' AND subject_id=? AND action='appeal_evidence_viewed'")
+      .bind(repB.groupId).first<{ action: string }>();
+    expect(appealAudit?.action).toBe("appeal_evidence_viewed");
+
+    // After 7 days, scheduled purge wipes the sealed appeal evidence AND updates room_report_groups.evidence_purged_at!
+    const after7d = await purgeExpiredRoomReportData(env.DB, Date.now() + 8 * 86_400_000);
+    expect(after7d.evidencePurged).toBe(1);
+    const mgrPostPurge = await (await call(`/v1/moderation/room-reports/${repB.groupId}`, { token: "manager" })).json() as {
+      evidencePurged: boolean;
+      reports: Array<{ evidencePurged: boolean; sealedForAppeal: boolean; evidence: unknown }>;
+    };
+    expect(mgrPostPurge.evidencePurged).toBe(true);
+    expect(mgrPostPurge.reports[0].evidencePurged).toBe(true);
+    expect(mgrPostPurge.reports[0].sealedForAppeal).toBe(false);
+    expect(mgrPostPurge.reports[0].evidence).toBeNull();
+    // Subsequent view after purge must log normal `evidence_viewed`, NOT another `appeal_evidence_viewed`.
+    const appealViewCount = await env.DB.prepare(
+      "SELECT COUNT(*) AS n FROM audit_log WHERE subject_kind='room_report' AND subject_id=? AND action='appeal_evidence_viewed'",
+    ).bind(repB.groupId).first<{ n: number }>();
+    expect(appealViewCount?.n).toBe(1);
+
+    // Case C: Dismissed case ALWAYS purges immediately even when appealHoldDays=7, validates abusiveReportIds, and records them in audit_log!
+    const repC = await submitRoomReport(env.DB, {
+      roomCode: "ROOMCLS003",
+      reporterId: aliceId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "spam",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      now: Date.now(),
+    });
+    // Rejects foreign or empty abusiveReportIds
+    const badAbusive = await call(`/v1/moderation/room-reports/${repC.groupId}/close`, {
+      method: "POST", token: "rev1",
+      body: {
+        result: "dismissed",
+        disposition: "none",
+        internalNote: "Foreign ID check",
+        abusiveReportIds: ["nonexistent-report-id"],
+        revision: 1,
+        operationId: crypto.randomUUID(),
+      },
+    });
+    expect(badAbusive.status).toBe(400);
+
+    const closeCOp = crypto.randomUUID();
+    const closedC = await call(`/v1/moderation/room-reports/${repC.groupId}/close`, {
+      method: "POST", token: "rev1",
+      body: {
+        result: "dismissed",
+        disposition: "none",
+        internalNote: "No violation found; retaliatory false report.",
+        abusiveReportIds: [repC.id, repC.id],
+        revision: 1,
+        operationId: closeCOp,
+      },
+    });
+    expect(closedC.status).toBe(200);
+    expect(await closedC.json()).toMatchObject({ result: "dismissed", evidencePurged: true });
+    // Exact operation_id replay returns 200 replay: true; mismatched payload returns 409!
+    const closeCReplay = await call(`/v1/moderation/room-reports/${repC.groupId}/close`, {
+      method: "POST", token: "rev1",
+      body: {
+        result: "dismissed",
+        disposition: "none",
+        internalNote: "No violation found; retaliatory false report.",
+        abusiveReportIds: [repC.id],
+        revision: 1,
+        operationId: closeCOp,
+      },
+    });
+    expect(closeCReplay.status).toBe(200);
+    expect(await closeCReplay.json()).toMatchObject({ replay: true });
+    const closeCMismatch = await call(`/v1/moderation/room-reports/${repC.groupId}/close`, {
+      method: "POST", token: "rev1",
+      body: {
+        result: "dismissed",
+        disposition: "none",
+        internalNote: "Different rationale with reused op id",
+        revision: 1,
+        operationId: closeCOp,
+      },
+    });
+    expect(closeCMismatch.status).toBe(409);
+
+    const flagRow = await env.DB.prepare("SELECT abusive_flag FROM room_reports WHERE id = ?").bind(repC.id).first<{ abusive_flag: number }>();
+    expect(flagRow?.abusive_flag).toBe(1);
+    const closedAudit = await env.DB.prepare(
+      "SELECT after_json FROM audit_log WHERE subject_kind='room_report' AND subject_id=? AND action='closed'",
+    ).bind(repC.groupId).first<{ after_json: string }>();
+    expect(JSON.parse(closedAudit?.after_json ?? "{}")).toMatchObject({ abusiveReportIds: [repC.id] });
+
+    // Metrics emitted with bounded labels only, AND global card moderation_metrics is NOT polluted!
+    const metrics = await opsMetrics(env.DB);
+    expect(metrics).toContain('hearthroom_room_moderation_total{operation="close",outcome="success"} 4');
+    expect(metrics).toContain('hearthroom_room_moderation_total{operation="unmute",outcome="success"} 1');
+    const modMetricsCount = await env.DB.prepare("SELECT COALESCE(SUM(value), 0) AS n FROM moderation_metrics").first<{ n: number }>();
+    expect(modMetricsCount?.n).toBe(0);
+  });
+
+  it("enforces claim ownership on close, durable participant recusal after recent-rooms expiry, QA test isolation, <30d hard max, and room-mute RBAC", async () => {
+    const aliceId = await makeMember(71001);
+    const bobId = await makeMember(71002);
+    const rev1Id = await makeReviewer(72001);
+    const rev2Id = await makeReviewer(72002);
+    const revCnId = await makeReviewer(72003);
+    const mgrId = await makeReviewer(72005);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE members SET age_verified_at = 1, country_region = 'TW' WHERE id IN (?, ?, ?)").bind(rev1Id, rev2Id, mgrId),
+      env.DB.prepare("UPDATE members SET age_verified_at = 1, country_region = 'CN' WHERE id = ?").bind(revCnId),
+      env.DB.prepare("UPDATE reviewers SET role = 'manager' WHERE member_id = ?").bind(mgrId),
+    ]);
+
+    // 1. Durable bystander recusal: rev2 was in room (recorded in member_recent_rooms + participantAccountKeys),
+    // then 48h pass and member_recent_rooms is purged -> rev2 MUST STILL get 403 moderation_self_review!
+    const now = Date.now();
+    await recordMemberRoomParticipation(env.DB, { memberId: rev2Id, roomCode: "ROOMDUR001", cardName: "Wolf", now });
+    const rep = await submitRoomReport(env.DB, {
+      roomCode: "ROOMDUR001",
+      reporterId: aliceId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: {
+        async extractEvidence() {
+          return {
+            ok: true,
+            evidence: {
+              roomCode: "ROOMDUR001",
+              targetAccountKey: bobId,
+              cardId: 100500,
+              cardVersion: "v1",
+              restricted: false,
+              roomEndedAt: null,
+              retentionMs: 86_400_000,
+              participantAccountKeys: [aliceId, bobId, rev2Id],
+              messages: [{ seq: 2, at: now, speakerRole: "target", asLead: false, text: "bad line" }],
+            },
+          };
+        },
+      },
+      now,
+    });
+    // Expire member_recent_rooms (>48h later)
+    const purgeRecent = await purgeExpiredRoomReportData(env.DB, now + 49 * 3_600_000);
+    expect(purgeRecent.recentRoomsDeleted).toBe(1);
+    expect((await call(`/v1/moderation/room-reports/${rep.groupId}`, { token: "rev2" })).status).toBe(403);
+    const rev2Queue = await (await call("/v1/moderation/room-reports?tab=open", { token: "rev2" })).json() as { items: Array<{ id: string }> };
+    expect(rev2Queue.items.map((x) => x.id)).not.toContain(rep.groupId);
+
+    // 2. Non-assignee cannot close another reviewer's claimed non-overdue group (409), and assigned_to stays intact!
+    const claimOp = crypto.randomUUID();
+    const claim1 = await call(`/v1/moderation/room-reports/${rep.groupId}/claim`, {
+      method: "POST", token: "rev1",
+      body: { revision: 1, operationId: claimOp },
+    });
+    expect(claim1.status).toBe(200);
+    // Replay claim returns 200 replay: true
+    expect(await (await call(`/v1/moderation/room-reports/${rep.groupId}/claim`, {
+      method: "POST", token: "rev1",
+      body: { revision: 1, operationId: claimOp },
+    })).json()).toMatchObject({ replay: true });
+    // Manager (different reviewer) cannot steal-close rev1's non-overdue claimed group
+    const hijackClose = await call(`/v1/moderation/room-reports/${rep.groupId}/close`, {
+      method: "POST", token: "manager",
+      body: { result: "upheld", disposition: "warn", internalNote: "hijack attempt", revision: 2, operationId: crypto.randomUUID() },
+    });
+    expect(hijackClose.status).toBe(409);
+
+    // 3. Live cards.rating = 'R' blocks CN reviewer even though group snapshot had restricted = 0!
+    await env.DB.prepare(
+      "INSERT INTO cards (id, provider, source_role_id, names, summaries, tags, status, rating, author_num_id, registered_at, last_synced_at) VALUES (100500, 'harbor', 'r100500', '{}', '{}', '[]', 'approved', 'R', 1, ?, ?)",
+    ).bind(now, now).run();
+    expect((await call(`/v1/moderation/room-reports/${rep.groupId}`, { token: "revCn" })).status).toBe(403);
+    const cnQueue = await (await call("/v1/moderation/room-reports?tab=open", { token: "revCn" })).json() as { items: Array<{ id: string }> };
+    expect(cnQueue.items.map((x) => x.id)).not.toContain(rep.groupId);
+
+    // 4. QA test account report groups NEVER leak into production normal reviewer queue/detail!
+    const qa1 = await makeMember(71050);
+    const qa2 = await makeMember(71051);
+    await env.DB.prepare("UPDATE members SET account_class = 'test' WHERE id IN (?, ?)").bind(qa1, qa2).run();
+    const qaRep = await submitRoomReport(env.DB, {
+      roomCode: "ROOMQA0001",
+      reporterId: qa1,
+      targetMemberId: "m_qa2",
+      anchorSeq: 1,
+      reason: "minor",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(qa2, false),
+      now,
+    });
+    const prodQueue = await (await call("/v1/moderation/room-reports?tab=open", { token: "rev1" })).json() as { items: Array<{ id: string }> };
+    expect(prodQueue.items.map((x) => x.id)).not.toContain(qaRep.groupId);
+    expect((await call(`/v1/moderation/room-reports/${qaRep.groupId}`, { token: "rev1" })).status).toBe(404);
+
+    // 5. roomReportEvidenceMaxDays < 30 (e.g. 7 days) takes effect immediately on day 8!
+    await env.DB.prepare("INSERT OR REPLACE INTO community_settings (key, value, updated_at) VALUES ('roomReportEvidenceMaxDays', '7', ?)")
+      .bind(now).run();
+    const hardPurge = await purgeExpiredRoomReportData(env.DB, now + 8 * 86_400_000);
+    expect(hardPurge.evidencePurged).toBeGreaterThanOrEqual(2);
+
+    // 6. room-mute RBAC: regular reviewer cannot mute another reviewer, nor downgrade/clear a permanent mute; manager CAN!
+    const rev1Handle = (await env.DB.prepare("SELECT handle FROM members WHERE id = ?").bind(rev1Id).first<{ handle: string }>())!.handle;
+    const bobHandle = (await env.DB.prepare("SELECT handle FROM members WHERE id = ?").bind(bobId).first<{ handle: string }>())!.handle;
+    expect((await call(`/v1/moderation/members/${rev1Handle}/room-mute`, {
+      method: "PUT", token: "rev2",
+      body: { days: 7, reason: "trying to mute peer reviewer", operationId: crypto.randomUUID() },
+    })).status).toBe(403);
+    // Manager places permanent room-mute on bob
+    expect((await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
+      method: "PUT", token: "manager",
+      body: { days: null, reason: "Severe repeat abuse", operationId: crypto.randomUUID() },
+    })).status).toBe(200);
+    // Regular reviewer CANNOT downgrade permanent mute to 7d or clear it
+    expect((await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
+      method: "PUT", token: "rev1",
+      body: { days: 7, reason: "attempt downgrade", operationId: crypto.randomUUID() },
+    })).status).toBe(403);
+    expect((await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
+      method: "DELETE", token: "rev1",
+      body: { reason: "attempt clear perm mute", operationId: crypto.randomUUID() },
+    })).status).toBe(403);
+    // Manager CAN clear permanent mute (and idempotent replay returns 200)
+    const unmuteOp = crypto.randomUUID();
+    expect((await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
+      method: "DELETE", token: "manager",
+      body: { reason: "Appeal approved by manager", operationId: unmuteOp },
+    })).status).toBe(200);
+    expect(await (await call(`/v1/moderation/members/${bobHandle}/room-mute`, {
+      method: "DELETE", token: "manager",
+      body: { reason: "Appeal approved by manager", operationId: unmuteOp },
+    })).json()).toMatchObject({ muted: false, replay: true });
+  });
+
+  it("uses indexed access (zero full-table SCAN and zero TEMP B-TREE) on exact moderation queue, detail, and purge D1 queries", async () => {
+    const queries = [
+      [
+        "openQueue",
+        `EXPLAIN QUERY PLAN
+         SELECT g.id, tm.handle, am.handle
+         FROM room_report_groups g
+         JOIN members tm ON tm.id = g.target_member_id
+         LEFT JOIN members am ON am.id = g.assigned_to
+         WHERE g.closed_at IS NULL
+           AND g.target_member_id <> ?1
+           AND tm.account_class = 'normal'
+           AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
+         ORDER BY g.priority DESC, g.due_at ASC, g.created_at ASC
+         LIMIT 31 OFFSET 0`,
+        ["rev1"],
+      ],
+      [
+        "openQueueUrgent",
+        `EXPLAIN QUERY PLAN
+         SELECT g.id
+         FROM room_report_groups g
+         JOIN members tm ON tm.id = g.target_member_id
+         WHERE g.closed_at IS NULL AND g.priority >= 1 AND g.target_member_id <> ?1 AND tm.account_class = 'normal'
+         ORDER BY g.priority DESC, g.due_at ASC, g.created_at ASC
+         LIMIT 31`,
+        ["rev1"],
+      ],
+      [
+        "closedQueue",
+        `EXPLAIN QUERY PLAN
+         SELECT g.id, tm.handle
+         FROM room_report_groups g
+         JOIN members tm ON tm.id = g.target_member_id
+         WHERE g.closed_at IS NOT NULL
+           AND g.target_member_id <> ?1
+           AND tm.account_class = 'normal'
+           AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
+         ORDER BY g.closed_at DESC, g.id ASC
+         LIMIT 31 OFFSET 0`,
+        ["rev1"],
+      ],
+      [
+        "detailReports",
+        "EXPLAIN QUERY PLAN SELECT id, reporter_code, reason FROM room_reports WHERE group_id = ? ORDER BY created_at ASC, id ASC",
+        ["g1"],
+      ],
+      [
+        "detailEvidence",
+        "EXPLAIN QUERY PLAN SELECT report_id, messages_json FROM room_report_evidence WHERE group_id = ? ORDER BY created_at ASC, report_id ASC",
+        ["g1"],
+      ],
+      [
+        "purgeClosedExpired",
+        "EXPLAIN QUERY PLAN SELECT e.report_id, e.group_id FROM room_report_evidence e JOIN room_report_groups g ON g.id = e.group_id WHERE e.purged_at IS NULL AND e.expires_at <= ? AND g.closed_at IS NOT NULL ORDER BY e.expires_at ASC LIMIT 50",
+        [1000],
+      ],
+      [
+        "purgeHardMax",
+        "EXPLAIN QUERY PLAN SELECT e.report_id, e.group_id FROM room_report_evidence e WHERE e.purged_at IS NULL AND e.created_at <= ? ORDER BY e.created_at ASC LIMIT 50",
+        [1000],
+      ],
+      [
+        "roomMutedUntil",
+        "EXPLAIN QUERY PLAN SELECT until FROM room_mutes WHERE member_id = ?",
+        ["m1"],
+      ],
+    ] as const;
+
+    for (const [name, sql, binds] of queries) {
+      const { results } = await env.DB.prepare(sql).bind(...binds).all<{ detail: string }>();
+      const plan = results.map((r) => r.detail).join(" | ");
+      expect(plan, `${name} must use an index, got: ${plan}`).toMatch(/\bUSING\s+(?:COVERING\s+)?INDEX\b|\bSEARCH\b/);
+      // Reject bare full-table scans (`SCAN <alias>` NOT followed by `USING INDEX`); partial-index ordered scan (`SCAN g USING INDEX ...`) is optimal.
+      expect(plan, `${name} must NOT full-table SCAN, got: ${plan}`).not.toMatch(/\bSCAN\s+\w+(?!\s+USING\s+(?:COVERING\s+)?INDEX)\b/);
+      expect(plan, `${name} must NOT use TEMP B-TREE, got: ${plan}`).not.toContain("TEMP B-TREE");
+    }
+  });
+});
