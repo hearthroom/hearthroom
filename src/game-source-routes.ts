@@ -3,11 +3,11 @@ import { bodyLimit } from "hono/body-limit";
 import { parse } from "semver";
 import { componentReadGate } from "./component-catalog-cache";
 import { COMPONENT_ID, isComponentKind, isGameEngine, type SourceManifest } from "./game-contract";
-import { githubCommit, githubRepository, githubSource } from "./game-github";
+import { githubRepository, githubSource } from "./game-github";
 import { readmeMediaBase } from "./game-readme-media";
 import { useGameRateLimit } from "./game-rate-limit";
 import { assertSourceNotBlocked, loadSourceSnapshot, localizeSource, readDefaultSource, readSourceComponent,
-  readComponentReadme, readSourceReadme, resolveSourceRef, sourceLocale, type GameRepository, type SourceSnapshot } from "./game-source-github";
+  readComponentReadme, readSourceReadme, sourceLocale, type GameRepository, type SourceSnapshot } from "./game-source-github";
 import { requireMember, requireReviewer, viewerAllowsNsfw } from "./members";
 import { HttpError, type Env } from "./types";
 
@@ -17,7 +17,6 @@ const SOURCE = `${ROOT}/:owner/:repo`;
 const PRIVATE = { "Cache-Control": "private, no-store", "X-Robots-Tag": "noindex" };
 const SOURCE_LIMIT = 20;
 const PREVIEW_LIMIT = 30;
-const INSTALL_LIMIT = 10;
 const REPORT_LIMIT = 10;
 const HOUR = 60 * 60_000;
 const reserved = new Set(["official", "community", "gh"]);
@@ -204,64 +203,23 @@ gameSourceRoutes.get(`${SOURCE}/components`, async c => {
     .map(item => translatedEntry(item, lang)) });
 });
 
-function installRequest(url: string) {
-  const query = new URL(url).searchParams;
-  if (!["install", "version", "commit"].some(key => query.has(key))) return null;
-  const version = query.get("version");
-  const commit = githubCommit(query.get("commit") ?? "");
-  if (["install", "version", "commit"].some(key => query.getAll(key).length !== 1) ||
-      query.get("install") !== "1" || !version || parse(version)?.raw !== version || !/^\d/.test(version) || !commit) {
-    throw new HttpError(400, "invalid_arguments");
-  }
-  return { version, commit };
-}
-
-function normalizeInstallError(error: unknown): never {
-  if (error instanceof HttpError) {
-    if (error.message === "not_a_source" || error.message === "not_found") throw new HttpError(404, "not_found");
-    if (error.message === "source_unreachable") throw new HttpError(503, "source_unavailable");
-  }
-  throw error;
-}
-
 gameSourceRoutes.get(`${SOURCE}/components/:name`, async c => {
   const member = await requireMember(c);
   const repository = pathRepository(c.req.param("owner"), c.req.param("repo"));
   const { name } = c.req.param();
   if (!/^[a-z0-9-]{2,48}$/.test(name)) throw new HttpError(404, "not_found");
-  const install = installRequest(c.req.url);
+  // 0.13.41 以前的 CLI 會請本站核對安裝；0.13.42 起自己向 GitHub 核對。舊版會原樣印出 detail。
+  if (c.req.query("install") !== undefined) throw new HttpError(410, "cli_outdated",
+    { message: "This CLI version can no longer install components from other sources. Run hearthroom upgrade, then install again." });
   const membership = await sourceMembership(c.env.DB, member.id, repository);
-  let snapshot: SourceSnapshot;
-  try {
-    if (install) {
-      if (!membership) throw new HttpError(403, "source_not_added");
-      // 只給 0.13.41 以前的 CLI；新版自己向 GitHub 核對，不走這裡。
-      // 安裝每次都重新向 GitHub 查標籤與源檔；一張卡連相依一次裝不到十個組件
-      if (!await useGameRateLimit(c.env.DB, "source_install", member.id, Math.floor(Date.now() / 60_000), INSTALL_LIMIT)) {
-        c.header("Retry-After", "60");
-        throw new HttpError(429, "rate_limited");
-      }
-      await assertSourceNotBlocked(c.env.DB, repository, install.commit);
-      const resolved = await resolveSourceRef(c.env, repository, `refs/tags/${name}@${install.version}`);
-      if (resolved !== install.commit) throw new HttpError(409, "tag_commit_mismatch");
-      snapshot = await loadSourceSnapshot(c.env, repository, resolved);
-      if (snapshot.source.name !== membership.name) throw new HttpError(404, "not_found");
-    } else snapshot = await previewSource(c.env, repository, c.req.url, member.id, membership, c.executionCtx);
-  } catch (error) {
-    if (install) normalizeInstallError(error);
-    throw error;
-  }
+  const snapshot = await previewSource(c.env, repository, c.req.url, member.id, membership, c.executionCtx);
   const lang = sourceLocale(c.req.query("lang"));
   const adult = await viewerAllowsNsfw(c, { card: true });
   const entry = snapshot.index.find(item => item.id === `${snapshot.source.name}/${name}`);
-  if (!entry || (!adult && entry.rating === "R") || (install && entry.version !== install.version)) throw new HttpError(404, "not_found");
+  if (!entry || (!adult && entry.rating === "R")) throw new HttpError(404, "not_found");
   const [manifest, readme] = await Promise.all([readSourceComponent(c.env, repository, snapshot, entry, c.req.url),
-    readComponentReadme(c.env, repository, snapshot.commit, c.req.url, lang, entry.dir)]).catch(error => {
-    if (install) normalizeInstallError(error);
-    throw error;
-  });
+    readComponentReadme(c.env, repository, snapshot.commit, c.req.url, lang, entry.dir)]);
   await assertSourceNotBlocked(c.env.DB, repository, snapshot.commit);
-  if (install && !await sourceMembership(c.env.DB, member.id, repository)) throw new HttpError(403, "source_not_added");
   return c.json({ ...translatedEntry(entry, lang), sourceName: localizeSource(snapshot.source.title, lang),
     commit: snapshot.commit, added: !!membership, manifest,
     readme: visibleReadme(readme.readme, adult), readmeLang: readme.readmeLang,

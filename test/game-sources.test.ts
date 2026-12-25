@@ -15,7 +15,6 @@ it("protects source membership and resolves component previews from the same pub
   const reviewer = 4853;
   await makeReviewer(reviewer);
   const commit = "a".repeat(40);
-  let tagHead = commit;
   const en = { "zh-Hant": "組件", en: "Tools" };
   const entry = { id: "demo-tools/doors", version: "1.0.0", kind: "template", engine: "none", rating: "G",
     title: en, summary: en, license: "MIT", dir: "components/doors" };
@@ -23,7 +22,7 @@ it("protects source membership and resolves component previews from the same pub
     const url = new URL(String(input));
     if (url.host === "api.github.com") {
       if (url.pathname === "/repos/fixtures/game-tools") return Response.json({ private: false, default_branch: "main" });
-      return Response.json({ sha: url.pathname.includes("tags") ? tagHead : commit });
+      return Response.json({ sha: commit });
     }
     expect(url.host).toBe("raw.githubusercontent.com");
     expect(url.pathname).toMatch(new RegExp(`^/fixtures/game-tools/${commit}/`));
@@ -67,10 +66,15 @@ it("protects source membership and resolves component previews from the same pub
     expect(await fallback.json()).toMatchObject({ readmeLang: "default", readme: "預設說明\n&#33;[Cover](cover.png)" });
   }
   expect((await (await api(list, alice)).json())).toEqual({ items: [], max: 20, allowAdult: false });
-  expect((await api(install, alice)).status).toBe(403);
   expect((await api(list, alice, "POST", { repo: "https://sukisuki.ai/games/components/sources/gh/fixtures/game-tools" })).status).toBe(201);
   expect((await api(list, alice, "POST", { repo: "https://sukisuki.ai/components/sources/gh/fixtures/game-tools/" })).status).toBe(200);
-  expect((await (await api(install, alice)).json())).toMatchObject({ added: true, id: entry.id, commit });
+  // CLI 0.13.41 and older print the error code and detail as they are, so the detail has to say what to do.
+  const beforeOldCLI = github.mock.calls.length;
+  const oldCLI = await api(install, alice);
+  expect(oldCLI.status).toBe(410);
+  expect(await oldCLI.json()).toEqual({ error: "cli_outdated",
+    detail: { message: "This CLI version can no longer install components from other sources. Run hearthroom upgrade, then install again." } });
+  expect(github).toHaveBeenCalledTimes(beforeOldCLI);
   // The CLI checks GitHub itself and asks the site only what its database knows.
   const beforeCheck = github.mock.calls.length;
   const known = async () => (await api(list, alice)).json();
@@ -82,7 +86,6 @@ it("protects source membership and resolves component previews from the same pub
   expect(await known()).toMatchObject({ allowAdult: true });
   expect(github).toHaveBeenCalledTimes(beforeCheck);
   await env.DB.prepare("UPDATE members SET show_nsfw=0 WHERE id=?").bind(aliceId).run();
-  expect((await api(install, bob)).status).toBe(403);
   await env.DB.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<20)
     INSERT INTO member_game_component_sources(member_id,owner,repo,name,title,contact,added_at)
     SELECT ?,'fixtures','limit-'||i,'limit-'||i,'{}','',i FROM n`).bind(bobId).run();
@@ -100,20 +103,9 @@ it("protects source membership and resolves component previews from the same pub
   expect((await api("/v1/component-reports", alice, "POST", report)).status).toBe(200);
   expect((await api("/v1/review/component-reports", bob)).status).toBe(403);
   expect(await (await api("/v1/review/component-reports", reviewer)).json()).toMatchObject({ items: [report] });
-  // One install is one request per component. Ten a minute covers a card with its dependencies.
-  for (const operation of ["source_install", "component_report"]) {
-    const bucket = Math.floor(Date.now() / (operation === "source_install" ? 60_000 : 3_600_000));
-    await env.DB.prepare("UPDATE game_action_limits SET bucket=?,count=10 WHERE operation=? AND subject=?").bind(bucket, operation, aliceId).run();
-  }
-  const beforeInstall = github.mock.calls.length;
-  const tooMany = await api(install, alice);
-  expect(tooMany.status).toBe(429);
-  expect(tooMany.headers.get("Retry-After")).toBe("60");
-  expect(github).toHaveBeenCalledTimes(beforeInstall);
+  await env.DB.prepare("UPDATE game_action_limits SET bucket=?,count=10 WHERE operation='component_report' AND subject=?")
+    .bind(Math.floor(Date.now() / 3_600_000), aliceId).run();
   expect((await api("/v1/component-reports", alice, "POST", report)).status).toBe(429);
-  await env.DB.prepare("DELETE FROM game_action_limits WHERE operation='source_install'").run();
-  tagHead = "b".repeat(40);
-  expect(await (await api(install, alice)).json()).toEqual({ error: "tag_commit_mismatch" });
 
   const hour = Math.floor(Date.now() / 3_600_000);
   await env.DB.prepare(`WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<30)
