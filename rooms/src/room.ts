@@ -57,8 +57,14 @@ const SILENT_MS = { visible: 12_000, hidden: 90_000 };
 const SWEEP_MS = { active: 10_000, idle: 30_000 };
 /** 開了共同 AI 的房間最慢多久問一次站方的開關：主站那邊最多記 5 秒，加起來要在 30 秒內。 */
 const GATE_SWEEP_MS = 20_000;
-/** 主站多久沒回就當作關。 */
-const GATE_MS = 3_000;
+/** 主站多久沒回就不等了；剛確認過開著的等得短一點，玩家才不會覺得卡住。 */
+const GATE_MS = { sure: 1_500, unsure: 3_000 };
+/** 主站沒回時，多久以內確認過的「開」還算數。從問的那一刻算，加上主站最多記的 5 秒，不能超過 30 秒。 */
+const GATE_TRUST_MS = 24_000;
+/** 不等之後，晚到的答案最多再聽多久。 */
+const GATE_LATE_MS = 10_000;
+/** 有一次沒問到，多久後再問。 */
+const GATE_RETRY_MS = 5_000;
 
 const id = () => crypto.randomUUID().replaceAll("-", "").slice(0, 16);
 const CODE_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -91,6 +97,12 @@ export class Room extends DurableObject<Env> {
   private stale = false;
   /** 上一次有人送東西的時間。休眠過就忘了，剛好等於「沒人動作」。 */
   private activeAt = 0;
+  /**
+   * 站方開關的最後一次明確答案，asked 是問出去的時間：比它早問、比它晚到的不算。
+   * openAt 是那一次「開」的 asked，關了就是 0；房間會睡著，所以也存一份。
+   */
+  private site: { asked: number; openAt: number; saved: number; told: "open" | "closed" | "unreachable" | null; unsure: boolean } | null = null;
+  private sweeping = false;
   /** 成員代號 → 付費用的帳號編號。 */
   private accounts = new Map<string, number>();
 
@@ -395,18 +407,59 @@ export class Room extends DurableObject<Env> {
     }
   }
   protected askGate(people: string[]): Promise<unknown> { const site = this.env.SITE_TELEMETRY; return site?.roomAiOpen ? Promise.resolve(site.roomAiOpen(people)) : Promise.reject(new Error("no site")); }
-  /** 站方有沒有開著房間共同 AI。這裡不記答案，每次都問；問不到就當作關。關著時頁面看到的狀態是 off，打開後自己回來。 */
-  private async gate(calling: boolean): Promise<boolean> {
+  /** 問一次主站。答案不管多晚到都算數，除非已經有更晚問的答案；沒有明確說開或關是 null。 */
+  private async askSite(): Promise<boolean | null> {
+    const asked = Date.now();
     let answer: unknown = null;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try { answer = await Promise.race([this.askGate(this.engine?.people ?? []), new Promise((done) => { timer = setTimeout(done, GATE_MS, null); })]); } catch { /* 問不到 */ } finally { clearTimeout(timer); }
-    const open = answer === true;
+    try { answer = await this.askGate(this.engine?.people ?? []); } catch { /* 問不到 */ }
+    if (typeof answer !== "boolean") return null;
+    const site = this.site!;
+    if (asked < site.asked) return site.openAt > 0;
+    site.asked = asked;
+    site.openAt = answer ? asked : 0;
+    site.unsure = false;
+    // 不用每次都寫：少記幾秒只會早一點停，不會晚停。說關一定要記
+    if (answer ? asked - site.saved >= GATE_RETRY_MS : site.saved > 0) { site.saved = site.openAt; await this.ctx.storage.put("aiOpenAt", site.openAt); }
+    await this.siteSays(answer ? "open" : "closed");
+    return answer;
+  }
+  private trusted(): boolean { const at = this.site?.openAt ?? 0; return at > 0 && Date.now() - at <= GATE_TRUST_MS; }
+  private async siteSays(told: "open" | "closed" | "unreachable"): Promise<void> {
     await this.wake();
-    if (!this.engine) return false;
-    const { changed, out } = this.engine.aiGate(open, Date.now());
+    // 等的時候可能又有更新的答案，照更新的
+    if (!this.engine || (told === "unreachable" ? this.trusted() : (told === "open") !== (this.site!.openAt > 0))) return;
+    const { changed, out } = this.engine.aiGate(told === "open", Date.now());
+    const before = this.site!.told;
+    this.site!.told = told;
     await this.apply(out);
-    if (changed || (calling && !open)) this.mark("ai", open ? "gate_open" : answer === false ? "gate_closed" : "gate_unreachable");
-    return open;
+    if (changed || (before !== null && before !== told)) this.mark("ai", `gate_${told}`);
+  }
+  /**
+   * 站方有沒有開著房間共同 AI。每次都問，明確說關就立刻停；關著時頁面看到的狀態是 off，打開後自己回來。
+   * 主站偶爾會慢，不能因此讓整間房停下來：剛確認過開著就先照開，不然再問一次，還是問不到才當作關。
+   */
+  private async gate(calling: boolean): Promise<boolean> {
+    if (!this.site) {
+      const openAt = await this.ctx.storage.get<number>("aiOpenAt") ?? 0;
+      this.site ??= { asked: openAt, openAt, saved: openAt, told: null, unsure: false };
+    }
+    const { site } = this;
+    for (let again = false; ; again = true) {
+      const asking = this.askSite();
+      this.ctx.waitUntil(Promise.race([asking, new Promise((done) => { setTimeout(done, GATE_LATE_MS); })]).catch(() => {}));
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const answer = await Promise.race([asking, new Promise<null>((done) => { timer = setTimeout(done, this.trusted() ? GATE_MS.sure : GATE_MS.unsure, null); })]).finally(() => { clearTimeout(timer); });
+      if (answer !== null) return answer;
+      site.unsure = true;
+      if (this.trusted()) {
+        if (calling) this.mark("ai", "gate_slow");
+        await this.siteSays("open");
+        return this.trusted();
+      }
+      if (again) break;
+    }
+    await this.siteSays("unreachable");
+    return false;
   }
   private async callAi(order: Extract<RoomAiOrder, { act: "call" }>): Promise<void> {
     if (!(await this.gate(true))) { if (this.engine) await this.apply(this.engine.aiAnswered(order, { ok: false, reason: "off" }, Date.now())); return; }
@@ -594,9 +647,13 @@ export class Room extends DurableObject<Env> {
       if (now - heard > SILENT_MS[this.engine.isHidden(at.member) ? "hidden" : "visible"]) { ws.close(1001); await this.apply(this.engine.detach(at.conn, now, heard)); }
     }
     await this.apply(this.engine.tick(now));
-    if (this.engine?.hasAi && this.engine.connections().length) this.background(this.gate(false).then(() => {}));
+    if (this.engine?.hasAi && this.engine.connections().length && !this.sweeping) this.background(this.sweepGate());
     const roster = this.pendingRoster();
     if (roster && roster.due <= now) this.background(this.report());
+  }
+  private async sweepGate(): Promise<void> {
+    this.sweeping = true;
+    try { await this.gate(false); } finally { this.sweeping = false; }
   }
   /** 最後一次聽到這條連線；還沒 ping 過的從連上那一刻算。 */
   protected heardAt(ws: WebSocket, at: Attachment): number { return this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? at.at; }
@@ -672,7 +729,7 @@ export class Room extends DurableObject<Env> {
     if (roster) this.background(this.report());
     if (out.alarmAt === null) return;
     const now = Date.now();
-    const next = Math.min(out.alarmAt, this.engine?.connections().length ? now + (now - this.activeAt < SWEEP_MS.idle ? SWEEP_MS.active : this.engine.hasAi ? GATE_SWEEP_MS : SWEEP_MS.idle) : Infinity, roster ? now + ROSTER_RETRY_MS[0] : Infinity);
+    const next = Math.min(out.alarmAt, this.engine?.connections().length ? now + (now - this.activeAt < SWEEP_MS.idle ? SWEEP_MS.active : this.engine.hasAi ? GATE_SWEEP_MS : SWEEP_MS.idle) : Infinity, this.site?.unsure && this.engine?.hasAi && this.engine.connections().length ? now + GATE_RETRY_MS : Infinity, roster ? now + ROSTER_RETRY_MS[0] : Infinity);
     const current = await this.alarmTime();
     // 只往前調：設鬧鐘算一次寫入，每則訊息都設會白花錢；早醒一次只是多看一眼
     if (current === null || current > next || current < now) await this.setAlarm(next);
