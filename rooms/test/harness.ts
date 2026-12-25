@@ -4,19 +4,38 @@ import { afterEach, beforeEach, vi } from "vitest";
 import { createRoomApi, roomError, type RoomEventName } from "../../stage/src/common/room";
 import { createRoomSocket, type RoomTicket, type RoomWebSocketClass } from "../../stage/src/common/room-socket";
 import type { LocalPerson, LocalPersonOptions, LocalRooms } from "../../stage/src/common/room-local";
+import type { RoomEngine } from "../../stage/src/common/room-engine";
 import type { RoomHarness } from "../../stage/src/common/__tests__/room-conformance";
 import type { Env } from "../src/room";
+import { FAR, MARK } from "./worker";
 
 const rooms = (env as unknown as Env).ROOMS;
 export const stubOf = (code: string) => rooms.get(rooms.idFromName(code));
 export const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-/** 測試環境裡沒有對外網路：WebSocket 從 SELF 開。 */
-function socketClass(up: () => boolean, live: Set<{ close(): void }>, touched: () => void) {
+/** 鬧鐘什麼時候響，照測試的時鐘；沒設是 null。 */
+export const alarmOf = async (code: string) => { const at = await runInDurableObject(stubOf(code), (_o, state) => state.storage.getAlarm()); return at === null ? null : at - FAR; };
+
+let marks = 0;
+/** 這條連線之前送出的都處理完、對方送來的也都收到了；線斷了也算。回連線的編號。 */
+export const drained = (ws: WebSocket): Promise<string> => new Promise((resolve) => {
+  const mark = `${MARK}${++marks}`;
+  const done = (conn: string) => { ws.removeEventListener("message", heard); ws.removeEventListener("close", closed); resolve(conn); };
+  const heard = (e: MessageEvent) => { if (typeof e.data === "string" && e.data.startsWith(`${mark}|`)) done(e.data.slice(mark.length + 1)); };
+  const closed = () => done("");
+  ws.addEventListener("message", heard); ws.addEventListener("close", closed);
+  try { ws.send(mark); } catch { closed(); }
+});
+
+interface Line { code: string; ws: WebSocket; close(): void }
+/** 測試環境裡沒有對外網路：WebSocket 從 SELF 開。hungUp：頁面這邊先掛斷的，房間要過一下才知道。 */
+function socketClass(up: () => boolean, live: Set<Line>, hungUp: (code: string, conn: string) => void, touched: () => void) {
   return class {
     readyState = 0;
     onopen: (() => void) | null = null; onmessage: ((e: { data: unknown }) => void) | null = null; onclose: ((e: { code: number }) => void) | null = null; onerror = null;
     private ws: WebSocket | null = null;
+    private line: Line | null = null;
+    private conn = "";
     private done = false;
     constructor(url: string, protocols: string[]) {
       void (async () => {
@@ -24,16 +43,33 @@ function socketClass(up: () => boolean, live: Set<{ close(): void }>, touched: (
         await Promise.resolve();
         const res = up() ? await SELF.fetch(url.replace(/^ws/, "http"), { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": protocols.join(", ") } }) : null;
         if (!res?.webSocket) return this.finish(1006);
-        this.ws = res.webSocket;
-        this.ws.addEventListener("message", (e) => { touched(); this.onmessage?.({ data: e.data }); });
-        this.ws.addEventListener("close", (e) => this.finish(e.code));
-        this.readyState = 1; live.add(this);
-        this.ws.accept(); touched(); this.onopen?.();
+        const ws = this.ws = res.webSocket;
+        // 知道自己的編號之後才算接上；之前就到的先留著，順序不變
+        let early: unknown[] | null = [];
+        let cut: number | null = null;
+        const hear = (data: unknown) => { if (this.done || (typeof data === "string" && data.startsWith(MARK))) return; touched(); this.onmessage?.({ data }); };
+        ws.addEventListener("message", (e) => { if (early) early.push(e.data); else hear(e.data); });
+        ws.addEventListener("close", (e) => { if (early) cut = e.code; else this.finish(e.code); });
+        ws.accept();
+        this.conn = await drained(ws);
+        if (this.done || !up()) return this.close();
+        this.readyState = 1; this.line = { code: /[^/]*$/.exec(new URL(url).pathname)![0], ws, close: () => this.close() }; live.add(this.line);
+        touched(); this.onopen?.();
+        const waiting = early; early = null;
+        for (const data of waiting) hear(data);
+        // 一接上就被收線的：頁面一樣先知道接上了，才知道斷了
+        if (cut !== null) this.finish(cut);
       })();
     }
-    private finish(code: number) { if (this.done) return; this.done = true; this.readyState = 3; live.delete(this); /* 斷網時一直重撥不算有動靜 */ if (this.ws) touched(); this.onclose?.({ code }); }
-    send(data: string) { touched(); this.ws!.send(data); }
-    close() { try { this.ws?.close(1000); } catch { /* 已經關了 */ } this.finish(1000); }
+    private finish(code: number) { if (this.done) return; this.done = true; this.readyState = 3; if (this.line) live.delete(this.line); /* 斷網時一直重撥不算有動靜 */ if (this.ws) touched(); this.onclose?.({ code }); }
+    /** 跟瀏覽器一樣：對方已經收線、頁面還不知道的時候，送出的直接不見，不會丟錯。 */
+    send(data: string) { touched(); try { this.ws!.send(data); } catch { /* 正在關 */ } }
+    close() {
+      if (this.done) return;
+      if (this.conn) hungUp(this.line?.code ?? "", this.conn);
+      try { this.ws?.close(1000); } catch { /* 已經關了 */ }
+      this.finish(1000);
+    }
   } satisfies RoomWebSocketClass;
 }
 
@@ -47,17 +83,21 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
   const keys = new Map<string, string>();
   const sites = new Map<string, (up: boolean) => void>();
   let last = Date.now();
-  const real = performance.now.bind(performance);
-  let quietFrom = real();
-  const touched = () => { quietFrom = real(); };
+  /** 有任何動靜就加一：來回確認了一趟都沒變，才是真的都做完了。 */
+  let moves = 0;
+  const touched = () => { moves += 1; };
+  /** 大家現在接著的線，與頁面先掛斷、房間可能還沒處理到的線。 */
+  const lines: Array<Set<Line>> = [];
+  const gone: Array<{ code: string; conn: string }> = [];
   let waiting = 0;
   let people = 0;
 
   const person = (name: string, account: string, opts: LocalPersonOptions): LocalPerson => {
     keys.set(name, account);
     const panels: LocalPerson["panels"] = [];
-    let networkUp = true, siteUp = true, gone = false, reconnecting = false;
-    const live = new Set<{ close(): void }>();
+    let networkUp = true, siteUp = true, closed = false, reconnecting = false;
+    const live = new Set<Line>();
+    lines.push(live);
     const listeners = new Map<string, Array<(p: never) => void>>();
     const socket = createRoomSocket({
       pending: () => (opts.invite ? "invite" : current.has(account) ? "rejoin" : null),
@@ -75,7 +115,7 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
           return { code: body.code };
         } finally { waiting -= 1; touched(); }
       },
-      WebSocket: socketClass(() => networkUp, live, touched),
+      WebSocket: socketClass(() => networkUp, live, (code, conn) => { gone.push({ code, conn }); }, touched),
       async enter(request, resume) {
         if (!networkUp || !siteUp) throw roomError("NETWORK");
         waiting += 1;
@@ -99,8 +139,8 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
         connection: (state) => { reconnecting = state !== "replaced"; touched(); sink.connection(state); },
       }, async () => { joined = current.get(account); await admitted(); });
     } };
-    const api = createRoomApi(port, (event, payload) => { if (!gone) for (const fn of listeners.get(event) ?? []) (fn as (p: unknown) => void)(payload); });
-    busy.push(() => networkUp && reconnecting && !gone);
+    const api = createRoomApi(port, (event, payload) => { if (!closed) for (const fn of listeners.get(event) ?? []) (fn as (p: unknown) => void)(payload); });
+    busy.push(() => networkUp && reconnecting && !closed);
     return {
       name,
       sdk: { room: api, on(event: RoomEventName, fn: never) { listeners.set(event, [...(listeners.get(event) ?? []), fn]); }, capabilities: () => ({ rooms: true }) } as LocalPerson["sdk"],
@@ -111,14 +151,24 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
       disconnect() { networkUp = false; for (const ws of [...live]) ws.close(); },
       connect() { networkUp = true; touched(); },
       hide: (hidden) => socket.hidden(hidden),
-      reload() { gone = true; socket.stop(); return person(name, account, { version: opts.version }); },
+      reload() { closed = true; socket.stop(); return person(name, account, { version: opts.version }); },
       window: (more = {}) => person(name, account, { version: opts.version, ...more }),
     };
   };
   const busy: Array<() => boolean> = [];
+  /** 房間還把這條線當成接著的。 */
+  const attached = async (code: string, conn: string) => await runInDurableObject(stubOf(code), (o) => (o as unknown as { engine: RoomEngine | null }).engine?.connections().some((c) => c.id === conn)) ?? false;
+  const round = () => Promise.all(lines.flatMap((live) => [...live]).map((line) => drained(line.ws)));
+  /** 等到每一則都送到、處理完、該收的人也收到，不靠猜要等多久：第一趟確認房間都處理了，第二趟確認大家都收到。 */
   const settle = async () => {
-    touched();
-    while (real() - quietFrom < 25 || waiting || busy.some((b) => b())) await wait(5);
+    for (;;) {
+      while (waiting || busy.some((b) => b())) await wait(1);
+      const before = moves;
+      for (const { code, conn } of gone.splice(0)) while (code && await attached(code, conn)) await wait(1);
+      await round(); await round();
+      await wait(0);
+      if (moves === before && !waiting && !gone.length && !busy.some((b) => b())) break;
+    }
     if (evict) for (const code of codes) await evictDurableObject(stubOf(code)).catch(() => {});
   };
   return {
@@ -130,7 +180,7 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
       last = Math.max(last, Date.now()) + ms;
       vi.setSystemTime(last);
       for (const code of codes) for (;;) {
-        const at = await runInDurableObject(stubOf(code), (_o, state) => state.storage.getAlarm());
+        const at = await alarmOf(code);
         if (at === null || at > Date.now() || !(await runDurableObjectAlarm(stubOf(code)))) break;
       }
     },
@@ -141,7 +191,6 @@ beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: Date.now() }); });
 afterEach(async () => { 
   for (const stop of stops.splice(0)) stop();
   await wait(20);
-  // 測試的時鐘是停住的，鬧鐘照真的時間響：留著的話，之後每條測試期間它們都會一直響、一直覺得還沒到，越跑越慢
   for (const code of used) await runInDurableObject(stubOf(code), (_o, state) => state.storage.deleteAlarm());
   used.clear();
   vi.useRealTimers();

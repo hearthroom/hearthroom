@@ -18,11 +18,14 @@ export interface Env {
   ROOMS_OPEN?: string;
   /** 計數用；沒綁就不記。只寫事件名與結果，不寫房間、成員與內容。 */
   ROOM_EVENTS?: AnalyticsEngineDataset;
+  /** 同一張憑證一分鐘最多連幾次；沒綁就不擋。已經作廢的憑證簽名還是對的，沒有這道就能一直叫醒房間。 */
+  ROOM_DIALS?: RateLimit;
 }
 export type EnterRequest = { create: Required<RoomCreateOptions>; /** 先前幾間移出過的帳號鍵；從上一間開過來的才有。 */ barred?: string[] } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } };
 export type EnterResult = { ok: true; ticket: string; page: number } | { ok: false; code: string; data?: Record<string, unknown> };
 export type NextResult = { ok: true; code: string } | { ok: false; code: string; data?: Record<string, unknown> };
-type Attachment = { conn: string; member: string; ready: boolean; at: number };
+/** renewed：頁面說過收到新的續連憑證了。since：在那之前就先要的整間內容，從哪一則接著補；沒要過就沒有。 */
+type Attachment = { conn: string; member: string; ready: boolean; at: number; renewed: boolean; since?: number };
 
 /** 入場券多久內要用掉。 */
 const TICKET_MS = 30_000;
@@ -149,7 +152,7 @@ export class Room extends DurableObject<Env> {
         memberId = admitted.memberId; page = admitted.page; out = admitted.out;
       }
       await this.apply(out, () => {
-        this.exec("DELETE FROM tickets WHERE expires < ?", now);
+        this.exec("DELETE FROM tickets WHERE expires < ?1 OR (member = ?2 AND conn IS NOT NULL AND page < ?3)", now, memberId, page);
         this.exec("INSERT INTO tickets (ticket, member, page, expires) VALUES (?, ?, ?, ?)", ticket, memberId, page, now + TICKET_MS);
       });
       return { ok: true, ticket, page };
@@ -202,25 +205,29 @@ export class Room extends DurableObject<Env> {
 
   async fetch(request: Request): Promise<Response> {
     const ticket = ticketOf(request);
-    if (!ticket || !this.engine) return new Response(null, { status: 404 });
+    if (!ticket || !this.engine || !this.exec("SELECT 1 FROM tickets WHERE ticket = ?", ticket).length) return new Response(null, { status: 404 });
     // 要等的先做完：從查到憑證到存檔之間，不能讓別的事件插進來
     const fresh = await signTicket(this.env.ROOM_TICKET_SECRET, /[^/]*$/.exec(new URL(request.url).pathname)![0], this.engine.endsAt);
     await this.wake();
+    // 等的時候房間可能剛好結束，資料表已經刪了
+    if (!this.engine) return new Response(null, { status: 404 });
     const now = Date.now();
     const row = this.exec<{ member: string; page: number; expires: number; conn: string | null }>("SELECT member, page, expires, conn FROM tickets WHERE ticket = ?", ticket)[0];
-    if (row?.conn === null) this.exec("DELETE FROM tickets WHERE ticket = ?", ticket);
-    const usable = !!this.engine && !!row && row.expires >= now && !this.blocked(row.member) && (row.conn === null || this.engine.resumable(row.member, row.page, now));
-    if (row?.conn !== null) this.mark("resume", usable ? "ok" : "refused");
+    if (row && (row.conn === null || row.expires < now)) this.exec("DELETE FROM tickets WHERE ticket = ?", ticket);
+    const usable = !!row && row.expires >= now && !this.blocked(row.member) && (row.conn === null || this.engine.resumable(row.member, row.page, now));
+    if (row && row.conn !== null) this.mark("resume", usable ? "ok" : "refused");
     if (!usable) return new Response(null, { status: 404 });
     const { 0: client, 1: server } = new WebSocketPair();
     const conn = id();
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ conn, member: row.member, ready: false, at: now } satisfies Attachment);
+    server.serializeAttachment({ conn, member: row.member, ready: false, at: now, renewed: false } satisfies Attachment);
     const out = this.engine!.attach(row.member, conn, row.page, now);
     const kept = !out.closes.some((c) => c.conn === conn);
-    // 剛用的這一張先留著，等頁面說收到新的才作廢：連上了卻在收到新的之前又斷，才不會兩張都沒有
+    // 剛用的這一張先留著，等頁面說收到新的才作廢：連上了卻在收到新的之前又斷，才不會兩張都沒有。
+    // 但最多再半分鐘，而且說收到之前什麼都不給、也不處理（見 webSocketMessage）：故意不說的人，一張也換不到更多
     await this.apply(out, kept ? () => {
       this.exec("DELETE FROM tickets WHERE member = ? AND conn IS NOT NULL AND ticket <> ?", row.member, ticket);
+      this.exec("UPDATE tickets SET expires = MIN(expires, ?) WHERE ticket = ?", now + TICKET_MS, ticket);
       this.exec("INSERT INTO tickets (ticket, member, page, expires, conn) VALUES (?, ?, ?, ?, ?)", fresh, row.member, row.page, this.engine!.endsAt, conn);
     } : undefined);
     if (kept) server.send(JSON.stringify({ t: "resume", ticket: fresh } satisfies ResumeFrame));
@@ -228,24 +235,39 @@ export class Room extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, message: string | ArrayBuffer): Promise<void> {
+    await this.wake();
     const at = ws.deserializeAttachment() as Attachment | null;
     if (!at || !this.engine) return;
-    await this.wake();
     const now = Date.now();
     const size = typeof message === "string" ? message.length : message.byteLength;
     // 看不懂或太大的不解析，但照樣交給引擎算配額，太多就收線
     let frame: ClientFrame | undefined;
     if (typeof message === "string" && size <= ROOM_FRAME_MAX) try { frame = JSON.parse(message); } catch { /* 看不懂 */ }
+    // 還沒說收到新的續連憑證之前：只記下他要整間的內容（給的時候才算配額），其他的不處理，但照樣算配額
+    if (!at.renewed && frame?.t !== "page") {
+      if (frame?.t === "hello" && at.since === undefined) { ws.serializeAttachment({ ...at, since: Number.isSafeInteger(frame.since) ? frame.since : 0 } satisfies Attachment); return; }
+      frame = undefined;
+    }
+    if (at.renewed || !frame) { await this.take(ws, at, frame, now, size); return; }
+    // 先記下來再做事：等存檔的時候，後面的訊息可能已經到了
+    const { since, ...rest } = at;
+    const ready = { ...rest, renewed: true } satisfies Attachment;
+    ws.serializeAttachment(ready);
+    if (await this.take(ws, ready, frame, now, size) && since !== undefined) await this.take(ws, ready, { t: "hello", since }, now, 0);
+  }
+  /** 交給引擎、存檔、送出。回這條線還在不在。 */
+  private async take(ws: WebSocket, at: Attachment, frame: ClientFrame | undefined, now: number, size: number): Promise<boolean> {
     let out: RoomOutput;
     try {
-      out = this.engine.receive(at.conn, frame, now, size);
-    } catch (e) { return this.undo(ws, at, frame, new Unsaved(e)); }
+      out = this.engine!.receive(at.conn, frame, now, size);
+    } catch (e) { await this.undo(ws, at, frame, new Unsaved(e)); return false; }
     // 沒有引起任何變化或回覆的不算有人在動，才不會讓一直送垃圾的連線把房間撐著不睡
     if (out.sends.length || out.writes.length) this.activeAt = now;
     if (frame?.t === "hello" && !at.ready) ws.serializeAttachment({ ...at, ready: true });
     // 頁面收到新的續連憑證後才會說自己在不在前景：到這裡，用過的那一張才作廢
     const renewed = frame?.t === "page" ? () => { this.exec("DELETE FROM tickets WHERE member = ? AND conn IS NOT NULL AND conn <> ?", at.member, at.conn); } : undefined;
-    try { await this.commit(out, renewed); } catch (e) { if (!(e instanceof Unsaved)) throw e; await this.undo(ws, at, frame, e); }
+    try { await this.commit(out, renewed); } catch (e) { if (!(e instanceof Unsaved)) throw e; await this.undo(ws, at, frame, e); return false; }
+    return !!this.engine && !out.closes.some((c) => c.conn === at.conn);
   }
 
   /**
@@ -309,6 +331,9 @@ export class Room extends DurableObject<Env> {
   /** 最後一次聽到這條連線；還沒 ping 過的從連上那一刻算。 */
   protected heardAt(ws: WebSocket, at: Attachment): number { return this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? at.at; }
 
+  protected setAlarm(at: number): Promise<void> { return this.ctx.storage.setAlarm(at); }
+  protected alarmTime(): Promise<number | null> { return this.ctx.storage.getAlarm(); }
+
   private stub(code: string) { return this.env.ROOMS.get(this.env.ROOMS.idFromName(code)); }
   /** 記憶體裡的可能跟存下來的不一樣了：丟掉重建，頁面會自己接回來。 */
   private restart(cause: unknown): never { this.ctx.abort("room state could not be saved"); throw cause; }
@@ -356,21 +381,25 @@ export class Room extends DurableObject<Env> {
       if (destroyed.trace) {
         this.exec("CREATE TABLE trace (json TEXT NOT NULL)");
         this.exec("INSERT INTO trace (json) VALUES (?)", JSON.stringify(destroyed.trace));
-        await this.ctx.storage.setAlarm(destroyed.trace.until);
+        await this.setAlarm(destroyed.trace.until);
       }
       return;
     }
     if (out.alarmAt === null) return;
     const now = Date.now();
     const next = this.engine?.connections().length ? Math.min(out.alarmAt, now + (now - this.activeAt < SWEEP_MS.idle ? SWEEP_MS.active : SWEEP_MS.idle)) : out.alarmAt;
-    const current = await this.ctx.storage.getAlarm();
+    const current = await this.alarmTime();
     // 只往前調：設鬧鐘算一次寫入，每則訊息都設會白花錢；早醒一次只是多看一眼
-    if (current === null || current > next || current < now) await this.ctx.storage.setAlarm(next);
+    if (current === null || current > next || current < now) await this.setAlarm(next);
   }
 
   private write(w: RoomWrite) {
     if (w.t === "meta") this.exec("INSERT INTO meta (id, json) VALUES (1, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json", JSON.stringify(w.meta));
-    else if (w.t === "member") this.exec("INSERT INTO members (id, json) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json", w.member.id, JSON.stringify(w.member));
+    else if (w.t === "member") {
+      // 人不在房裡了，他的憑證就沒用了
+      if (w.member.state !== "in") this.exec("DELETE FROM tickets WHERE member = ?", w.member.id);
+      this.exec("INSERT INTO members (id, json) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json", w.member.id, JSON.stringify(w.member));
+    }
     else if (w.t === "entry") this.exec("INSERT INTO entries (key, json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET json = excluded.json", w.entry.key, JSON.stringify(w.entry));
     else if (w.t === "entry.remove") this.exec("DELETE FROM entries WHERE key = ?", w.key);
     else if (w.t === "message") this.exec("INSERT INTO log (seq, json) VALUES (?, ?)", w.message.seq, JSON.stringify(w.message));

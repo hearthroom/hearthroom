@@ -23,6 +23,12 @@ ROOMS_OPEN = "off"
 binding = "ROOM_EVENTS"
 dataset = "hearthroom_rooms"
 
+# 同一張憑證（入場券或續連憑證）一分鐘最多連幾次，在叫醒房間之前就擋。namespace_id 跟同帳號其他 Worker 不能撞號。
+[[ratelimits]]
+name = "ROOM_DIALS"
+namespace_id = "6420"
+simple = { limit = 10, period = 60 }
+
 [observability]
 enabled = true
 redact_query_string = true

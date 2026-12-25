@@ -5,7 +5,8 @@ import { roomCreateArgs } from "../../stage/src/common/room";
 import type { RoomTicket } from "../../stage/src/common/room-socket";
 import { roomConformance } from "../../stage/src/common/__tests__/room-conformance";
 import { RoomEngine } from "../../stage/src/common/room-engine";
-import { harness, stubOf, wait } from "./harness";
+import { alarmOf, drained, harness, stubOf, wait } from "./harness";
+import { MARK } from "./worker";
 
 roomConformance({ describe, expect, it } as never, "Durable Object", () => harness());
 
@@ -50,7 +51,7 @@ describe("續連憑證", () => {
       const res = await SELF.fetch(url.replace(/^ws/, "http"), { headers: { Upgrade: "websocket", "Sec-WebSocket-Protocol": `room.v1, ${ticket}` } });
       if (!res.webSocket) return { status: res.status, frames: [] as Array<{ t: string; ticket?: string; id?: string }>, ws: null, code: 0, resume: "" };
       const at = { status: res.status, frames: [] as Array<{ t: string; ticket?: string; id?: string }>, ws: res.webSocket, code: 0, resume: "" };
-      at.ws.addEventListener("message", (e) => { const f = JSON.parse(String(e.data)); at.frames.push(f); if (f.t === "resume") at.resume = f.ticket; });
+      at.ws.addEventListener("message", (e) => { if (String(e.data).startsWith(MARK)) return; const f = JSON.parse(String(e.data)); at.frames.push(f); if (f.t === "resume") at.resume = f.ticket; });
       at.ws.addEventListener("close", (e) => { at.code = e.code; });
       at.ws.accept();
       await until(() => !!at.resume || !!at.code);
@@ -72,8 +73,8 @@ describe("續連憑證", () => {
     await b.sdk.room.join({ code }); await rooms.settle();
     rooms.site("B", false);
     for (const text of ["one", "two", "three"]) {
-      b.disconnect(); await wait(20);
-      await a.sdk.room.send({ text }); await wait(20);
+      b.disconnect(); await rooms.settle();
+      await a.sdk.room.send({ text }); await rooms.settle();
       await evictDurableObject(stubOf(code));
       b.connect(); await rooms.settle();
       expect(b.sdk.room.connection()).toBe("online");
@@ -113,6 +114,79 @@ describe("續連憑證", () => {
     expect((await dial(host.resume)).status).toBe(404);
     vi.setSystemTime(Date.now() + 25 * 3_600_000);
     expect((await dial(far.resume, other.made.url)).status).toBe(404);
+  });
+
+  it("不說「收到新憑證了」就什麼都拿不到、做不了；同一張一直拿來用，半分鐘後就進不去", async () => {
+    const { made, dial, greet, saved } = await start();
+    const one = await dial(made.ticket); await greet(one);
+    const logged = () => runInDurableObject(stubOf(made.code), (_o, state) => state.storage.sql.exec("SELECT seq FROM log").toArray().length);
+    for (let i = 0; i < 5; i += 1) {
+      const again = await dial(one.resume);
+      for (const frame of [{ t: "hello", since: 0 }, { t: "send", id: `s${i}`, term: 0, to: "everyone", keep: true, text: "replayed" }, { t: "list", id: `l${i}`, after: 0, limit: 10 }]) again.ws!.send(JSON.stringify(frame));
+      await drained(again.ws!);
+      expect([again.status, again.frames.map((f) => f.t), await logged()]).toEqual([101, ["resume"], 0]);
+      vi.setSystemTime(Date.now() + 6_500);
+    }
+    expect((await dial(one.resume)).status).toBe(404);
+    expect(await saved()).not.toContain(one.resume);
+  });
+
+  it("先要整間內容、之後才說收到新憑證：內容在那之後才給，中間房間休眠過也一樣", async () => {
+    const { made, dial } = await start();
+    const one = await dial(made.ticket);
+    one.ws!.send(JSON.stringify({ t: "hello", since: 0 })); await drained(one.ws!);
+    expect(one.frames.map((f) => f.t)).toEqual(["resume"]);
+    await evictDurableObject(stubOf(made.code));
+    one.ws!.send(JSON.stringify({ t: "page", hidden: false })); await drained(one.ws!);
+    expect(one.frames.filter((f) => f.t === "sync").length).toBe(1);
+  });
+
+  it("還沒說收到就一直送的，一樣算配額、會被收線", async () => {
+    const { made, dial } = await start();
+    const one = await dial(made.ticket);
+    for (let i = 0; i < 300; i += 1) one.ws!.send(JSON.stringify({ t: "list", id: `x${i}` }));
+    await until(() => !!one.code);
+    expect(one.code).toBe(4003);
+  });
+
+  it("離開、被移出、或在別的視窗重新打開之後，舊的憑證當場刪掉", async () => {
+    const { made, dial, greet, say, saved } = await start();
+    const host = await dial(made.ticket); await greet(host);
+    const enter = async () => { const at = await dial((await post<RoomTicket>("enter", { account: "b", name: "b", code: made.code })).ticket); await greet(at); return at; };
+    const b = await enter();
+    const b2 = await enter();
+    expect((await saved()).sort()).toEqual([host.resume, b2.resume].sort());
+    await say(b2, { t: "room", id: "bye", act: "leave" });
+    expect(await saved()).toEqual([host.resume]);
+    expect(b.resume).not.toBe(b2.resume);
+  });
+
+  it("接上的途中房間剛好結束：回 404，不會出錯", async () => {
+    const { made, dial, greet } = await start();
+    const host = await dial(made.ticket); await greet(host);
+    type Inside = { ctx: DurableObjectState; webSocketMessage(ws: WebSocket, message: string): Promise<void> };
+    const room = await runInDurableObject(stubOf(made.code), (o) => o as unknown as Inside);
+    const real = crypto.subtle.sign.bind(crypto.subtle);
+    let ended = false;
+    const spy = vi.spyOn(crypto.subtle, "sign").mockImplementation(async (...args: Parameters<typeof real>) => {
+      const signed = await real(...args);
+      // 簽新憑證要等一下：就在這時候結束
+      if (!ended) { ended = true; await room.webSocketMessage(room.ctx.getWebSockets()[0], JSON.stringify({ t: "room", id: "end", act: "end" })); }
+      return signed;
+    });
+    try { expect((await dial(host.resume)).status).toBe(404); } finally { spy.mockRestore(); }
+    expect(ended).toBe(true);
+  });
+
+  it("用過的入場券、查不到的憑證，不算進「接回失敗」", async () => {
+    const { made, dial, greet } = await start();
+    const points: string[][] = [];
+    await runInDurableObject(stubOf(made.code), (o) => { (o as unknown as { env: object }).env = { ...(o as unknown as { env: object }).env, ROOM_EVENTS: { writeDataPoint: (p: { blobs: string[] }) => { points.push(p.blobs); } } }; });
+    const one = await dial(made.ticket); await greet(one);
+    expect((await dial(made.ticket)).status).toBe(404);
+    const two = await dial(one.resume); await greet(two);
+    expect((await dial(one.resume)).status).toBe(404);
+    expect(points).toEqual([["resume", "ok"]]);
   });
 
   it("舊視窗的憑證擠不掉新視窗；一直換的人會被擋下", async () => {
@@ -176,7 +250,7 @@ it("看不懂或太大的內容：不算有人在動，太多就收線；太大�
     return { ws, closed };
   };
   const one = await dial(made.ticket);
-  one.ws.send("{"); one.ws.send("{}"); one.ws.send(new Uint8Array(10)); await wait(30);
+  one.ws.send("{"); one.ws.send("{}"); one.ws.send(new Uint8Array(10)); await drained(one.ws);
   expect(await runInDurableObject(stubOf(made.code), (o) => (o as unknown as { activeAt: number }).activeAt)).toBe(0);
   for (let i = 0; i < 300; i += 1) one.ws.send(i % 2 ? "{" : new Uint8Array(10));
   expect(await one.closed).toBe(4003);
@@ -189,7 +263,6 @@ it("看不懂或太大的內容：不算有人在動，太多就收線；太大�
 
 it("房間結束就刪掉全部內容；開過下一間的只留入口與原本的成員，一天後也刪掉", async () => {
   const tables = (code: string) => runInDurableObject(stubOf(code), (_o, state) => state.storage.sql.exec<{ name: string }>("SELECT name FROM sqlite_master WHERE name NOT LIKE '\\_cf%' ESCAPE '\\'").toArray().map((r) => r.name));
-  const alarm = (code: string) => runInDurableObject(stubOf(code), (_o, state) => state.storage.getAlarm());
   for (const onward of [false, true]) {
     const rooms = harness();
     const [a, b] = [rooms.person("A"), rooms.person("B")];
@@ -198,10 +271,10 @@ it("房間結束就刪掉全部內容；開過下一間的只留入口與原本�
     if (onward) { await a.sdk.room.next(); await rooms.settle(); }
     await (onward ? b : a).sdk.room.end(); await rooms.settle();
     expect(await tables(code)).toEqual(onward ? ["trace"] : []);
-    if (!onward) { expect(await alarm(code)).toBe(null); continue; }
+    if (!onward) { expect(await alarmOf(code)).toBe(null); continue; }
     const [row] = await runInDurableObject(stubOf(code), (_o, state) => state.storage.sql.exec<{ json: string }>("SELECT json FROM trace").toArray());
     expect(Object.keys(JSON.parse(row.json))).toEqual(["next", "members", "until"]);
-    vi.setSystemTime((await alarm(code))! + 1);
+    vi.setSystemTime((await alarmOf(code))! + 1);
     await runDurableObjectAlarm(stubOf(code));
     expect(await tables(code)).toEqual([]);
   }
@@ -218,14 +291,14 @@ it("一條連線一接上就送太大的內容，或剛醒來就重複要整間�
   };
   const made = await enter({ account: "a", name: "A", create: { capacity: 3 } });
   const host = await dial(made);
-  host.ws.send(JSON.stringify({ t: "hello", since: 0 })); await wait(30);
+  host.ws.send(JSON.stringify({ t: "hello", since: 0 })); host.ws.send(JSON.stringify({ t: "page", hidden: false })); await drained(host.ws);
   const big = await dial(await enter({ account: "b", name: "B", code: made.code }));
-  big.ws.send("x".repeat(1_500_000)); await wait(50);
+  big.ws.send("x".repeat(1_500_000)); await until(() => !!big.code);
   expect([host.code, big.code]).toEqual([0, 4003]);
   const again = await dial(await enter({ account: "c", name: "C", code: made.code }));
-  again.ws.send(JSON.stringify({ t: "hello", since: 0 })); await wait(30);
+  again.ws.send(JSON.stringify({ t: "hello", since: 0 })); again.ws.send(JSON.stringify({ t: "page", hidden: false })); await drained(again.ws);
   await evictDurableObject(stubOf(made.code));
-  again.ws.send(JSON.stringify({ t: "hello", since: 0 })); await wait(50);
+  again.ws.send(JSON.stringify({ t: "hello", since: 0 })); await until(() => !!again.code);
   expect([host.code, again.code]).toEqual([0, 4003]);
 });
 
@@ -384,7 +457,7 @@ it("沒有人動作時很少醒來：有人連著每小時最多 120 次，沒�
     const end = Date.now() + 3_600_000;
     const at: number[] = [];
     for (;;) {
-      const next = await runInDurableObject(stubOf(code), (_o, state) => state.storage.getAlarm());
+      const next = await alarmOf(code);
       if (next === null || next > end || at.length > 500) return at;
       at.push(next);
       vi.setSystemTime(Math.max(next, Date.now()));
@@ -397,7 +470,7 @@ it("沒有人動作時很少醒來：有人連著每小時最多 120 次，沒�
   expect(idle.length).toBeLessThanOrEqual(125);
   expect(Math.min(...gaps(idle).slice(5))).toBeGreaterThanOrEqual(30_000);
   for (const p of people) p.disconnect();
-  await wait(50);
+  await rooms.settle();
   const empty = await hour();
   expect(empty.length).toBeLessThanOrEqual(6);
   expect(await people[0].preview(code)).toBe(null);
