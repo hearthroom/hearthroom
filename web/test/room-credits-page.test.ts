@@ -14,7 +14,9 @@ it.each(["zh-Hant", "zh-Hans", "en", "ja", "ko"])("%s：五段、沒有漏填的
   const app = createApp(RoomCreditsPage).use(i18n); app.mount(host);
   await vi.waitFor(() => expect(host.querySelector("h1")).not.toBeNull());
   expect(host.querySelectorAll("section")).toHaveLength(5);
-  expect(host.querySelectorAll("section p")).toHaveLength(11);
+  expect(host.querySelectorAll("section p")).toHaveLength(12);
+  // 別人看得到每一則扣多少，只到房間結束後 24 小時
+  expect(host.querySelector("section:last-child p:last-child")!.textContent).toContain("24");
   expect(host.textContent).not.toMatch(/[{}]|rooms\./);
   for (const key of ["rooms.pay.title", "rooms.pay.stop", "rooms.pay.method", "rooms.spending.title"]) expect(host.textContent).toContain(i18n.global.t(key));
   expect(host.querySelector("time")!.getAttribute("datetime")).toBe(FUNDING_TERMS);

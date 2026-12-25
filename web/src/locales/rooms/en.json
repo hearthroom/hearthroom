@@ -133,6 +133,7 @@
   "rooms.credits.pause.p3": "The AI also pauses when nobody has played for a while, and resumes when someone does.",
   "rooms.credits.spent.title": "Credits used",
   "rooms.credits.spent.p1": "People in the room can see the credits for each reply in “{detail}”. Some games show them only after the room ends.",
+  "rooms.credits.spent.p2": "Starting 24 hours after the room ends, only people whose credits were used can still see their own part.",
   "rooms.pay.title": "Use my credits",
   "rooms.pay.body": "AI replies in this room use your credits, one reply at a time, just like your own chats. You can stop anytime.",
   "rooms.pay.shortTitle": "Not enough credits",

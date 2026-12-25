@@ -133,6 +133,7 @@
   "rooms.credits.pause.p3": "しばらく誰も遊んでいないときも一時停止し、誰かが操作すると再開します。",
   "rooms.credits.spent.title": "使ったポイント",
   "rooms.credits.spent.p1": "返信ごとのポイントは、ルームのメンバーが「{detail}」で確認できます。ルームの終了後に表示されるゲームもあります。",
+  "rooms.credits.spent.p2": "ルームの終了から24時間が過ぎると、負担した人だけが自分の分を確認できます。",
   "rooms.pay.title": "自分が負担する",
   "rooms.pay.body": "ルーム内のAIの返信は、あなたのポイントを使います。いつものチャットと同じく、返信ごとに差し引かれ、いつでもやめられます。",
   "rooms.pay.shortTitle": "ポイントが足りません",

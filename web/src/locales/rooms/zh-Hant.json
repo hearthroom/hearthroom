@@ -133,6 +133,7 @@
   "rooms.credits.pause.p3": "一段時間沒有人在玩，AI 也會暫停，有人接著玩就會繼續。",
   "rooms.credits.spent.title": "用了多少",
   "rooms.credits.spent.p1": "房間裡的成員可以在「{detail}」看到每一則扣了多少。有些遊戲要等房間結束後才會顯示。",
+  "rooms.credits.spent.p2": "房間結束 24 小時後，只有支付過的人能查看自己付的部分。",
   "rooms.pay.title": "由我支付",
   "rooms.pay.body": "房間裡的 AI 回覆由你支付積分，和平常聊天一樣，回覆一則扣一則。隨時可以停止。",
   "rooms.pay.shortTitle": "積分不足",
