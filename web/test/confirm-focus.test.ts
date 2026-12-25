@@ -3,7 +3,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { createApp, nextTick } from "vue";
 import ConfirmDialog from "../src/components/ConfirmDialog.vue";
-import { confirmDialog, settleConfirm } from "../src/lib/confirm";
+import { confirmChoice, confirmDialog, settleConfirm } from "../src/lib/confirm";
 import { i18n } from "../src/lib/i18n";
 
 async function mountDialog() {
@@ -64,5 +64,57 @@ describe("低權重的危險確認", () => {
     await nextTick(); await nextTick();
     expect(document.querySelector("[data-confirm]")!.classList.contains("btn--primary")).toBe(true);
     expect(document.querySelector(".dlg")!.classList.contains("dlg--danger-subdued")).toBe(false);
+  });
+});
+
+describe("直排多選確認（confirmChoice）", () => {
+  let unmount: (() => void) | null = null;
+  afterEach(() => { settleConfirm(false); unmount?.(); unmount = null; });
+
+  it("焦點落在安全主按鈕、絕不落在 subdued 破壞動作，點選回傳對應選項、取消回 null", async () => {
+    unmount = await mountDialog();
+    const p1 = confirmChoice<"new" | "replace">({
+      title: "要怎麼匯入這份世界書？",
+      message: "說明文字",
+      choices: [
+        { value: "new", label: "替這張卡另建一本", tone: "primary" },
+        { value: "replace", label: "整本換掉（共 3 張卡）", tone: "subdued" },
+      ],
+    });
+    await nextTick(); await nextTick();
+    const dlg = document.querySelector(".dlg")!;
+    expect(dlg.classList.contains("dlg--choices")).toBe(true);
+    expect(dlg.classList.contains("dlg--phrase-wrap")).toBe(false);
+    expect(dlg.querySelector(".dlg__actions--stack")).not.toBeNull();
+    const btnNew = dlg.querySelector<HTMLButtonElement>('[data-choice="new"]')!;
+    const btnReplace = dlg.querySelector<HTMLButtonElement>('[data-choice="replace"]')!;
+    expect(document.activeElement).toBe(btnNew);
+    expect(document.activeElement).not.toBe(btnReplace);
+    btnNew.click();
+    expect(await p1).toBe("new");
+
+    const p2 = confirmChoice<"new" | "replace">({
+      title: "要怎麼匯入這份世界書？",
+      message: "說明文字",
+      choices: [
+        { value: "new", label: "替這張卡另建一本", tone: "primary" },
+        { value: "replace", label: "整本換掉（共 3 張卡）", tone: "subdued" },
+      ],
+    });
+    await nextTick(); await nextTick();
+    document.querySelector<HTMLButtonElement>('[data-choice="replace"]')!.click();
+    expect(await p2).toBe("replace");
+
+    const p3 = confirmChoice<"new" | "replace">({
+      title: "要怎麼匯入這份世界書？",
+      message: "說明文字",
+      choices: [
+        { value: "new", label: "替這張卡另建一本", tone: "primary" },
+        { value: "replace", label: "整本換掉（共 3 張卡）", tone: "subdued" },
+      ],
+    });
+    await nextTick(); await nextTick();
+    document.querySelector<HTMLButtonElement>("[data-cancel]")!.click();
+    expect(await p3).toBeNull();
   });
 });

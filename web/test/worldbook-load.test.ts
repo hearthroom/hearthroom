@@ -291,3 +291,105 @@ it('importReplacing ignores stale lookup result if another book was picked while
   expect(book.name).toBe('Picked Book');
   expect(book.entries).toEqual([entry]);
 });
+
+it('otherCards tracks shared usage across bound, bindPending, re-pick, save and pending states', async () => {
+  const book = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Card A', language: () => 'zh-Hant' });
+  expect(book.otherCards()).toBe(0);
+
+  // Already bound to this card and 2 other cards (usedByCards = 3)
+  api.bindings.mockResolvedValueOnce([{ worldbookId: 'wb-shared', name: '霧港世界觀' }]);
+  api.mine.mockResolvedValueOnce([{ worldbookId: 'wb-shared', name: '霧港世界觀', description: '', entryCount: 1, visibility: 'private', usedByCards: 3 }]);
+  await book.loadBound('tok', 'role-a');
+  expect(book.otherCards()).toBe(2);
+
+  // Sole card (usedByCards = 1)
+  api.bindings.mockResolvedValueOnce([{ worldbookId: 'wb-sole', name: '獨佔書' }]);
+  api.mine.mockResolvedValueOnce([{ worldbookId: 'wb-sole', name: '獨佔書', description: '', entryCount: 1, visibility: 'private', usedByCards: 1 }]);
+  await book.loadBound('tok', 'role-a');
+  expect(book.otherCards()).toBe(0);
+
+  // Pick another shared book not yet bound to this card (bindPending = true, usedByCards = 2 -> otherCards = 2)
+  book.release();
+  await book.pick({ worldbookId: 'wb-other-shared', name: '共用書', description: '', entryCount: 1, visibility: 'private', usedByCards: 2 }, 'tok');
+  expect(book.otherCards()).toBe(2);
+
+  // Saving binds this card too, so usedByCards rises to 3 and otherCards remains 2
+  await book.save('tok', { bindRoleId: 'role-a' });
+  expect(book.bindPending).toBe(false);
+  expect(book.otherCards()).toBe(2);
+
+  // Releasing own shared book and re-picking it keeps otherCards at 2 (not 3)
+  book.release();
+  await book.pick({ worldbookId: 'wb-other-shared', name: '共用書', description: '', entryCount: 1, visibility: 'private', usedByCards: 3 }, 'tok');
+  expect(book.otherCards()).toBe(2);
+});
+
+it('importAsNew detaches from a shared book, picks a free suffixed name, and unbinds the old book on save without patching it', async () => {
+  const book = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Card A', language: () => 'zh-Hant' });
+  api.bindings.mockResolvedValueOnce([{ worldbookId: 'wb-shared', name: '霧港世界觀' }]);
+  api.mine.mockResolvedValueOnce([{ worldbookId: 'wb-shared', name: '霧港世界觀', description: '', entryCount: 1, visibility: 'private', usedByCards: 3 }]);
+  await book.loadBound('tok', 'role-a');
+  expect(book.otherCards()).toBe(2);
+
+  api.mine.mockResolvedValueOnce([
+    { worldbookId: 'wb-shared', name: '霧港世界觀', description: '', entryCount: 1, visibility: 'private', usedByCards: 3 },
+    { worldbookId: 'wb-copy', name: '霧港世界觀 (2)', description: '', entryCount: 1, visibility: 'private', usedByCards: 1 },
+  ]);
+  api.create.mockResolvedValueOnce('wb-new');
+
+  await book.importAsNew({ name: '', entries: importedEntries }, 'tok');
+
+  expect(book.id).toBe('');
+  expect(book.pending).toBe(true);
+  expect(book.name).toBe('霧港世界觀 (3)');
+  expect(book.otherCards()).toBe(0);
+  expect(book.boundId).toBe('wb-shared');
+
+  await book.save('tok', { bindRoleId: 'role-a' });
+  expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ name: '霧港世界觀 (3)', language: 'zh-Hant' }), 'tok');
+  expect(api.write).toHaveBeenCalledWith('wb-new', expect.objectContaining({ binding: { roleId: 'role-a' } }), 'tok');
+  expect(api.write).not.toHaveBeenCalledWith('wb-shared', expect.anything(), expect.anything());
+  expect(api.unbind).toHaveBeenCalledWith('wb-shared', 'role-a', 'tok');
+  // 存檔後新建的獨占書 usedByCards 為 1、otherCards 必須仍為 0（不得雙重遞增誤報共用）
+  expect(book.meta?.usedByCards).toBe(1);
+  expect(book.otherCards()).toBe(0);
+});
+
+it('importAsNew detaches synchronously before name lookup resolves and save awaits resolved name', async () => {
+  const book = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Card A', language: () => 'zh-Hant' });
+  api.bindings.mockResolvedValueOnce([{ worldbookId: 'wb-shared', name: '霧港世界觀' }]);
+  api.mine.mockResolvedValueOnce([{ worldbookId: 'wb-shared', name: '霧港世界觀', description: '', entryCount: 1, visibility: 'private', usedByCards: 3 }]);
+  await book.loadBound('tok', 'role-a');
+
+  let resolveMine!: (v: unknown[]) => void;
+  api.mine.mockReturnValueOnce(new Promise((r) => { resolveMine = r; }));
+  api.create.mockResolvedValueOnce('wb-new');
+
+  const importing = book.importAsNew({ name: '', entries: importedEntries }, 'tok');
+  // 尚未等網路回來，已立即脫離舊書、otherCards 歸零
+  expect(book.id).toBe('');
+  expect(book.pending).toBe(true);
+  expect(book.otherCards()).toBe(0);
+  expect(book.name).toBe('霧港世界觀 (2)');
+
+  // 立刻按儲存：save 等定名查詢完成，絕不寫回 wb-shared
+  const saving = book.save('tok', { bindRoleId: 'role-a' });
+  resolveMine([
+    { worldbookId: 'wb-shared', name: '霧港世界觀', description: '', entryCount: 1, visibility: 'private', usedByCards: 3 },
+    { worldbookId: 'wb-copy', name: '霧港世界觀 (2)', description: '', entryCount: 1, visibility: 'private', usedByCards: 1 },
+  ]);
+  await Promise.all([importing, saving]);
+
+  expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ name: '霧港世界觀 (3)' }), 'tok');
+  expect(api.write).not.toHaveBeenCalledWith('wb-shared', expect.anything(), expect.anything());
+  expect(book.otherCards()).toBe(0);
+});
+
+it('memberBook picked from a shared book keeps otherCards accurate after save without bindRoleId', async () => {
+  const member = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Ren', language: () => 'zh-Hant' });
+  await member.pick({ worldbookId: 'wb-card-a', name: '共用書', description: '', entryCount: 1, visibility: 'private', usedByCards: 1 }, 'tok');
+  expect(member.otherCards()).toBe(1);
+  await member.save('tok');
+  expect(member.bindPending).toBe(false);
+  expect(member.otherCards()).toBe(1);
+});

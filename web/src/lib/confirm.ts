@@ -13,6 +13,12 @@ export const publicationDrafts=new Map<string,UpdateIntent & {pending?:boolean}>
  * 用法跟 window.confirm 一樣簡單：`if (!(await confirmDialog({ message }))) return;`
  * 畫面由 components/ConfirmDialog.vue 負責，掛在 App.vue，一次只會有一個。
  */
+export interface ConfirmChoice<T extends string = string> {
+  value: T;
+  label: string;
+  tone?: "primary" | "subdued" | "default";
+}
+
 export interface ConfirmOptions {
   publication?: {key:string; nextMajorUpdateAt?:number; updateCooldownExempt?:boolean; reloadEligibility?:()=>Promise<{nextMajorUpdateAt:number;updateCooldownExempt?:boolean}>};
   onConfirm?:(values:ConfirmValues)=>Promise<void>;
@@ -54,6 +60,8 @@ export interface ConfirmOptions {
   phraseWrap?:boolean;
   /** 只有一顆「知道了」，沒有取消 */
   single?: boolean;
+  /** 多選一直排按鈕：點任一顆回傳該選項 value；取消或 Esc 回 null。預設焦點不落在 subdued 破壞動作。 */
+  choices?: ConfirmChoice[];
   /**
    * 要使用者照著打一遍才能按確認的字（例如角色名稱）。給「刪掉就回不來」的動作用：
    * 多一道手工，按錯的機率就小得多。比對前後空白忽略，其餘要一字不差。
@@ -81,6 +89,20 @@ export function confirmDialog(opts: ConfirmOptions): Promise<boolean> {
   // 前一個還沒回答就來了新的：舊的當取消，不讓兩個疊在一起
   confirmState.current?.resolve(false, "");
   return new Promise((resolve) => { confirmState.current = { ...opts, resolve: (ok) => resolve(ok) }; });
+}
+
+/** 直排多選確認：點選任一動作回傳其 value，取消／點遮罩／Esc 回 null。 */
+export function confirmChoice<T extends string>(
+  opts: Omit<ConfirmOptions, "choices" | "confirmText" | "single" | "danger" | "dangerAppearance"> & { choices: ConfirmChoice<T>[] },
+): Promise<T | null> {
+  confirmState.current?.resolve(false, "");
+  return new Promise((resolve) => {
+    confirmState.current = {
+      ...opts,
+      choices: opts.choices,
+      resolve: (ok, chosen) => resolve(ok ? (chosen as T) : null),
+    };
+  });
 }
 
 /** 帶一格文字的確認：確認回填的字（有 lookup 時連對上的編號），取消回 null。 */

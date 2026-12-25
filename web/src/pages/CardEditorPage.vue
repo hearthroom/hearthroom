@@ -293,9 +293,14 @@ async function pickBook(book: WorldbookDraft, summary: WorldbookSummary) {
     error.value = t("wb.reuse.failed");
   }
 }
-/** 匯入世界書檔：整本覆蓋；還沒有書而作者已經有同名的一本，就覆蓋那一本，不再多建一本。 */
-async function importBook(book: WorldbookDraft, payload: { name: string; entries: WorldbookEntryDraft[]; format?: "tavern" }) {
-  await book.importReplacing(payload, await session.accessToken().catch(() => null));
+/** 匯入世界書檔：整本覆蓋；還沒有書而作者已經有同名且未綁他卡的一本，就覆蓋那一本；共用書選另建時替本卡另起新書。 */
+async function importBook(book: WorldbookDraft, payload: { name: string; entries: WorldbookEntryDraft[]; format?: "tavern"; mode?: "replace" | "new" }) {
+  const token = await session.accessToken().catch(() => null);
+  if (payload.mode === "new") {
+    await book.importAsNew(payload, token);
+  } else {
+    await book.importReplacing(payload, token);
+  }
 }
 async function releaseBook(book: WorldbookDraft) {
   if (!(await confirmDialog({ message: t("wb.switch.confirm"), confirmText: t("wb.switch") }))) return;
@@ -3014,7 +3019,7 @@ async function exportCard(format: "png" | "json") {
                                  v-model:book-desc="memberBook(c).desc" :save-card="saveFromEntries"
                                  :loading="memberBook(c).loading" :load-failed="memberBook(c).loadFailed" @retry="retryBook(memberBook(c))"
                                  :meta-locked="Boolean(memberBook(c).id) && !memberBook(c).meta?.visibility" :language="draft.language"
-                                 :bound="Boolean(memberBook(c).id) || memberBook(c).pending" @create="memberBook(c).createDraft()"
+                                 :bound="Boolean(memberBook(c).id) || memberBook(c).pending" :other-cards="memberBook(c).otherCards()" @create="memberBook(c).createDraft()"
                                  @imported="importBook(memberBook(c), $event)" @pick="pickBook(memberBook(c), $event)"
                                  @release="releaseBook(memberBook(c))" @export-book="exportBook(memberBook(c), c.name)" />
               </div>
@@ -3049,7 +3054,7 @@ async function exportCard(format: "png" | "json") {
                            v-model:book-desc="wb.desc" :save-card="saveFromEntries"
                            :loading="wb.loading" :load-failed="wb.loadFailed" @retry="retryBook(wb)"
                            :meta-locked="Boolean(wb.id) && !wb.meta?.visibility" :language="draft.language" :total-chars="wbTotalChars"
-                           :bound="Boolean(wb.id) || wb.pending" @create="wb.createDraft()"
+                           :bound="Boolean(wb.id) || wb.pending" :other-cards="wb.otherCards()" @create="wb.createDraft()"
                            @imported="importBook(wb, $event)" @pick="pickBook(wb, $event)"
                            @release="releaseBook(wb)" @export-book="exportBook(wb, draft.roleName)" />
         </section>

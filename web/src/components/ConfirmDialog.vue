@@ -86,8 +86,16 @@ watch(() => confirmState.current, async (cur) => {
   checked.value = cur.check?.initial ?? false;
   fieldPick.value = { label: cur.field?.initial ?? "", ...(cur.field?.initialId ? { id: cur.field.initialId } : {}) };
   await nextTick();
-  // 要照打的字：焦點直接進打字框。其他破壞性動作先站在取消鍵上：按錯 Enter 也不會刪掉東西
-  const pick = cur.publication ? "[data-update-choice=minor]" : cur.requireText ? "[data-typed]" : (cur.danger || cur.focusCancel) && !cur.single ? "[data-cancel]" : "[data-confirm]";
+  // 要照打的字：焦點直接進打字框；多選一直排焦點落在安全主按鈕（絕不落在 subdued 破壞動作）；其他破壞性動作先站在取消鍵上
+  const pick = cur.choices?.length
+    ? (cur.choices.some((c) => c.tone === "primary") ? "[data-choice-tone='primary']" : "[data-cancel]")
+    : cur.publication
+      ? "[data-update-choice=minor]"
+      : cur.requireText
+        ? "[data-typed]"
+        : (cur.danger || cur.focusCancel) && !cur.single
+          ? "[data-cancel]"
+          : "[data-confirm]";
   box.value?.querySelector<HTMLElement>(pick)?.focus();
 });
 
@@ -111,7 +119,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
 <template>
   <Teleport to="body">
     <div v-if="confirmState.current" v-show="!(busy && ratingState.current)" class="dlg-backdrop" @click.self="!busy && settleConfirm(false)">
-      <div ref="box" class="dlg panel" :class="{ 'dlg--danger-subdued': subdued, 'dlg--publication': !!confirmState.current.publication,'dlg--scroll-message':confirmState.current.scrollMessage,'dlg--phrase-wrap':confirmState.current.phraseWrap }" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-msg">
+      <div ref="box" class="dlg panel" :class="{ 'dlg--danger-subdued': subdued, 'dlg--choices': !!confirmState.current.choices?.length, 'dlg--publication': !!confirmState.current.publication,'dlg--scroll-message':confirmState.current.scrollMessage,'dlg--phrase-wrap':confirmState.current.phraseWrap }" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby="dlg-msg">
         <h2 id="dlg-title" class="dlg__title">{{ confirmState.current.title ?? confirmState.current.message }}</h2>
         <p v-if="confirmState.current.subject" class="dlg__subject">{{confirmState.current.subject}}</p>
         <p v-if="confirmState.current.lead" class="dlg__msg">{{confirmState.current.lead}}</p>
@@ -150,7 +158,18 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
           <input v-model="checked" type="checkbox" data-check />
           <span class="dlg__check-text">{{ confirmState.current.check.label }}<span v-if="confirmState.current.check.hint" class="dlg__check-hint">{{ confirmState.current.check.hint }}</span></span>
         </label>
-        <div class="dlg__actions">
+        <div v-if="confirmState.current.choices?.length" class="dlg__actions dlg__actions--stack">
+          <button v-for="choice in confirmState.current.choices" :key="choice.value" type="button" class="btn"
+                  :class="choice.tone === 'primary' ? 'btn--primary' : choice.tone === 'subdued' ? 'dlg__subdued' : ''"
+                  :data-choice="choice.value" :data-choice-tone="choice.tone ?? 'default'"
+                  :disabled="busy" @click="settleConfirm(true, '', choice.value)">
+            {{ choice.label }}
+          </button>
+          <button v-if="!confirmState.current.single" type="button" class="btn" data-cancel :disabled="busy" @click="settleConfirm(false)">
+            {{ confirmState.current.cancelText ?? $t("dialog.cancel") }}
+          </button>
+        </div>
+        <div v-else class="dlg__actions">
           <button v-if="!confirmState.current.single" class="btn" data-cancel :disabled="busy" @click="settleConfirm(false)">
             {{ confirmState.current.cancelText ?? $t("dialog.cancel") }}
           </button>
@@ -212,6 +231,16 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
 .dlg__typed-hint { font-size: 12.5px; color: var(--text-3); }
 .dlg__typed .input { width: 100%; }
 .dlg__actions { display: flex; justify-content: flex-end; gap: var(--s-2); margin-top: var(--s-1); }
+.dlg__actions--stack { flex-direction: column; justify-content: flex-start; }
+.dlg__actions--stack .btn {
+  width: 100%;
+  white-space: normal;
+  line-height: 1.3;
+  min-height: var(--h-md);
+  height: auto;
+  padding: 8px 16px;
+  text-align: center;
+}
 
 @keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes pop { from { opacity: 0; transform: translateY(8px) scale(0.98); } to { opacity: 1; transform: none; } }
@@ -223,11 +252,15 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
   .dlg__actions .btn { width: 100%; height: var(--h-lg); }
   /* 低權重的危險確認：取消在上、破壞動作在下，不讓它成為最上方最醒目的按鈕 */
   .dlg--danger-subdued .dlg__actions { flex-direction: column; }
+  /* 多選一直排：保持主安全按鈕在最上、次要破壞動作在中、取消在最下 */
+  .dlg__actions--stack { flex-direction: column; }
+  .dlg__actions--stack .btn { min-height: var(--h-lg); height: auto; padding: 10px 16px; font-size: 14.5px; }
 }
-/* 危險確認的標題、說明、後果與結果提示一併按語言換行。 */
-.dlg--danger-subdued:lang(ko){word-break:keep-all}
-.dlg--danger-subdued:lang(ja){word-break:auto-phrase}
-.dlg--danger-subdued:lang(ko) .dlg__title, .dlg--danger-subdued:lang(ko) .dlg__msg { word-break: keep-all; }
+/* 危險確認與多選確認按語言換行；多選說明文字不用 text-wrap: pretty，讓內文用滿框寬。 */
+.dlg--danger-subdued:lang(ko), .dlg--choices:lang(ko) { word-break: keep-all; }
+.dlg--danger-subdued:lang(ja), .dlg--choices:lang(ja) { word-break: auto-phrase; }
+.dlg--danger-subdued:lang(ko) .dlg__title, .dlg--danger-subdued:lang(ko) .dlg__msg,
+.dlg--choices:lang(ko) .dlg__title, .dlg--choices:lang(ko) .dlg__msg { word-break: keep-all; }
 .dlg--phrase-wrap:lang(ko) :is(.dlg__title, .dlg__msg, .dlg__items, .subtle) { word-break: keep-all; }
 .dlg--phrase-wrap:lang(ja) :is(.dlg__title, .dlg__msg, .dlg__items, .subtle) { word-break: auto-phrase; }
 .dlg--phrase-wrap .dlg__msg { text-wrap: pretty; }

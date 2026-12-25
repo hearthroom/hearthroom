@@ -19,8 +19,8 @@
  */
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import { deleteWorldbook, fetchMyWorldbooks, type WorldbookSummary } from "@/lib/api";
-import { confirmDialog } from "@/lib/confirm";
+import { ApiError, deleteWorldbook, fetchMyWorldbooks, type WorldbookSummary } from "@/lib/api";
+import { confirmChoice, confirmDialog } from "@/lib/confirm";
 import { useSession } from "@/lib/session";
 import { worldbookReviewCount } from "@/lib/draft-review-length";
 import type { WorldbookEntryDraft } from "@/lib/role-draft";
@@ -34,6 +34,8 @@ const props = defineProps<{
   bookName: string;
   bookDesc: string;
   bound: boolean;
+  /** 除了這張卡以外，還有幾張卡正在共用這本世界書（>0 時顯示提示行，匯入開三選一確認框）。 */
+  otherCards?: number;
   /** 上游那份元資訊讀不到：書名與描述看得到、改不動。改了也送不出去，不讓人白填。 */
   metaLocked: boolean;
   loading?: boolean;
@@ -53,8 +55,8 @@ const emit = defineEmits<{
   "update:bookName": [string];
   "update:bookDesc": [string];
   create: [];
-  /** 從酒館世界書檔（或一張卡）匯入了幾條。沒綁書時由外面順手把書建起來。 */
-  imported: [{ name: string; entries: WorldbookEntryDraft[] }];
+  /** 從酒館世界書檔（或一張卡）匯入了幾條。沒綁書時由外面順手把書建起來；mode="new" 替這張卡另建新書。 */
+  imported: [{ name: string; entries: WorldbookEntryDraft[]; mode?: "replace" | "new" }];
   /** 挑了自己已經有的一本。條目與綁定由外面處理——條目住在頁面上。 */
   pick: [WorldbookSummary];
   /** 放掉手上這本，回到空狀態重挑。存檔時綁上新的那本，舊的從卡上解綁。 */
@@ -90,6 +92,7 @@ const fileInput = ref<HTMLInputElement | null>(null);
 const importError = ref("");
 const importReport = ref<DropNote[]>([]);
 const importedCount = ref(0);
+const importedAsNew = ref(false);
 const IMPORT_ERRORS: Record<string, string> = {
   tavern_invalid: "import.error.invalid",
   tavern_no_metadata: "import.error.noMetadata",
@@ -103,10 +106,26 @@ async function onImportFile(event: Event) {
   importError.value = "";
   importReport.value = [];
   importedCount.value = 0;
+  importedAsNew.value = false;
   try {
     const parsed = await parseWorldbookFile(file, props.language, props.entryContentMax);
     if (!parsed.entries.length) throw new Error("worldbook_invalid");
-    emit("imported", { name: parsed.name, entries: parsed.entries });
+    const others = props.otherCards ?? 0;
+    let mode: "replace" | "new" | undefined;
+    if (props.bound && others > 0) {
+      const choice = await confirmChoice<"new" | "replace">({
+        title: t("wb.import.shared.title"),
+        message: t("wb.import.shared.message", { name: props.bookName.trim() || parsed.name || t("wb.name"), n: others }, others),
+        choices: [
+          { value: "new", label: t("wb.import.shared.createNew"), tone: "primary" },
+          { value: "replace", label: t("wb.import.shared.replaceAll", { total: others + 1 }), tone: "subdued" },
+        ],
+      });
+      if (!choice) return;
+      mode = choice;
+    }
+    emit("imported", { name: parsed.name, entries: parsed.entries, ...(mode ? { mode } : {}) });
+    importedAsNew.value = mode === "new";
     importedCount.value = parsed.entries.length;
     importReport.value = parsed.dropped;
   } catch (err) {
@@ -132,7 +151,15 @@ async function loadMine() {
   }
 }
 // 掛載時抓一次，放掉手上那本之後再抓一次——中間可能在別的地方多了幾本
-watch(() => props.bound, (bound) => { if (!bound) void loadMine(); }, { immediate: true });
+watch(() => props.bound, (bound) => {
+  if (!bound) {
+    importedCount.value = 0;
+    importedAsNew.value = false;
+    importReport.value = [];
+    importError.value = "";
+    void loadMine();
+  }
+}, { immediate: true });
 
 /**
  * 刪掉選中的那本。社群站沒有另外的世界書管理頁，作者累積的舊書就在這個清單裡清。
@@ -156,8 +183,8 @@ async function removeSelected() {
     if (!token) throw new Error(t("auth.expired"));
     await deleteWorldbook(book.worldbookId, token);
     await loadMine();
-  } catch {
-    deleteError.value = t("wb.delete.failed");
+  } catch (err) {
+    deleteError.value = err instanceof ApiError && err.code === "asset_in_use" ? t("wb.delete.inUse") : t("wb.delete.failed");
   }
 }
 function pickExisting() {
@@ -210,7 +237,7 @@ const preview = computed(() =>
         <button type="button" class="btn btn--sm" :disabled="!reuseId" @click="pickExisting">{{ $t("wb.reuse.pick") }}</button>
         <button type="button" class="btn btn--sm btn--ghost" :disabled="!selected || Boolean(selected.usedByCards)" @click="removeSelected">{{ $t("wb.delete") }}</button>
       </div>
-      <span v-if="selected?.usedByCards" class="subtle">{{ $t("wb.delete.inUse", { n: selected.usedByCards }) }}</span>
+      <span v-if="selected?.usedByCards" class="subtle">{{ $t("wb.delete.inUse") }}</span>
       <span v-else class="subtle">{{ $t("wb.reuse.hint") }}</span>
       <p v-if="deleteError" class="notice notice--error" role="alert">{{ deleteError }}</p>
     </div>
@@ -224,6 +251,14 @@ const preview = computed(() =>
                  @input="emit('update:bookName', ($event.target as HTMLInputElement).value)" />
           <button type="button" class="btn btn--sm btn--ghost" @click="emit('release')">{{ $t("wb.switch") }}</button>
         </div>
+        <p v-if="(otherCards ?? 0) > 0" class="wb__shared" data-wb-shared>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z" />
+            <path d="m3 12 9 4.5 9-4.5" />
+            <path d="m3 16.5 9 4.5 9-4.5" />
+          </svg>
+          <span>{{ $t("wb.shared.hint", { n: otherCards }, otherCards ?? 0) }}</span>
+        </p>
         <span v-if="metaLocked" class="subtle">{{ $t("wb.meta.locked") }}</span>
       </div>
 
@@ -265,7 +300,7 @@ const preview = computed(() =>
     <input ref="fileInput" type="file" accept=".png,.json,image/png,application/json" class="sr-only" @change="onImportFile" />
     <p v-if="importError" class="notice notice--error" role="alert">{{ importError }}</p>
     <div v-else-if="importedCount" class="notice" role="status">
-      {{ $t("wb.import.done", { n: importedCount }) }}
+      {{ $t(importedAsNew ? "wb.import.doneNew" : "wb.import.done", { n: importedCount }) }}
       <ul v-if="importReport.length" class="report">
         <li v-for="(note, i) in importReport" :key="i">{{ $t(note.key, note.params ?? {}) }}</li>
       </ul>
@@ -279,6 +314,7 @@ const preview = computed(() =>
 </template>
 
 <style scoped>
+.wb { display: grid; gap: var(--s-4); min-width: 0; }
 .wb__load { padding: var(--s-4); display: grid; gap: var(--s-3); justify-items: start; }
 .wb__load p { margin: 0; }
 .wb__load .btn { min-height: var(--h-lg); }
@@ -286,12 +322,17 @@ const preview = computed(() =>
 .empty__copy { display: grid; gap: 2px; min-width: 0; }
 .empty .muted, .empty .subtle { margin: 0; }
 .empty__acts, .acts { display: flex; gap: var(--s-2); flex-wrap: wrap; }
-.wb > .notice { margin-top: var(--s-3); }
 .report { margin: var(--s-1) 0 0; padding-left: 1.1em; display: grid; gap: 2px; font-size: 12.5px; }
-.reuse { margin-bottom: var(--s-3); }
 .reuse__row { display: flex; gap: var(--s-2); align-items: center; }
 .reuse__row .input { flex: 1; min-width: 0; }
-.wb__entries { padding: var(--s-3); display: grid; gap: var(--s-2); margin-bottom: var(--s-3); }
+.wb__shared {
+  display: flex; align-items: flex-start; gap: 6px;
+  margin: 2px 0 0; font-size: 12.5px; line-height: 1.5; color: var(--text-2);
+}
+.wb__shared svg { width: 14px; height: 14px; flex: none; margin-top: 2.5px; color: var(--text-3); }
+.wb__shared:lang(ko) { word-break: keep-all; }
+.wb__shared:lang(ja) { word-break: auto-phrase; }
+.wb__entries { padding: var(--s-3); display: grid; gap: var(--s-2); }
 .wb__entries-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--s-2) var(--s-3); }
 .wb__count { font-variant-numeric: tabular-nums; }
 .wb__names { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }

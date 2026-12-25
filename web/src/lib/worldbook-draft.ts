@@ -102,11 +102,16 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
     return value.value;
   };
   let loadTarget: { roleId: string } | { bookId: string; name: string } | null = null;
-  // 遞增代次：防止背景中的 importReplacing 查詢回來時蓋掉作者剛切換、建立或新匯入的書。
+  // 遞增代次：防止背景中的 importReplacing／importAsNew 查詢回來時蓋掉作者剛切換、建立或新匯入的書。
   let stateGen = 0;
+  // importAsNew 已先同步脫離原書，背景查重名中；若作者立刻按存檔，saveBook 先等它定名再建書。
+  let pendingNameResolve: Promise<void> | null = null;
   async function readBook(token: string, bookId: string, name: string) {
     const entries = await fetchWorldbookEntries(bookId, token);
-    const meta = await fetchMyWorldbooks(token).then((mine) => mine.find((b) => b.worldbookId === bookId) ?? null).catch(() => null);
+    const query = name.trim();
+    const meta = await fetchMyWorldbooks(token, query)
+      .then((mine) => mine.find((b) => b.worldbookId === bookId) ?? null)
+      .catch(() => null);
     // Commit a complete entry baseline only after the read succeeds. Metadata
     // may still be unavailable; that locks renaming without hiding the entries.
     book.id = bookId; book.name = meta?.name ?? name; book.desc = meta?.description ?? ""; book.meta = meta;
@@ -159,6 +164,14 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
     },
     hasContent(): boolean {
       return book.entries.some((e) => e.content.trim());
+    },
+    /** 除了目前這張卡以外，還有幾張卡正在使用這本世界書。拿不到計數或尚未落庫時回 0。 */
+    otherCards(): number {
+      if (!book.id) return 0;
+      const used = book.meta?.usedByCards;
+      if (typeof used !== "number" || !Number.isFinite(used) || used <= 0) return 0;
+      const alreadyBoundHere = !book.bindPending || book.boundId === book.id || book.otherBoundBooks.some((b) => b.id === book.id);
+      return Math.max(0, alreadyBoundHere ? used - 1 : used);
     },
     /** 本機草稿要記的那份（只有還沒送出去的書才記）。 */
     stored(): StoredWorldbookDraft | null {
@@ -251,6 +264,52 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
         }
       }
       book.imported(nextPayload);
+    },
+    /**
+     * 共用世界書匯入時選「替這張卡另建一本」：立即同步脫離原本共用的書（保留 boundId 以便存檔時解綁舊書），
+     * 再於背景查詢作者既有書單避開撞名（如「原名 (2)」「原名 (3)」）。若作者在查詢回來前立刻按儲存，
+     * saveBook 會先等定名完成再建書，絕不會寫回原本共用的書。
+     */
+    async importAsNew(payload: { name: string; entries: WorldbookEntryDraft[]; format?: "tavern" }, token: string | null) {
+      const currentName = book.name.trim();
+      const base = (payload.name || currentName || deps.fallbackName()).trim();
+      const makeFallback = (raw: string) => {
+        const cand = formatSuffixedWorldbookName(raw, 2);
+        return cand === raw ? formatSuffixedWorldbookName(raw, 3) : cand;
+      };
+      const initialName = base && base === currentName ? makeFallback(base) : base;
+      // 同步脫離原書並帶入新條目：不留任何空窗讓 Save 誤改舊書或讓共用提示殘留。
+      book.release();
+      book.imported({ ...payload, name: initialName });
+      const gen = ++stateGen;
+      if (!base || !token) return;
+      const resolveTask = (async () => {
+        let resolvedName = initialName;
+        if (base === currentName) {
+          resolvedName = await nextAvailableWorldbookName(token, base, currentName);
+        } else {
+          let lookupFailed = false;
+          let same: WorldbookSummary | null = null;
+          try {
+            same = await findWorldbookByName(token, base);
+          } catch {
+            lookupFailed = true;
+          }
+          if (lookupFailed) {
+            resolvedName = makeFallback(base);
+          } else if (same) {
+            resolvedName = await nextAvailableWorldbookName(token, base, same.name);
+          }
+        }
+        if (gen !== stateGen) return;
+        if (book.name === initialName) book.name = resolvedName;
+      })();
+      pendingNameResolve = resolveTask;
+      try {
+        await resolveTask;
+      } finally {
+        if (pendingNameResolve === resolveTask) pendingNameResolve = null;
+      }
     },
     /** 從酒館世界書檔匯入的條目，取代手上的條目。還沒綁書就先把書建起來，名字用檔裡的、沒有就用預設名。 */
     imported(payload: { name: string; entries: WorldbookEntryDraft[]; format?: "tavern" }) {
@@ -376,6 +435,7 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
       return id;
     },
     async saveBook(token: string, options: { bindRoleId?: string }): Promise<string> {
+      if (pendingNameResolve) await pendingNameResolve;
       if (book.loading || book.loadFailed) throw new Error("worldbook_not_loaded");
       const sentEntries = book.entries;
       const ops = book.ops();
@@ -409,8 +469,8 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
           },
           token,
         );
-        // 新建的書上游一律落成 private；寫進基準，作者剛建完就能改名，不必先重新整理
-        book.meta = { worldbookId: bookId, name: createdName, description: book.desc.trim(), entryCount: 0, iconUrl: "", visibility: "private", tags: "" };
+        // 新建的書上游一律落成 private，尚未綁卡所以 usedByCards 先記 0；待下方綁定成功時由 markBoundMeta 遞增一次。
+        book.meta = { worldbookId: bookId, name: createdName, description: book.desc.trim(), entryCount: 0, iconUrl: "", visibility: "private", tags: "", usedByCards: 0 };
         // 書建好就記住：之後任何一段失敗，重試都寫同一本，不會每按一次就多一本孤兒書。
         book.id = bookId;
         book.pending = false;
@@ -419,14 +479,27 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
         book.bindPending = firstBind;
       }
       const binding = options.bindRoleId ? { binding: { roleId: options.bindRoleId } } : {};
+      // 剛挑選的書在本卡首次落庫（卡級綁定或世界卡成員私有書存檔）後，本卡計入 usedByCards 並解除 bindPending。
+      let pendingAttachment = book.bindPending && book.boundId !== bookId && !book.otherBoundBooks.some((b) => b.id === bookId);
+      const markBoundMeta = () => {
+        if (pendingAttachment && book.meta && typeof book.meta.usedByCards === "number") {
+          book.meta = { ...book.meta, usedByCards: book.meta.usedByCards + 1 };
+        }
+        pendingAttachment = false;
+      };
       // 挑了一本現成的、或只改了書名：條目一個字沒動也還是得送一次
       if (!ops.length) {
         const metadata = metaDirty ? book.metadataPatch() : undefined;
         if (metadata) await book.assertNameFree(token, metadata.name);
         if (firstBind || metadata) {
           await patchWorldbookDocument(bookId, { ...(metadata ? { metadata } : {}), ...(firstBind ? binding : {}) }, token);
+          markBoundMeta();
           book.bindPending = false;
           if (metadata) book.acceptMetadata(metadata);
+        } else if (pendingAttachment) {
+          // 世界卡角色剛挑了一本既有的書且沒改條目：儲存成員設定後本卡即成為使用者，解除 bindPending 並對齊 usedByCards。
+          markBoundMeta();
+          book.bindPending = false;
         }
         await book.saveOrder(bookId, token, sentEntries);
         book.original = JSON.parse(JSON.stringify(sentEntries));
@@ -445,6 +518,7 @@ export function useWorldbookDraft(deps: WorldbookDraftDeps) {
             token,
           );
           if (i === 0 && metadata) book.acceptMetadata(metadata);
+          markBoundMeta();
           firstBind = false;
           book.bindPending = false;
           book.reconcileChunk(chunk, result?.createdEntryIds ?? [], sentEntries);

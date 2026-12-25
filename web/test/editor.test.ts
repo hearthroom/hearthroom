@@ -22,6 +22,7 @@ import enMessages from "../src/locales/en.json";
 import { embedIntoPng, parseTavernFile, type TavernCard } from "../src/lib/tavern";
 import { writeChunks } from "../src/lib/png-chunks";
 import CardEditorPage from "../src/pages/CardEditorPage.vue";
+import ConfirmDialog from "../src/components/ConfirmDialog.vue";
 import { confirmState, settleConfirm } from "../src/lib/confirm";
 import { ratingState } from "../src/lib/rating";
 import { makeDraft } from "../src/lib/role-draft";
@@ -1518,6 +1519,150 @@ describe("匯入酒館卡 → 建立 → 編輯", () => {
     expect(api.patchWorldbookDocument).not.toHaveBeenCalledWith("wb9", expect.anything(), expect.anything());
   });
 
+  it("共用世界書匯入提示：多卡共用顯示安靜提示行，匯入開三選一且選「另建一本」不改原書", async () => {
+    const dlgHost = document.createElement("div");
+    document.body.appendChild(dlgHost);
+    const dlgApp = createApp(ConfirmDialog).use(i18n);
+    dlgApp.mount(dlgHost);
+    try {
+      api.fetchRoleDetail.mockResolvedValueOnce({ roleName: "霧港", roleWelcome: "霧氣漸濃。" });
+      api.fetchMyWorldbooks.mockResolvedValue([
+        { worldbookId: "wb-bound", name: "北境設定", description: "共用", entryCount: 2, iconUrl: "", visibility: "private", tags: "", usedByCards: 3 },
+      ] as never);
+      await mount("/cards/r1/edit");
+      byText("世界書").click();
+      await flush();
+
+      // ① 書名欄下方顯示安靜共用提示行（3 - 1 = 2 張其他卡）
+      const sharedHint = root.querySelector("[data-wb-shared]");
+      expect(sharedHint?.textContent).toContain("這本世界書也用在另外 2 張卡");
+
+      // 檔案無效時照舊顯示行內錯誤，不開確認框
+      await pickFile($('[data-section="worldbook"] input[type=file]'), new File(["not-json"], "bad.json"));
+      await flush();
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect(root.querySelector(".notice--error")).not.toBeNull();
+
+      // 有效檔案 → 開現有 ConfirmDialog 直排三鍵，預設焦點在安全主按鈕、絕不在破壞按鈕
+      const info = { entries: { "0": { key: ["dock"], content: "舊碼頭。", comment: "舊碼頭" } } };
+      await pickFile($('[data-section="worldbook"] input[type=file]'), new File([JSON.stringify(info)], "harbor.json"));
+      await flush();
+      const dlg = document.querySelector('[role="alertdialog"]')!;
+      expect(dlg).not.toBeNull();
+      expect(dlg.textContent).toContain("要怎麼匯入這份世界書？");
+      expect(dlg.textContent).toContain("「北境設定」目前同時用在另外 2 張卡");
+      const btnNew = dlg.querySelector<HTMLButtonElement>('[data-choice="new"]')!;
+      const btnReplace = dlg.querySelector<HTMLButtonElement>('[data-choice="replace"]')!;
+      const btnCancel = dlg.querySelector<HTMLButtonElement>("[data-cancel]")!;
+      expect(btnNew.classList.contains("btn--primary")).toBe(true);
+      expect(btnNew.textContent?.trim()).toBe("替這張卡另建一本");
+      expect(btnReplace.classList.contains("dlg__subdued")).toBe(true);
+      expect(btnReplace.textContent?.trim()).toBe("整本換掉（共 3 張卡）");
+      expect(btnCancel.textContent?.trim()).toBe("取消");
+      expect(document.activeElement).toBe(btnNew);
+      expect(document.activeElement).not.toBe(btnReplace);
+
+      // 點「取消」：什麼都不變
+      btnCancel.click();
+      await flush();
+      expect(document.querySelector('[role="alertdialog"]')).toBeNull();
+      expect($<HTMLInputElement>("#wb-name").value).toBe("北境設定");
+      expect(root.querySelector("[data-wb-shared]")).not.toBeNull();
+
+      // 再匯入並選「替這張卡另建一本」
+      api.patchWorldbookDocument.mockClear();
+      api.createWorldbook.mockClear();
+      api.unbindWorldbook.mockClear();
+      await pickFile($('[data-section="worldbook"] input[type=file]'), new File([JSON.stringify(info)], "harbor.json"));
+      await flush();
+      document.querySelector<HTMLButtonElement>('[role="alertdialog"] [data-choice="new"]')!.click();
+      await flush();
+      expect($<HTMLInputElement>("#wb-name").value).toBe("北境設定 (2)");
+      expect(root.querySelector("[data-wb-shared]")).toBeNull();
+      expect(root.textContent).toContain("已替這張卡另建世界書並匯入 1 條");
+
+      await submit();
+      expect(api.createWorldbook).toHaveBeenCalledWith({ name: "北境設定 (2)", language: "zh-Hant" }, "tok");
+      expect(api.patchWorldbookDocument).toHaveBeenCalledWith("wb1", expect.objectContaining({ binding: { roleId: "r1" } }), "tok");
+      expect(api.patchWorldbookDocument).not.toHaveBeenCalledWith("wb-bound", expect.anything(), expect.anything());
+      expect(api.unbindWorldbook).toHaveBeenCalledWith("wb-bound", "r1", "tok");
+      // 存檔後新建的書為本卡獨占，不得誤顯示共用提示行
+      expect(root.querySelector("[data-wb-shared]")).toBeNull();
+    } finally {
+      settleConfirm(false);
+      dlgApp.unmount();
+      dlgHost.remove();
+    }
+  });
+
+  it("共用世界書匯入提示：選「整本換掉」才覆寫原書；獨佔書不顯示提示也不開確認框", async () => {
+    const dlgHost = document.createElement("div");
+    document.body.appendChild(dlgHost);
+    const dlgApp = createApp(ConfirmDialog).use(i18n);
+    dlgApp.mount(dlgHost);
+    try {
+      api.fetchRoleDetail.mockResolvedValueOnce({ roleName: "霧港", roleWelcome: "霧氣漸濃。" });
+      api.fetchMyWorldbooks.mockResolvedValue([
+        { worldbookId: "wb-bound", name: "北境設定", description: "共用", entryCount: 2, iconUrl: "", visibility: "private", tags: "", usedByCards: 2 },
+      ] as never);
+      await mount("/cards/r1/edit");
+      byText("世界書").click();
+      await flush();
+      api.patchWorldbookDocument.mockClear();
+      api.createWorldbook.mockClear();
+
+      const info = { entries: { "0": { key: ["dock"], content: "舊碼頭。", comment: "舊碼頭" } } };
+      await pickFile($('[data-section="worldbook"] input[type=file]'), new File([JSON.stringify(info)], "harbor.json"));
+      await flush();
+      const btnReplace = document.querySelector<HTMLButtonElement>('[role="alertdialog"] [data-choice="replace"]')!;
+      expect(btnReplace.textContent?.trim()).toBe("整本換掉（共 2 張卡）");
+      btnReplace.click();
+      await flush();
+      expect(root.textContent).toContain("匯入了 1 條，整本換成檔案裡的內容");
+      await submit();
+      expect(api.createWorldbook).not.toHaveBeenCalled();
+      expect(api.patchWorldbookDocument).toHaveBeenCalledWith("wb-bound", expect.anything(), "tok");
+    } finally {
+      settleConfirm(false);
+      dlgApp.unmount();
+      dlgHost.remove();
+    }
+  });
+
+  it("共用世界書匯入提示：剛挑選已綁在別張卡的書（bindPending）即顯示提示並按 usedByCards 算共幾張卡", async () => {
+    const dlgHost = document.createElement("div");
+    document.body.appendChild(dlgHost);
+    const dlgApp = createApp(ConfirmDialog).use(i18n);
+    dlgApp.mount(dlgHost);
+    try {
+      api.fetchMyWorldbooks.mockResolvedValue([
+        { worldbookId: "wb-shared", name: "霧港世界觀", description: "", entryCount: 2, iconUrl: "", visibility: "private", tags: "", usedByCards: 2 },
+      ] as never);
+      await mount("/create");
+      await type($("#f-name"), "新卡");
+      byText("世界書").click();
+      await flush();
+      const select = $<HTMLSelectElement>("#wb-reuse");
+      select.value = "wb-shared";
+      select.dispatchEvent(new Event("change"));
+      await flush();
+      byText("用這一本").click();
+      await flush();
+
+      expect(root.querySelector("[data-wb-shared]")?.textContent).toContain("另外 2 張卡");
+      const info = { entries: { "0": { key: ["dock"], content: "舊碼頭。", comment: "舊碼頭" } } };
+      await pickFile($('[data-section="worldbook"] input[type=file]'), new File([JSON.stringify(info)], "harbor.json"));
+      await flush();
+      expect(document.querySelector('[role="alertdialog"] [data-choice="replace"]')?.textContent?.trim()).toBe("整本換掉（共 3 張卡）");
+      document.querySelector<HTMLButtonElement>('[role="alertdialog"] [data-cancel]')!.click();
+      await flush();
+    } finally {
+      settleConfirm(false);
+      dlgApp.unmount();
+      dlgHost.remove();
+    }
+  });
+
   it("書名不重複：建新書撞到自己另一本的名字就不建，告訴作者怎麼辦", async () => {
     await mount("/create");
     await type($("#f-name"), "測試");
@@ -1550,7 +1695,7 @@ describe("匯入酒館卡 → 建立 → 編輯", () => {
     select.dispatchEvent(new Event("change"));
     await flush();
     expect(del().disabled).toBe(true);
-    expect(root.textContent).toContain("這本還綁在 2 張卡上");
+    expect(root.textContent).toContain("還有卡片在用這本世界書，目前不能刪除。可以先到那些卡換成別本；已公開的舊版本用到的，會繼續保留。");
 
     select.value = "wb9";
     select.dispatchEvent(new Event("change"));
