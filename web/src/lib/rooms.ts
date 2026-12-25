@@ -228,6 +228,9 @@ export const unblock = (item: Pick<BlockedMember, "id">, token: string, roomCode
 
 // ---- 邀請頁 ----
 
+/** 房間用的擴充：房主開房時開著的那一組，全房相同。name 已照看的人的語言；usable 是 false 代表看的人不能用它。 */
+export interface RoomExtension { id: string; name: string; usable?: boolean; reason?: "adult_content" | "region_unavailable" | "extension_unavailable" }
+
 /** /r/:code 進房前的資料。看不到內容的三種（成人、地區、沒開放）不帶卡名與房裡的人。 */
 export type RoomInvite =
   | {
@@ -240,8 +243,8 @@ export type RoomInvite =
       seatsLeft: number;
       canSpectate: boolean;
       retentionHours?: number | null;
-      /** 這張卡有會改畫面的擴充，在房間裡停用；沒有就不提。 */
-      extensionsOff?: boolean;
+      /** 沒有就不提。有一個不能用就不能加入：全房要用同一組。 */
+      extensions?: readonly RoomExtension[];
       self: { name: string; avatarUrl: string };
     }
   | { kind: "unavailable"; card?: { id: string | number; name: string } | null }
