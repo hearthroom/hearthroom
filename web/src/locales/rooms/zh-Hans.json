@@ -154,7 +154,7 @@
   "rooms.pay.timeUp": "已满 6 小时，停止支付",
   "rooms.pay.otherRoom": "你正在另一个房间支付，这里已停止支付",
   "rooms.pay.detail": "查看明细",
-  "rooms.spending.title": "这次用的积分",
+  "rooms.spending.title": "积分明细",
   "rooms.spending.total": "总共",
   "rooms.spending.reply": "AI 回复",
   "rooms.spending.retry": "AI 重说",
