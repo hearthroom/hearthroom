@@ -143,6 +143,8 @@ describe("房間的主站入口", () => {
     expect((await setup().call(`/${CODE}/invite`)).body).toMatchObject({ kind: "open", cardName: "測試卡", hostName: "Host", memberCount: 1, seatsLeft: 3, canSpectate: true, extensions: [] });
     const extensions = [{ id: "e1", name: "擴充", usable: false, reason: "extension_unavailable" }];
     expect((await setup({ check: { ok: false, reason: "extensions", card, extensions } }).call(`/${CODE}/invite`)).body).toMatchObject({ kind: "open", extensions });
+    const paying = { mode: "host", payers: [{ name: "Host", avatarUrl: "" }] };
+    expect((await setup({ room: { preview: async () => ({ version: "v1", host: { name: "Host", avatarUrl: "" }, people: [], capacity: 4, full: false, spectatable: true, funding: paying }) } }).call(`/${CODE}/invite`)).body.funding).toEqual(paying);
     const full = { version: "v1", host: { name: "Host", avatarUrl: "" }, people: Array(4).fill({ name: "x", avatarUrl: "" }), capacity: 4, full: true, spectatable: false };
     expect((await setup({ room: { preview: async () => full } }).call(`/${CODE}/invite`)).body).toMatchObject({ seatsLeft: 0, canSpectate: false });
   });

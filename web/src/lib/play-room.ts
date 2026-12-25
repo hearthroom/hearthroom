@@ -19,6 +19,8 @@ export type RoomFrame =
   | { t: "room"; info: RoomPanelInfo & { code: string }; members: RoomPanelMember[] }
   | { t: "lead"; lead: { id: string | null } }
   | { t: "end"; reason: string; next?: string }
+  /** 支付狀態變了；只有平台收得到，不交給卡片。 */
+  | { t: "pay"; roomId: string; revision: number }
   | { t: "re" | "data" | "msg" };
 export interface RoomSink { frame(frame: RoomFrame): void; connection(now: "online" | "reconnecting" | "replaced"): void }
 export type RoomRequest = { create: unknown } | { join: { code: string | null; spectator: boolean } };
@@ -33,6 +35,8 @@ export interface RoomPort {
   stalled(on: boolean): void;
   /** 要不要跟卡片說這裡能開房；殼開始前才問。 */
   offered?(): boolean;
+  /** 這裡接得了房間共同 AI；這張卡有沒有宣告由舞台判斷。 */
+  ai?(): boolean;
   /** 重新載入平常的這一頁。 */
   goSolo?(): void;
 }
@@ -158,8 +162,9 @@ export function createPlayRoom(gate: RoomGate) {
             skew = frame.now - Date.now();
             const { code } = frame.info;
             // 房間裡還不能存檔，不請玩家存
-            state.value = { code, url: page?.link(code) ?? null, cardName: page?.cardName ?? "", hasSaves: false, info: frame.info, members: frame.members, leadId: frame.lead.id };
+            state.value = { code, url: page?.link(code) ?? null, cardName: page?.cardName ?? "", hasSaves: false, info: frame.info, members: frame.members, leadId: frame.lead.id, funding: state.value?.code === code ? state.value.funding : null };
           } else if (frame.t === "room") set({ info: frame.info, members: frame.members });
+          else if (frame.t === "pay") set({ funding: { roomId: frame.roomId, revision: frame.revision } });
           else if (frame.t === "lead") set({ leadId: frame.lead.id });
           else if (frame.t === "end") {
             state.value = null;
@@ -169,7 +174,8 @@ export function createPlayRoom(gate: RoomGate) {
             }
           }
         }
-        sink.frame(frame);
+        // 卡片的橋接本來就不認得這一種；這裡先擋下，房間編號不往卡片那邊走
+        if (frame.t !== "pay") sink.frame(frame);
       },
     };
   }
@@ -215,6 +221,7 @@ export function createPlayRoom(gate: RoomGate) {
       pending: line.pending, link: line.link, panel: line.panel, post: line.post, next: line.next, stalled: line.stalled,
       // 還沒問到答案就先當沒有：寧可這次不出現，也不讓沒開放的人看到按了沒用的按鈕
       offered: () => gate.open() === true,
+      ai: () => true,
       goSolo: () => load(at, null),
       async open(request, sink, admitted) {
         if (!(await gate.decided())) throw failure("NOT_SUPPORTED");
@@ -257,6 +264,7 @@ export function createPlayRoom(gate: RoomGate) {
     setLocked: (on: boolean) => ask({ t: "room", act: "update", set: { locked: on } }),
     remove: (memberId: string) => ask({ t: "room", act: "remove", to: memberId }),
     end: () => ask({ t: "room", act: "end" }),
+    openFunding: () => call(`/rooms/${state.value?.code}/ai`, {}),
   };
 
   return {

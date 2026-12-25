@@ -7,7 +7,7 @@ import type { LocalPerson, LocalPersonOptions, LocalRooms, LocalRoomsOptions } f
 import type { LocalRoomAiLimits } from "../../stage/src/common/room-ai-local";
 import type { RoomEngine } from "../../stage/src/common/room-engine";
 import type { RoomHarness, TestPerson } from "../../stage/src/common/__tests__/room-conformance";
-import type { Env } from "../src/room";
+import type { Env, PayFrame } from "../src/room";
 import { fakeBilling } from "./billing-fake";
 import { FAR, MARK } from "./worker";
 
@@ -88,7 +88,7 @@ const stops: Array<() => void> = [];
 /** 這條測試開過的房間。 */
 const used = new Set<string>();
 type Person = Omit<LocalPerson, "tap" | "reload" | "window"> & Pick<TestPerson, "tap"> & { reload(): Person; window(options?: LocalPersonOptions): Person };
-export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomHarness, "person"> & Pick<LocalRooms, "ai"> & { person(name: string, options?: LocalPersonOptions): Person; billing: ReturnType<typeof fakeBilling> | null;  /** 這個人連不連得到主站；房間服務不受影響。 */ site(name: string, up: boolean): void } {
+export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomHarness, "person"> & Pick<LocalRooms, "ai"> & { person(name: string, options?: LocalPersonOptions): Person; billing: ReturnType<typeof fakeBilling> | null; /** 平台頁面收到的支付通知；跟正式的一樣不往卡片送。 */ pays: Array<{ name: string } & PayFrame>;  /** 這個人連不連得到主站；房間服務不受影響。 */ site(name: string, up: boolean): void } {
   const codes = new Set<string>();
   const current = new Map<string, string>();
   const mutes = new Map<string, string[]>();
@@ -103,6 +103,7 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
   const gone: Array<{ code: string; conn: string }> = [];
   let waiting = 0;
   const names = new Map<number, string>();
+  const pays: Array<{ name: string } & PayFrame> = [];
   const billing = ai ? fakeBilling(ai, touched, (num) => names.get(num) ?? "") : null;
   if (billing) stops.push(() => billing.stop());
   const roomIdOf = (code: string) => rooms.idFromName(code).toString();
@@ -161,7 +162,7 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
     }, close() { reconnecting = false; socket.close(); }, open: (request: Parameters<typeof socket.open>[0], sink: Parameters<typeof socket.open>[1], admitted: () => Promise<void>) => {
       let joined: string | undefined;
       return socket.open(request, {
-        frame: (f) => { if (f.t === "sync") reconnecting = false; if (f.t === "end") { reconnecting = false; if (current.get(account) === joined) current.delete(account); } touched(); sink.frame(f); },
+        frame: (f) => { if (f.t === "sync") reconnecting = false; if (f.t === "end") { reconnecting = false; if (current.get(account) === joined) current.delete(account); } touched(); const pay = f as unknown as PayFrame; if (pay.t === "pay") pays.push({ name, ...pay }); else sink.frame(f); },
         // 連上了還要等到整間的內容才算接好：電腦忙的時候中間會隔很久
         connection: (state) => { reconnecting = state !== "replaced"; touched(); sink.connection(state); },
       }, async () => { joined = current.get(account); await admitted(); });
@@ -201,7 +202,7 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
   return {
     site: (name, up) => sites.get(name)!(up),
     person: (name, opts = {}) => { const num = 10_000 + ++people; names.set(num, name); return person(name, `account-${people}-${name}`, { ...opts }, num); },
-    billing,
+    billing, pays,
     ai: {
       setStatus: (code, status) => billing!.setStatus(roomIdOf(code), status),
       setPayer(code, who) { waiting += 1; void stubOf(code).membership(keys.get(who.name)!).then((m) => { billing!.setPayer(roomIdOf(code), m!.memberId); }).finally(() => { waiting -= 1; touched(); }); },

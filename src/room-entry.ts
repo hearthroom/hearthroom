@@ -25,7 +25,7 @@ type Failure = { ok: false; code: string; data?: Record<string, unknown> };
 export interface RoomStub {
   enter(code: string, version: string, person: RoomPerson, request: { text: RoomTextRulesSnapshot | null } & ({ create: unknown } | { join: { spectator: boolean; resume?: number } })): Promise<{ ok: true; ticket: string; page: number } | Failure>;
   next(person: RoomPerson, options: unknown, opening: { code: string; version: string } | null): Promise<{ ok: true; code: string | null } | Failure>;
-  preview(accountKey: string): Promise<{ version: string; host: { name: string; avatarUrl: string }; people: Array<{ name: string; avatarUrl: string }>; capacity: number; full: boolean; spectatable: boolean } | null>;
+  preview(accountKey: string): Promise<{ version: string; host: { name: string; avatarUrl: string }; people: Array<{ name: string; avatarUrl: string }>; capacity: number; full: boolean; spectatable: boolean; /** 現在由誰支付共同 AI。 */ funding?: { mode: string; payers: Array<{ name: string; avatarUrl: string }> } | null } | null>;
   /** 檢舉用：檢舉的人自己看得到的一段文字。target 與 people 是站內成員編號。結束後一天內也拿得到。 */
   evidence(reporterKey: string, targetId: string, anchor: number | null): Promise<
     | { ok: true; evidence: { target: string; /** 檢舉的人在房裡的代號。 */ reporter: string; version: string; endedAt: number | null; people: string[]; messages: Array<{ seq: number; at: number; from: string; lead: boolean; text: string }> } }
@@ -201,7 +201,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     const self = await roomFace(c.env, member.id, id.toString());
     return c.json({
       kind: "open", cardName: card.card.name, coverUrl: card.card.coverUrl, hostName: preview.host.name, members: preview.people, memberCount: preview.people.length,
-      seatsLeft: preview.full ? 0 : Math.max(inside ? 0 : 1, preview.capacity - preview.people.length), canSpectate: preview.spectatable, extensions: card.extensions, self,
+      seatsLeft: preview.full ? 0 : Math.max(inside ? 0 : 1, preview.capacity - preview.people.length), canSpectate: preview.spectatable, funding: preview.funding ?? null, extensions: card.extensions, self,
     });
   }));
 

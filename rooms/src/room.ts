@@ -10,7 +10,7 @@ import { RoomEngine, roomAccountOf, roomEvidence, type RoomEvidenceResult, type 
 import type { RoomTextRulesSnapshot } from "../../stage/src/common/room-text";
 import { ROOM_CLOSE, ROOM_PROTOCOL, type ResumeFrame } from "../../stage/src/common/room-socket";
 import type { RoomAiOrder } from "../../stage/src/common/room-ai-rules";
-import { callAnswer, callBody, fundingOf, isNotOpened, isStale, noticeOf, wireRoster, type BillingReply, type WireRoster } from "./billing";
+import { callAnswer, callBody, fundingOf, isNotOpened, isStale, noticeOf, payOf, wireRoster, type BillingReply, type RoomPay, type WireRoster } from "./billing";
 import { signBody, SIGNATURE } from "../../shared/harbor-signature";
 import { createRoomTelemetryReporter, type RoomMarkEvent, type RoomTelemetryReporter, type SiteTelemetryBinding } from "./room-telemetry";
 import { signTicket } from "./ticket";
@@ -73,6 +73,11 @@ export const ticketOf = (request: Request): string | null => {
   const [protocol, ticket] = (request.headers.get("Sec-WebSocket-Protocol") ?? "").split(",").map((s) => s.trim());
   return request.headers.get("Upgrade") === "websocket" && protocol === ROOM_PROTOCOL && ticket ? ticket : null;
 };
+/**
+ * 支付狀態變了。只給平台頁面：卡片的橋接不認得這一種，到不了卡片手上。
+ * roomId 是付款畫面向計費伺服器說「哪一間」用的，推不出邀請碼，也不能拿來進房；revision 變了就重讀。
+ */
+export interface PayFrame { t: "pay"; roomId: string; revision: number }
 const RESERVED = /[\u0000-\u001f]/g;
 const tidy = ({ accountKey, name, avatarUrl, mutes, mutesRev }: RoomPerson): RoomPerson => ({ accountKey, name: name.replace(RESERVED, "").slice(0, 40), avatarUrl, mutes: mutes?.slice(0, MUTES_MAX), mutesRev });
 
@@ -112,8 +117,9 @@ export class Room extends DurableObject<Env> {
     this.exec("CREATE TABLE IF NOT EXISTS faults (member TEXT PRIMARY KEY, count INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID");
   }
 
-  /** calls：AI 的呼叫紀錄；accounts：帳號編號；roster：還沒送成的那一份名單，只留最新的。 */
+  /** calls：AI 的呼叫紀錄；accounts：帳號編號；roster：還沒送成的那一份名單，只留最新的；pay：誰在支付，主站來開局才有。 */
   private aiTables() {
+    this.exec("CREATE TABLE IF NOT EXISTS pay (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL)");
     this.exec("CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID");
     this.exec("CREATE TABLE IF NOT EXISTS accounts (member TEXT PRIMARY KEY, num INTEGER NOT NULL) WITHOUT ROWID");
     this.exec("CREATE TABLE IF NOT EXISTS roster (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL, tries INTEGER NOT NULL, due INTEGER NOT NULL)");
@@ -125,7 +131,7 @@ export class Room extends DurableObject<Env> {
     const meta = this.exec<{ json: string }>("SELECT json FROM meta")[0];
     if (!meta) return;
     // 有房間共同 AI 之前就開著的房間
-    if (!this.has("roster")) this.aiTables();
+    if (!this.has("pay")) this.aiTables();
     this.accounts = new Map(this.exec<{ member: string; num: number }>("SELECT member, num FROM accounts").map((r) => [r.member, r.num]));
     const rows = <T>(query: string) => this.exec<{ json: string }>(query).map((r) => JSON.parse(r.json) as T);
     const snapshot = { meta: JSON.parse(meta.json), members: rows("SELECT json FROM members"), entries: rows("SELECT json FROM entries"), log: rows("SELECT json FROM log ORDER BY seq"), calls: rows("SELECT json FROM calls") } as RoomSnapshot;
@@ -253,7 +259,13 @@ export class Room extends DurableObject<Env> {
   }
 
   /** 進房前的平台頁面用。進不去的一律 null。 */
-  async preview(accountKey: string): Promise<RoomPreview | null> { return this.engine?.preview(accountKey) ?? null; }
+  async preview(accountKey: string): Promise<RoomPreview & { funding: { mode: string; payers: Array<{ name: string; avatarUrl: string }> } | null } | null> {
+    const seen = this.engine?.preview(accountKey);
+    if (!seen) return null;
+    const { mode, payers } = this.pay() ?? { mode: null, payers: [] };
+    const faces = payers.flatMap((id) => this.engine!.face(id) ?? []);
+    return { ...seen, funding: mode && faces.length ? { mode, payers: faces } : null };
+  }
 
   /** 結束後保留的期限內才有。 */
   private kept(): RoomTrace | null { const trace = this.trace(); return trace && Date.now() < trace.until ? trace : null; }
@@ -291,6 +303,18 @@ export class Room extends DurableObject<Env> {
 
   // ── 房間共同 AI：跟計費伺服器往來 ──
 
+  private pay(): RoomPay | null { const row = this.exec<{ json: string }>("SELECT json FROM pay")[0]; return row ? JSON.parse(row.json) as RoomPay : null; }
+  /** 記下新的支付狀態並告訴每一頁；舊的不管。 */
+  private paid(next: RoomPay | undefined) {
+    const known = this.engine && next ? this.pay() : null;
+    if (!next || !this.engine || (known && next.revision <= known.revision)) return;
+    this.exec("INSERT INTO pay (id, json) VALUES (1, ?1) ON CONFLICT (id) DO UPDATE SET json = ?1", JSON.stringify(next));
+    for (const [ws, at] of this.sockets()) if (at.ready) this.tellPay(ws);
+  }
+  private tellPay(ws: WebSocket) {
+    const pay = this.pay();
+    if (pay) try { ws.send(JSON.stringify({ t: "pay", roomId: this.ctx.id.toString(), revision: pay.revision } satisfies PayFrame)); } catch { /* 已經斷了 */ }
+  }
   private get billed() { return !!(this.env.BILLING_URL && this.env.BILLING_SECRET); }
   /** 主站開局要附的：名單，與房主的帳號編號。這間房不在、不知道房主是誰、或這裡沒接計費伺服器是 null。 */
   async aiRoster(): Promise<{ host: number; roster: WireRoster } | null> {
@@ -299,6 +323,8 @@ export class Room extends DurableObject<Env> {
     if (!this.engine || !this.billed || host === undefined) return null;
     const { roster, out } = this.engine.aiRoster(Date.now());
     await this.apply(out);
+    // 開局前就先告訴頁面：萬一沒開成，付款畫面才有辦法請主站補開
+    this.paid({ revision: 0, mode: null, payers: [] });
     return { host, roster: wireRoster(this.ctx.id.toString(), roster, this.accounts) };
   }
   /** 主站開局成功後，把計費伺服器的回應原樣交過來。 */
@@ -308,6 +334,7 @@ export class Room extends DurableObject<Env> {
     await this.wake();
     if (!funding || !this.engine) return false;
     await this.apply(this.engine.aiFunding(funding, Date.now()));
+    this.paid(payOf(body));
     return true;
   }
   /** 計費伺服器送來的，簽章已經在門口驗過。存好才回；欄位不對是 null。 */
@@ -321,7 +348,7 @@ export class Room extends DurableObject<Env> {
     if (!engine) return notice.action === "hold" ? { held: false } : notice.action === "result" ? { ended: true } : {};
     const now = Date.now();
     switch (notice.action) {
-      case "funding": await this.apply(engine.aiFunding(notice.funding, now)); return {};
+      case "funding": await this.apply(engine.aiFunding(notice.funding, now)); this.paid(payOf(body)); return {};
       case "hold": { const { held, out } = engine.aiHold(notice.callId, now); await this.apply(out); return { held }; }
       case "release": await this.apply(engine.aiRelease(notice.callId, now)); return {};
       case "result": await this.apply(engine.aiResult(notice.report, now)); this.mark("ai", `result_${["complete", "interrupted", "stopped"].includes(notice.report.status) ? notice.report.status : "failed"}`); return { stored: true };
@@ -372,6 +399,7 @@ export class Room extends DurableObject<Env> {
     const answer = callAnswer(reply, now);
     this.mark("ai", answer.ok ? answer.reused ? "reused" : "started" : answer.reason);
     await this.apply(this.engine.aiAnswered(order, answer, now));
+    this.paid(payOf(reply.body));
   }
   private async stopAi(order: Extract<RoomAiOrder, { act: "stop" }>): Promise<void> {
     const reply = await this.withRoster("stop", order, (roster) => ({ ...roster, callId: order.callId }));
@@ -478,7 +506,9 @@ export class Room extends DurableObject<Env> {
     // 頁面收到新的續連憑證後才會說自己在不在前景：到這裡，用過的那一張才作廢
     const renewed = frame?.t === "page" ? () => { this.exec("DELETE FROM tickets WHERE member = ? AND conn IS NOT NULL AND conn <> ?", at.member, at.conn); } : undefined;
     try { await this.commit(out, renewed); } catch (e) { if (!(e instanceof Unsaved)) throw e; await this.undo(ws, at, frame, e); return false; }
-    return !!this.engine && !out.closes.some((c) => c.conn === at.conn);
+    const here = !!this.engine && !out.closes.some((c) => c.conn === at.conn);
+    if (here && frame?.t === "hello") this.tellPay(ws);
+    return here;
   }
 
   /**
@@ -609,7 +639,7 @@ export class Room extends DurableObject<Env> {
       try { this.ctx.storage.transactionSync(() => {
         this.exec("DELETE FROM log WHERE json_extract(json, '$.text') IS NULL");
         this.exec("UPDATE log SET json = json_remove(json, '$.data', '$.ai', '$.redo')");
-        for (const table of ["meta", "members", "entries", "tickets", "faults", "calls", "accounts"]) this.exec(`DROP TABLE ${table}`);
+        for (const table of ["meta", "members", "entries", "tickets", "faults", "calls", "accounts", "pay"]) this.exec(`DROP TABLE ${table}`);
         this.exec("CREATE TABLE trace (json TEXT NOT NULL)");
         this.exec("INSERT INTO trace (json) VALUES (?)", JSON.stringify(trace));
         if (roster) keep(); else this.exec("DROP TABLE roster");

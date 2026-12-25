@@ -175,7 +175,7 @@ describe("房間結束", () => {
 
 it("房間共同 AI 之前就開著的房間：醒來照常，也能補開 AI", async () => {
   const { rooms, people: [a], code } = await table();
-  await runInDurableObject(stubOf(code), (_o, s) => { for (const t of ["calls", "accounts", "roster"]) s.storage.sql.exec(`DROP TABLE ${t}`); });
+  await runInDurableObject(stubOf(code), (_o, s) => { for (const t of ["calls", "accounts", "roster", "pay"]) s.storage.sql.exec(`DROP TABLE ${t}`); });
   await evictDurableObject(stubOf(code)).catch(() => {});
   await a.sdk.room.send({ text: "hi", keep: true });
   await rooms.settle();
@@ -186,6 +186,40 @@ it("房間共同 AI 之前就開著的房間：醒來照常，也能補開 AI", 
   await a.window().sdk.room.join({ code });
   await rooms.settle();
   expect(await stubOf(code).aiRoster()).toMatchObject({ host: 10_001, roster: { roomId: idOf(code), members: [{ accountNumId: 10_001 }] } });
+});
+
+describe("誰在支付", () => {
+  const last = (rooms: ReturnType<typeof harness>, name: string) => rooms.pays.filter((p) => p.name === name).at(-1);
+  it("狀態一變就通知每一頁，只帶房間編號與版次；晚到的人、睡過之後重連的也拿得到最新的，舊的通知不算", async () => {
+    const { rooms, people: [a, b], code } = await table();
+    const roomId = idOf(code);
+    const say = async (revision: number, funding: unknown) => { expect((await notify({ action: "funding", roomId, revision, ai: { status: "ready" }, funding })).status).toBe(200); await rooms.settle(); };
+    const me = a.sdk.room.info()!.self;
+    await say(50, { mode: "host", payers: [me] });
+    expect(["A", "B"].map((n) => last(rooms, n))).toEqual(["A", "B"].map((name) => ({ name, t: "pay", roomId, revision: 50 })));
+    const before = rooms.pays.length;
+    await say(49, null);
+    expect(rooms.pays).toHaveLength(before);
+    await evictDurableObject(stubOf(code)).catch(() => {});
+    const c = rooms.person("C");
+    await c.sdk.room.join({ code });
+    await rooms.settle();
+    expect(last(rooms, "C")).toEqual({ name: "C", t: "pay", roomId, revision: 50 });
+    // 卡片看得到的東西裡沒有房間編號
+    expect(JSON.stringify([a, b, c].map((p) => [p.sdk.room.info(), p.sdk.room.members(), p.sdk.room.ai.status()]))).not.toContain(roomId);
+  });
+
+  it("邀請頁說得出誰在支付：只有名字與頭像；沒人付、付的人走了就沒有", async () => {
+    const { rooms, people: [a, b], code } = await table();
+    const outsider = rooms.person("C");
+    const say = async (revision: number, funding: unknown) => { await notify({ action: "funding", roomId: idOf(code), revision, ai: { status: "ready" }, funding }); await rooms.settle(); };
+    const seen = async () => (await outsider.preview(code) as unknown as { funding: unknown }).funding;
+    expect(a.sdk.room.info()).not.toBe(null);
+    await say(60, { mode: "host", payers: [b.sdk.room.info()!.self] });
+    expect(await seen()).toEqual({ mode: "host", payers: [{ name: "B", avatarUrl: expect.any(String) }] });
+    await say(61, null);
+    expect(await seen()).toBe(null);
+  });
 });
 
 it("沒接計費伺服器：沒有名單可開局，也什麼都不送", async () => {

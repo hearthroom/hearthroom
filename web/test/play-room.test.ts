@@ -46,6 +46,36 @@ function rig(over: Partial<PlayRoomPage> = {}, loaded: LoadedPage = { workshopHa
 const create: RoomRequest = { create: { capacity: 4 } };
 const join = (code: string | null): RoomRequest => ({ join: { code, spectator: false } });
 
+describe("AI 積分", () => {
+  it("支付通知留給平台面板，不往卡片送；重新連上換一個新的物件，換到別間就不留舊的", async () => {
+    const { room, open, tell, seen, port } = rig();
+    await open(create);
+    expect(port!.ai!()).toBe(true);
+    tell(sync(CODE));
+    expect(room.host.state!.funding).toBe(null);
+    tell({ t: "pay", roomId: "f".repeat(64), revision: 3 });
+    const first = room.host.state!.funding;
+    expect(first).toEqual({ roomId: "f".repeat(64), revision: 3 });
+    tell(sync(CODE));
+    expect(room.host.state!.funding).toBe(first);
+    tell({ t: "pay", roomId: "f".repeat(64), revision: 3 });
+    expect(room.host.state!.funding).not.toBe(first);
+    expect(seen.filter((x) => x === "pay")).toEqual([]);
+    tell(sync("KJHGFEDCBA"));
+    expect(room.host.state!.funding).toBe(null);
+  });
+
+  it("面板請主站補開局：用這間房的邀請碼", async () => {
+    const { room, open, tell } = rig();
+    await open(create);
+    tell(sync(CODE));
+    replies[`/rooms/${CODE}/ai`] = { body: { opened: true } };
+    asked.length = 0;
+    await room.host.openFunding!();
+    expect(asked).toEqual([{ path: `/rooms/${CODE}/ai`, body: {} }]);
+  });
+});
+
 describe("開房", () => {
   it("按下去就開，不先問；帶這一頁載的內容，成功後只換網址不重載", async () => {
     const { room, open, page, tell, port } = rig();

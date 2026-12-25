@@ -39,6 +39,14 @@ export function fundingOf(body: Record<string, unknown>): RoomAiFunding | undefi
   const { revision, ai } = body;
   return typeof revision === "number" && record(ai) && typeof ai.status === "string" ? { revision, status: ai.status } : undefined;
 }
+/** 現在由哪幾個成員支付；沒有帶或格式不對是 undefined。 */
+export interface RoomPay { revision: number; mode: string | null; payers: string[] }
+export function payOf(body: Record<string, unknown>): RoomPay | undefined {
+  const { revision, funding } = body;
+  if (!Number.isSafeInteger(revision) || funding === undefined || !(funding === null || record(funding))) return undefined;
+  const payers = funding && Array.isArray(funding.payers) ? funding.payers.flatMap((p) => (typeof p === "string" ? [p] : [])) : [];
+  return { revision: revision as number, mode: funding && typeof funding.mode === "string" ? funding.mode : null, payers };
+}
 export function callAnswer(reply: BillingReply, now: number): RoomAiAnswer {
   const { status, body } = reply;
   const funding = fundingOf(body);
