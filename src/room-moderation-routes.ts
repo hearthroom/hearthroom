@@ -90,7 +90,6 @@ roomModerationRoutes.get("/v1/moderation/room-reports/:groupId", async (c) => {
     const detail = await getRoomReportDetail(c.env.DB, {
       groupId: c.req.param("groupId"),
       actorId: s.member.id,
-      checkCommunityAdmin: () => communityAdmin(c),
       now: Date.now(),
     });
     outcome = "success";

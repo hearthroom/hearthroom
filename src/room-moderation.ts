@@ -15,23 +15,20 @@ import { HttpError } from "./types";
  *   `member_recent_rooms` gets `403 moderation_self_review` and never sees the group in queue.
  * - Restricted R-rated room cases (snapshot OR live `cards.rating = 'R'`) require
  *   `age_verified_at IS NOT NULL AND country_region IS NOT 'CN'`.
- * - Every detail read appends an `evidence_viewed` (or `appeal_evidence_viewed` when unsealing) row
- *   to `audit_log` with ZERO verbatim chat text.
+ * - Every detail read appends an `evidence_viewed` row to `audit_log` with ZERO verbatim chat text.
  * - Claim ownership: an actively claimed group can ONLY be closed by its current assignee (another
  *   reviewer must reclaim it after `due_at` first).
- * - Closure requires non-empty structured `internalNote` (without verbatim quotes).
- *   - `dismissed`: always purges evidence immediately in the same atomic batch.
- *   - `upheld`: follows owner-configured `roomReportAppealHoldDays` in `community_settings`:
- *     - unset / 0 (Option 1): purges evidence immediately in the same batch;
- *     - > 0 (Option 2, e.g. 7 or 14 days): seals evidence until `now + holdDays * DAY`; during appeal window
- *       only `manager`/`owner` (or `communityAdmin`, checked lazily) may view sealed appeal evidence.
+ * - Closure (Option 1, locked by owner 2026-12-25): requires non-empty structured `internalNote`
+ *   (without verbatim quotes) and IMMEDIATELY purges `room_report_evidence.messages_json` in the
+ *   same atomic D1 transaction for BOTH `upheld` and `dismissed` (no post-closure appeal hold).
+ *   If the transaction fails, closure rolls back cleanly and can be retried with the same
+ *   `operationId`; scheduled `purgeExpiredRoomReportData` also self-heals any closed unpurged rows.
  * - `room_mutes` restricts ONLY new room creation, new joins, and `next()` — NEVER reconnects or single-player play.
  *   Muting an active reviewer or downgrading/clearing a permanent mute requires `manager`/`owner`/`communityAdmin`.
  * - Mutation endpoints (`claim`, `close`, `setRoomMute`, `clearRoomMute`) support idempotent `operation_id`
  *   replay (returning 200 on exact match, 409 `moderation_conflict` on payload/target mismatch).
  */
 
-export const ROOM_REPORT_APPEAL_HOLD_DAYS_SETTING_KEY = "roomReportAppealHoldDays";
 export const ROOM_DISPOSITIONS = [
   "none",
   "warn",
@@ -52,23 +49,6 @@ const RESTRICTED_LIVE_SQL =
 
 export function isRoomDisposition(v: unknown): v is RoomDisposition {
   return typeof v === "string" && (ROOM_DISPOSITIONS as readonly string[]).includes(v);
-}
-
-/** Reads optional appeal hold days for upheld cases (0 = Option 1 immediate purge; 1..90 = Option 2 appeal hold). */
-export async function readAppealHoldDays(db: D1Database): Promise<number> {
-  const row = await db
-    .prepare("SELECT value FROM community_settings WHERE key = ?")
-    .bind(ROOM_REPORT_APPEAL_HOLD_DAYS_SETTING_KEY)
-    .first<{ value: string }>();
-  if (!row) return 0;
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(row.value);
-  } catch {
-    return 0;
-  }
-  if (typeof parsed !== "number" || !Number.isInteger(parsed) || parsed < 0) return 0;
-  return Math.min(90, parsed);
 }
 
 /**
@@ -287,8 +267,6 @@ export async function getRoomReportDetail(
   input: {
     groupId: string;
     actorId: string;
-    isAppealAdmin?: boolean;
-    checkCommunityAdmin?: () => Promise<boolean>;
     now: number;
   },
 ) {
@@ -341,32 +319,12 @@ export async function getRoomReportDetail(
 
   const evidenceByReport = new Map(evidenceRes.results.map((e) => [e.report_id, e]));
   let hasUnpurgedEvidence = false;
-  for (const r of reportsRes.results) {
-    const ev = evidenceByReport.get(r.id);
-    if (ev && ev.purged_at === null && ev.messages_json !== null) {
-      hasUnpurgedEvidence = true;
-      break;
-    }
-  }
-
-  // Only check elevated appeal-unseal privilege lazily when the case actually has sealed unpurged appeal evidence!
-  const sealedForAppeal =
-    g.closed_at !== null &&
-    g.result === "upheld" &&
-    g.evidence_purged_at === null &&
-    hasUnpurgedEvidence;
-  let mayReadEvidence = true;
-  if (sealedForAppeal) {
-    mayReadEvidence = input.isAppealAdmin !== undefined
-      ? input.isAppealAdmin
-      : await resolveElevatedPrivilege(db, input.actorId, input.checkCommunityAdmin);
-  }
-
   const reports = reportsRes.results.map((r) => {
     const ev = evidenceByReport.get(r.id);
     const purged = !ev || ev.purged_at !== null || ev.messages_json === null;
+    if (!purged) hasUnpurgedEvidence = true;
     let parsedEvidence: unknown = null;
-    if (!purged && mayReadEvidence && ev?.messages_json) {
+    if (!purged && ev?.messages_json) {
       try { parsedEvidence = JSON.parse(ev.messages_json); } catch { parsedEvidence = null; }
     }
     return {
@@ -378,7 +336,6 @@ export async function getRoomReportDetail(
       abusiveFlag: r.abusive_flag === 1,
       createdAt: r.created_at,
       evidencePurged: purged,
-      sealedForAppeal: !purged && !mayReadEvidence,
       evidence: parsedEvidence,
     };
   });
@@ -390,8 +347,8 @@ export async function getRoomReportDetail(
       subjectId: g.id,
       actorMemberId: input.actorId,
       actorKind: "human",
-      action: sealedForAppeal && mayReadEvidence && hasUnpurgedEvidence ? "appeal_evidence_viewed" : "evidence_viewed",
-      after: { reportCount: reports.length, hasUnpurgedEvidence, unsealed: mayReadEvidence && hasUnpurgedEvidence },
+      action: "evidence_viewed",
+      after: { reportCount: reports.length, hasUnpurgedEvidence },
       operationId: crypto.randomUUID(),
       now: input.now,
     }),
@@ -546,8 +503,7 @@ export async function closeRoomReportGroup(
       id: g.id,
       result: input.result,
       disposition: input.disposition,
-      evidencePurged: Boolean(after.evidencePurged),
-      appealHoldDays: typeof after.appealHoldDays === "number" ? after.appealHoldDays : 0,
+      evidencePurged: true,
       revision: g.revision,
       replay: true,
     };
@@ -575,9 +531,8 @@ export async function closeRoomReportGroup(
     }
   }
 
-  const appealHoldDays = input.result === "upheld" ? await readAppealHoldDays(db) : 0;
-  const purgeNow = input.result === "dismissed" || appealHoldDays === 0;
-  const appealExpiresAt = purgeNow ? input.now : input.now + appealHoldDays * DAY;
+  // Option 1 (locked by owner 2026-12-25): ALWAYS purge verbatim evidence immediately in the same
+  // atomic transaction on closure — never hold verbatim messages after closure.
   const auditId = crypto.randomUUID();
   const MINE = "EXISTS (SELECT 1 FROM audit_log WHERE id = ?)";
 
@@ -591,9 +546,9 @@ export async function closeRoomReportGroup(
           disposition = ?4,
           internal_note = ?5,
           operation_id = ?6,
-          evidence_purged_at = ?7,
+          evidence_purged_at = ?2,
           revision = revision + 1
-      WHERE id = ?8 AND closed_at IS NULL AND revision = ?9
+      WHERE id = ?7 AND closed_at IS NULL AND revision = ?8
         AND (assigned_to IS NULL OR assigned_to = ?1)
     `).bind(
       input.actorId,
@@ -602,7 +557,6 @@ export async function closeRoomReportGroup(
       input.disposition,
       input.internalNote,
       input.operationId,
-      purgeNow ? input.now : null,
       g.id,
       input.revision,
     ),
@@ -618,8 +572,7 @@ export async function closeRoomReportGroup(
       after: {
         result: input.result,
         disposition: input.disposition,
-        evidencePurged: purgeNow,
-        appealHoldDays,
+        evidencePurged: true,
         ...(abusiveIds.length > 0 ? { abusiveReportIds: abusiveIds } : {}),
       },
       operationId: input.operationId,
@@ -629,25 +582,12 @@ export async function closeRoomReportGroup(
       UPDATE room_reports SET closed_at = ?1
       WHERE group_id = ?2 AND closed_at IS NULL AND ${MINE}
     `).bind(input.now, g.id, auditId),
+    db.prepare(`
+      UPDATE room_report_evidence
+      SET messages_json = NULL, purged_at = ?1
+      WHERE group_id = ?2 AND purged_at IS NULL AND ${MINE}
+    `).bind(input.now, g.id, auditId),
   ];
-
-  if (purgeNow) {
-    writes.push(
-      db.prepare(`
-        UPDATE room_report_evidence
-        SET messages_json = NULL, purged_at = ?1
-        WHERE group_id = ?2 AND purged_at IS NULL AND ${MINE}
-      `).bind(input.now, g.id, auditId),
-    );
-  } else {
-    writes.push(
-      db.prepare(`
-        UPDATE room_report_evidence
-        SET expires_at = ?1
-        WHERE group_id = ?2 AND purged_at IS NULL AND ${MINE}
-      `).bind(appealExpiresAt, g.id, auditId),
-    );
-  }
 
   // Flag dismissed abusive reports (feeds low-trust priority tier on future urgent submissions).
   if (abusiveIds.length > 0) {
@@ -715,8 +655,7 @@ export async function closeRoomReportGroup(
     id: g.id,
     result: input.result,
     disposition: input.disposition,
-    evidencePurged: purgeNow,
-    appealHoldDays,
+    evidencePurged: true,
     revision: g.revision + 1,
   };
 }

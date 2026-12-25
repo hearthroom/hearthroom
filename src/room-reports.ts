@@ -50,7 +50,7 @@ const DAY = 24 * HOUR;
 const URGENT_SLA_MS = 12 * HOUR;
 const LOW_TRUST_URGENT_SLA_MS = 24 * HOUR;
 const NORMAL_SLA_MS = 72 * HOUR;
-/** Rooms have a hard 24h max lifetime (D-20261225-11 Rule 11); default post-end retention is 24h (owner-configurable). */
+/** Rooms have a hard 24h max lifetime (D-20261225-11 Rule 11); post-end retention is 24h (locked by owner 2026-12-25). */
 export const ROOM_MAX_LIFETIME_MS = 24 * HOUR;
 export const DEFAULT_ROOM_RETENTION_MS = 24 * HOUR;
 /** Default evidence expiry timestamp; for UNCLOSED cases this triggers an overdue alert (NEVER silent purge). */
@@ -978,11 +978,12 @@ export async function deliverRoomReportAlerts(
 }
 
 /**
- * Scheduled retention cleanup:
- * 1. Purges `messages_json` ONLY for CLOSED cases whose `expires_at <= now` (or unclosed cases ONLY if an explicit
- *    hard ceiling `roomReportEvidenceMaxDays` is configured in `community_settings`).
- * 2. Never silently wipes unclosed cases' evidence: counts & alerts ops (`expiring_open`) when unclosed evidence
- *    approaches or passes `expires_at`.
+ * Scheduled retention cleanup & self-healing purge retry:
+ * 1. Immediately purges any CLOSED case whose evidence is still unpurged (self-healing retry safety net
+ *    for Option 1 immediate-purge-on-closure; never waits for `expires_at`).
+ * 2. Purges unclosed evidence ONLY if an explicit `roomReportEvidenceMaxDays` hard ceiling is configured
+ *    in `community_settings`; otherwise never silently wipes unclosed cases' evidence and instead emits
+ *    `expiring_open` alerts when unclosed evidence approaches or passes `expires_at`.
  * 3. Deletes expired `member_recent_rooms` rows (`report_until <= now`).
  */
 export async function purgeExpiredRoomReportData(
@@ -994,22 +995,22 @@ export async function purgeExpiredRoomReportData(
   const maxDays = await readRoomReportEvidenceMaxDays(db);
   const hardCutoff = maxDays !== null ? now - maxDays * DAY : null;
 
-  // 1. Purge closed cases past expires_at, plus (only when explicitly configured) any unclosed/open evidence past roomReportEvidenceMaxDays.
+  // 1. Self-healing retry sweep: purge any CLOSED case that still has unpurged evidence (regardless of expires_at).
+  // CROSS JOIN forces SQLite to drive from the tiny partial index `room_report_groups_closed_unpurged` (0 rows when healthy, zero TEMP B-TREE).
   const dueClosed = await db.prepare(`
-    SELECT e.report_id, e.group_id, g.closed_at
-    FROM room_report_evidence e
-    JOIN room_report_groups g ON g.id = e.group_id
-    WHERE e.purged_at IS NULL AND e.expires_at <= ? AND g.closed_at IS NOT NULL
-    ORDER BY e.expires_at ASC LIMIT ?
-  `).bind(now, bounded).all<{
+    SELECT e.report_id, e.group_id
+    FROM room_report_groups g
+    CROSS JOIN room_report_evidence e ON e.group_id = g.id
+    WHERE g.closed_at IS NOT NULL AND g.evidence_purged_at IS NULL AND e.purged_at IS NULL
+    ORDER BY g.closed_at ASC LIMIT ?
+  `).bind(bounded).all<{
     report_id: string;
     group_id: string;
-    closed_at: number | null;
   }>();
 
-  const dueMap = new Map<string, { report_id: string; group_id: string; reason: "closed_expired" | "hard_max_retention" }>();
+  const dueMap = new Map<string, { report_id: string; group_id: string; reason: "closed_purge_retry" | "hard_max_retention" }>();
   for (const row of dueClosed.results) {
-    dueMap.set(row.report_id, { report_id: row.report_id, group_id: row.group_id, reason: "closed_expired" });
+    dueMap.set(row.report_id, { report_id: row.report_id, group_id: row.group_id, reason: "closed_purge_retry" });
   }
   if (hardCutoff !== null && dueMap.size < bounded) {
     const dueHard = await db.prepare(`

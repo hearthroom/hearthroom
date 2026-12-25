@@ -67,6 +67,7 @@ CREATE TABLE room_report_groups (
 CREATE UNIQUE INDEX room_report_groups_open_target ON room_report_groups(room_code, target_member_id) WHERE closed_at IS NULL;
 CREATE INDEX room_report_groups_open_due ON room_report_groups(priority DESC, due_at ASC, created_at ASC) WHERE closed_at IS NULL;
 CREATE INDEX room_report_groups_closed ON room_report_groups(closed_at DESC, id) WHERE closed_at IS NOT NULL;
+CREATE INDEX room_report_groups_closed_unpurged ON room_report_groups(closed_at ASC) WHERE closed_at IS NOT NULL AND evidence_purged_at IS NULL;
 CREATE INDEX room_report_groups_target ON room_report_groups(target_member_id, created_at DESC);
 
 -- Durable participant snapshot per report group so bystander reviewer recusal survives

@@ -2,7 +2,6 @@ import { env, SELF } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { opsMetrics } from "../src/ops-metrics";
 import {
-  ROOM_REPORT_APPEAL_HOLD_DAYS_SETTING_KEY,
   roomMutedUntil,
 } from "../src/room-moderation";
 import {
@@ -169,7 +168,7 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     expect(auditRow!.reason).not.toContain("targeted harassment");
   });
 
-  it("handles claim, overdue takeover, close with mandatory structured rationale, Option 1 immediate purge vs Option 2 appeal hold (manager-only unseal), and room_mute sanctions", async () => {
+  it("handles claim, overdue takeover, close with mandatory structured rationale, Option 1 immediate atomic purge on close + rollback/retry + self-healing purge sweep, and room_mute sanctions", async () => {
     const aliceId = await makeMember(71001);
     const bobId = await makeMember(71002);
     const bobHandle = await handleOf(bobId);
@@ -227,7 +226,7 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       },
     });
     expect(closedA.status).toBe(200);
-    expect(await closedA.json()).toMatchObject({ result: "upheld", disposition: "room_mute_7d", evidencePurged: true, appealHoldDays: 0 });
+    expect(await closedA.json()).toMatchObject({ result: "upheld", disposition: "room_mute_7d", evidencePurged: true });
 
     // Evidence is purged immediately and unreadable
     const evA = await env.DB.prepare("SELECT messages_json, purged_at FROM room_report_evidence WHERE group_id = ?")
@@ -245,9 +244,10 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     expect(unmuteRes.status).toBe(200);
     expect(await roomMutedUntil(env.DB, bobId, Date.now())).toBe(false);
 
-    // Case B: Option 2 (appealHoldDays = 7) -> upheld seals evidence for 7 days; normal reviewer sees sealedForAppeal=true, manager CAN unseal (logged as appeal_evidence_viewed), and cron purges after 7 days!
-    await env.DB.prepare("INSERT INTO community_settings(key, value, updated_by, updated_at) VALUES (?, '7', 'owner', 1)")
-      .bind(ROOM_REPORT_APPEAL_HOLD_DAYS_SETTING_KEY).run();
+    // Case B (Option 1 locked by owner 2026-12-25):
+    // 1. Even if a stale roomReportAppealHoldDays setting exists, upheld closure STILL purges evidence IMMEDIATELY on the spot!
+    // 2. If clearing evidence fails mid-transaction, the entire closure rolls back atomically so retrying with the SAME operationId succeeds cleanly!
+    await env.DB.prepare("INSERT INTO community_settings(key, value, updated_by, updated_at) VALUES ('roomReportAppealHoldDays', '7', 'owner', 1)").run();
     const repB = await submitRoomReport(env.DB, {
       roomCode: "ROOMCLS002",
       reporterId: aliceId,
@@ -258,6 +258,38 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       roomBridge: makeBridge(bobId, false),
       now: Date.now(),
     });
+    // Simulate a transient DB failure during evidence purge in the close batch -> entire close rolls back!
+    await env.DB.prepare(`
+      CREATE TRIGGER test_fail_evidence_purge BEFORE UPDATE ON room_report_evidence
+      WHEN NEW.purged_at IS NOT NULL
+      BEGIN SELECT RAISE(ABORT, 'simulated_purge_failure'); END
+    `).run();
+    const closeBOp = crypto.randomUUID();
+    try {
+      const failedClose = await call(`/v1/moderation/room-reports/${repB.groupId}/close`, {
+        method: "POST", token: "rev1",
+        body: {
+          result: "upheld",
+          disposition: "room_mute_30d",
+          internalNote: "Escalated harassment; 30-day room mute.",
+          revision: 1,
+          operationId: closeBOp,
+        },
+      });
+      expect(failedClose.status).toBe(500);
+      // Verify atomic rollback: group is STILL open, evidence NOT partially cleared, no stray closed audit!
+      const rolledBackGroup = await env.DB.prepare("SELECT closed_at, evidence_purged_at, revision FROM room_report_groups WHERE id = ?")
+        .bind(repB.groupId).first<{ closed_at: number | null; evidence_purged_at: number | null; revision: number }>();
+      expect(rolledBackGroup).toEqual({ closed_at: null, evidence_purged_at: null, revision: 1 });
+      const rolledBackEv = await env.DB.prepare("SELECT messages_json, purged_at FROM room_report_evidence WHERE report_id = ?")
+        .bind(repB.id).first<{ messages_json: string | null; purged_at: number | null }>();
+      expect(rolledBackEv?.messages_json).not.toBeNull();
+      expect(rolledBackEv?.purged_at).toBeNull();
+    } finally {
+      await env.DB.prepare("DROP TRIGGER IF EXISTS test_fail_evidence_purge").run();
+    }
+
+    // Retry the EXACT SAME close request (same operationId & revision) -> succeeds 200 and purges evidence IMMEDIATELY!
     const closedB = await call(`/v1/moderation/room-reports/${repB.groupId}/close`, {
       method: "POST", token: "rev1",
       body: {
@@ -265,47 +297,52 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
         disposition: "room_mute_30d",
         internalNote: "Escalated harassment; 30-day room mute.",
         revision: 1,
-        operationId: crypto.randomUUID(),
+        operationId: closeBOp,
       },
     });
     expect(closedB.status).toBe(200);
-    expect(await closedB.json()).toMatchObject({ evidencePurged: false, appealHoldDays: 7 });
+    expect(await closedB.json()).toMatchObject({ result: "upheld", disposition: "room_mute_30d", evidencePurged: true });
 
-    // Normal reviewer (rev1) sees sealedForAppeal=true, evidence=null
-    const rev1Sealed = await (await call(`/v1/moderation/room-reports/${repB.groupId}`, { token: "rev1" })).json() as {
-      reports: Array<{ sealedForAppeal: boolean; evidence: unknown }>;
-    };
-    expect(rev1Sealed.reports[0].sealedForAppeal).toBe(true);
-    expect(rev1Sealed.reports[0].evidence).toBeNull();
-
-    // Manager CAN unseal for appeal review, audited as appeal_evidence_viewed!
+    // Confirm verbatim evidence is GONE immediately on close (NOT waiting for expires_at!)
+    const evBAfter = await env.DB.prepare("SELECT messages_json, purged_at FROM room_report_evidence WHERE report_id = ?")
+      .bind(repB.id).first<{ messages_json: string | null; purged_at: number | null }>();
+    expect(evBAfter?.messages_json).toBeNull();
+    expect(evBAfter?.purged_at).not.toBeNull();
     const mgrDetail = await (await call(`/v1/moderation/room-reports/${repB.groupId}`, { token: "manager" })).json() as {
-      reports: Array<{ sealedForAppeal: boolean; evidence: { messages: unknown[] } | null }>;
-    };
-    expect(mgrDetail.reports[0].sealedForAppeal).toBe(false);
-    expect(mgrDetail.reports[0].evidence?.messages).toHaveLength(3);
-    const appealAudit = await env.DB.prepare("SELECT action FROM audit_log WHERE subject_kind='room_report' AND subject_id=? AND action='appeal_evidence_viewed'")
-      .bind(repB.groupId).first<{ action: string }>();
-    expect(appealAudit?.action).toBe("appeal_evidence_viewed");
-
-    // After 7 days, scheduled purge wipes the sealed appeal evidence AND updates room_report_groups.evidence_purged_at!
-    const after7d = await purgeExpiredRoomReportData(env.DB, Date.now() + 8 * 86_400_000);
-    expect(after7d.evidencePurged).toBe(1);
-    const mgrPostPurge = await (await call(`/v1/moderation/room-reports/${repB.groupId}`, { token: "manager" })).json() as {
       evidencePurged: boolean;
-      reports: Array<{ evidencePurged: boolean; sealedForAppeal: boolean; evidence: unknown }>;
+      internalNote: string;
+      reports: Array<{ evidencePurged: boolean; evidence: unknown }>;
     };
-    expect(mgrPostPurge.evidencePurged).toBe(true);
-    expect(mgrPostPurge.reports[0].evidencePurged).toBe(true);
-    expect(mgrPostPurge.reports[0].sealedForAppeal).toBe(false);
-    expect(mgrPostPurge.reports[0].evidence).toBeNull();
-    // Subsequent view after purge must log normal `evidence_viewed`, NOT another `appeal_evidence_viewed`.
-    const appealViewCount = await env.DB.prepare(
-      "SELECT COUNT(*) AS n FROM audit_log WHERE subject_kind='room_report' AND subject_id=? AND action='appeal_evidence_viewed'",
-    ).bind(repB.groupId).first<{ n: number }>();
-    expect(appealViewCount?.n).toBe(1);
+    expect(mgrDetail.evidencePurged).toBe(true);
+    expect(mgrDetail.internalNote).toBe("Escalated harassment; 30-day room mute.");
+    expect(mgrDetail.reports[0].evidencePurged).toBe(true);
+    expect(mgrDetail.reports[0].evidence).toBeNull();
 
-    // Case C: Dismissed case ALWAYS purges immediately even when appealHoldDays=7, validates abusiveReportIds, and records them in audit_log!
+    // Self-healing retry sweep: if any closed group ever had lingering unpurged evidence with expires_at 30 days away,
+    // purgeExpiredRoomReportData wipes it IMMEDIATELY without waiting for expires_at!
+    const repHeal = await submitRoomReport(env.DB, {
+      roomCode: "ROOMHEAL01",
+      reporterId: aliceId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      now: Date.now(),
+    });
+    await env.DB.prepare("UPDATE room_report_groups SET closed_at = ?, result = 'upheld', evidence_purged_at = NULL WHERE id = ?")
+      .bind(Date.now(), repHeal.groupId).run();
+    const healed = await purgeExpiredRoomReportData(env.DB, Date.now());
+    expect(healed.evidencePurged).toBe(1);
+    const healedGroup = await env.DB.prepare("SELECT evidence_purged_at FROM room_report_groups WHERE id = ?")
+      .bind(repHeal.groupId).first<{ evidence_purged_at: number | null }>();
+    expect(healedGroup?.evidence_purged_at).not.toBeNull();
+    const healedEv = await env.DB.prepare("SELECT messages_json, purged_at FROM room_report_evidence WHERE report_id = ?")
+      .bind(repHeal.id).first<{ messages_json: string | null; purged_at: number | null }>();
+    expect(healedEv?.messages_json).toBeNull();
+    expect(healedEv?.purged_at).not.toBeNull();
+
+    // Case C: Dismissed case also purges immediately, validates abusiveReportIds, and records them in audit_log!
     const repC = await submitRoomReport(env.DB, {
       roomCode: "ROOMCLS003",
       reporterId: aliceId,
@@ -314,7 +351,7 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       reason: "spam",
       operationId: crypto.randomUUID(),
       roomBridge: makeBridge(bobId, false),
-      now: Date.now(),
+      now: Date.now() + 11 * 60_000,
     });
     // Rejects foreign or empty abusiveReportIds
     const badAbusive = await call(`/v1/moderation/room-reports/${repC.groupId}/close`, {
@@ -579,9 +616,9 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
         ["g1"],
       ],
       [
-        "purgeClosedExpired",
-        "EXPLAIN QUERY PLAN SELECT e.report_id, e.group_id FROM room_report_evidence e JOIN room_report_groups g ON g.id = e.group_id WHERE e.purged_at IS NULL AND e.expires_at <= ? AND g.closed_at IS NOT NULL ORDER BY e.expires_at ASC LIMIT 50",
-        [1000],
+        "purgeClosedUnpurged",
+        "EXPLAIN QUERY PLAN SELECT e.report_id, e.group_id FROM room_report_groups g CROSS JOIN room_report_evidence e ON e.group_id = g.id WHERE g.closed_at IS NOT NULL AND g.evidence_purged_at IS NULL AND e.purged_at IS NULL ORDER BY g.closed_at ASC LIMIT 50",
+        [],
       ],
       [
         "purgeHardMax",
