@@ -5,6 +5,8 @@
  * 由站台畫在卡片之上，卡片關不掉、也不能代按。宿主交進 RoomPanelHost，並用露出的兩個方法開面板：
  *   open(panel, memberId?, anchor?)  卡片要求打開面板時叫；開不了回 false
  *   confirmStart(retentionHours?, extensions?)  開房之前叫；第一次看須知，之後直接回 true；有開擴充時每次都列出這間房會用哪些
+ *   showWithdrawn()  房間因為這張卡不能再玩而結束時叫；別的結束原因不要叫
+ * 倒數的那一條看 info.closingAt 自己出現。
  * 停住的那一條看 info.leadPaused 自己出現，停住的人回來就自己收掉。
  *
  * 檢舉與封鎖不靠房間連線，所以房間結束時這兩張留著，其餘的關掉。
@@ -18,6 +20,7 @@ import { useRoomsMessages } from "@/lib/games-messages";
 import { blockRoomMember, roomErrorCode, takeoverChoices, type RoomAnchor, type RoomExtension, type RoomPanelHost, type RoomPanelMember, type RoomPanelName } from "@/lib/rooms";
 import PresetSheet from "@/components/preset/PresetSheet.vue";
 import ActionToast from "@/components/ActionToast.vue";
+import RoomClosing from "./RoomClosing.vue";
 import RoomInvite from "./RoomInvite.vue";
 import RoomExtensions from "./RoomExtensions.vue";
 import RoomNotes from "./RoomNotes.vue";
@@ -44,6 +47,8 @@ const stack = ref<View[]>([]);
 const view = computed(() => stack.value[stack.value.length - 1] ?? null);
 const state = computed(() => props.host.state);
 const info = computed(() => state.value?.info ?? null);
+const closing = computed(() => info.value?.closingAt ?? null);
+const withdrawn = ref(false);
 const isHost = computed(() => !!info.value && info.value.host === info.value.self);
 const busy = ref(false);
 const error = ref("");
@@ -97,10 +102,11 @@ function finishStart(ok: boolean) {
 }
 /** 被處分的人想開房或進房時，由宿主叫。 */
 const showRestricted = (until: number) => { startDone?.(false); startDone = null; void show([{ name: "restricted", until }]); };
-defineExpose({ open, confirmStart, showRestricted });
+const showWithdrawn = () => { withdrawn.value = true; };
+defineExpose({ open, confirmStart, showRestricted, showWithdrawn });
 
 watch(state, (now) => {
-  if (now) return;
+  if (now) { withdrawn.value = false; return; }
   const keep = stack.value.filter((v) => v.name === "report" || v.name === "block" || v.name === "blocksFull" || v.name === "start" || v.name === "restricted");
   if (keep.length !== stack.value.length) void show(keep);
 });
@@ -215,12 +221,16 @@ const title = computed(() => {
 
 <template>
   <template v-if="ready">
+    <Teleport v-if="closing !== null || withdrawn" to="body">
+      <RoomClosing :closing-at="closing" :now="() => host.now()" :has-saves="state?.hasSaves ?? false" @dismiss="withdrawn = false" />
+    </Teleport>
     <Teleport v-if="choices" to="body">
       <button v-if="minimized" type="button" class="room-paused room-paused--small" data-testid="room-paused-open" @click="minimized = false">{{ $t("rooms.paused.title") }}</button>
       <section v-else class="room-paused" role="status" data-testid="room-paused">
         <div class="room-paused__text">
           <strong>{{ $t("rooms.paused.title") }}</strong>
-          <p>{{ pausedText }}</p>
+          <!-- 那幾句都說進度還在；房間要結束時不成立 -->
+          <p v-if="closing === null">{{ pausedText }}</p>
           <p v-if="pausedError" class="room-paused__error" role="alert">{{ pausedError }}</p>
         </div>
         <button type="button" class="btn btn--icon btn--ghost room-paused__hide" :aria-label="$t('rooms.paused.hide')" @click="minimized = true">
@@ -248,16 +258,16 @@ const title = computed(() => {
           <div class="modal__actions"><button type="button" class="btn btn--primary" data-autofocus data-testid="restricted-ok" @click="closeAll">{{ $t("rooms.ok") }}</button></div>
         </template>
 
-        <RoomInvite v-else-if="view.name === 'invite' && state" :url="state.url" :card-name="state.cardName" :locked="state.info.locked" :can-unlock="isHost" :busy="busy" @unlock="setLocked(false)" />
+        <RoomInvite v-else-if="view.name === 'invite' && state" :url="state.url" :card-name="state.cardName" :locked="state.info.locked || closing !== null" :can-unlock="isHost && closing === null" :busy="busy" @unlock="setLocked(false)" />
 
         <template v-else-if="view.name === 'members' && state">
           <button v-if="choices?.others.length" type="button" class="btn btn--primary btn--lg" @click="push({ name: 'takeover' })">{{ $t("rooms.paused.choose") }}</button>
           <div class="room-panel__rows">
             <RoomRow v-for="m in state.members" :key="m.id" person :title="display(m)" :avatar="m.avatarUrl" :note="memberNote(m)" :action="m.id !== state.info.self" @click="m.id !== state.info.self && push({ name: 'member', who: person(m) })" />
           </div>
-          <button type="button" class="btn btn--lg" data-testid="room-invite" @click="push({ name: 'invite' })">{{ $t("rooms.invite.title") }}</button>
+          <button v-if="closing === null" type="button" class="btn btn--lg" data-testid="room-invite" @click="push({ name: 'invite' })">{{ $t("rooms.invite.title") }}</button>
           <div v-if="isHost" class="room-panel__rows room-panel__host">
-            <label class="room-panel__switch">
+            <label v-if="closing === null" class="room-panel__switch">
               <span><strong>{{ $t("rooms.members.lock") }}</strong><small>{{ $t("rooms.members.lockHint") }}</small></span>
               <input type="checkbox" role="switch" :checked="state.info.locked" :disabled="busy" data-testid="room-lock" @change="($event.target as HTMLInputElement).checked = state!.info.locked; setLocked(!state!.info.locked)" />
             </label>
