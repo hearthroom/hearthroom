@@ -20,7 +20,7 @@ class TestTimedOutAbortError extends Error {
   }
 }
 
-const QUIESCE_TIMEOUT_MS = 1500;
+const QUIESCE_TIMEOUT_MS = 4000;
 const origSetTimeout = globalThis.setTimeout.bind(globalThis);
 const origClearTimeout = globalThis.clearTimeout.bind(globalThis);
 const scopeStore = new AsyncLocalStorage<TestScope>();

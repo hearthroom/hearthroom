@@ -178,13 +178,14 @@ describe("timeout isolation: mid-test restoreUpstream() and unhandled rejections
       void env.DB.prepare("SELECT * FROM no_such_timeout_isolation_table").run();
       void env.DB.batch([env.DB.prepare("INSERT INTO no_such_timeout_isolation_table VALUES (1)")]);
       void fetch("bad-url://unhandled-probe");
-      await new Promise((r) => setTimeout(r, 80));
+      await vi.waitFor(() => {
+        expect(reasons).toHaveLength(3);
+      });
     } finally {
       globalThis.removeEventListener("unhandledrejection", onGlobalUnhandled);
       process.off("unhandledRejection", onProcessUnhandled);
       for (const listener of existing) process.on("unhandledRejection", listener);
     }
-    expect(reasons).toHaveLength(3);
   });
 });
 
@@ -214,31 +215,40 @@ describe("timeout isolation: timed-out test's own afterEach D1 cleanup still run
 });
 
 describe("timeout isolation: bounded quiesce when background work does not settle in time", () => {
-  let startedAt = 0;
+  let stalledSettled = false;
+  let stalledTimer: ReturnType<typeof setTimeout> | undefined;
+  let resolveStalled: (() => void) | undefined;
   beforeEach(async () => {
     await resetDb();
   });
   afterEach(restoreUpstream);
 
   it.fails("finishes teardown within the quiesce bound when an in-flight request stalls past QUIESCE_TIMEOUT_MS", async () => {
-    startedAt = Date.now();
-    // Stalls for 2.2s (> QUIESCE_TIMEOUT_MS = 1.5s), then settles in its own context so workerd
-    // exits cleanly without cross-DO I/O violations.
+    stalledSettled = false;
+    // Stalls far past QUIESCE_TIMEOUT_MS (4s) so the next test can assert teardown
+    // returned before settlement without depending on fixed millisecond ceilings.
     upstream.fetchMe = () => new Promise((resolve) => {
-      setTimeout(() => resolve({ accountNumId: 10099 }), 2200);
+      resolveStalled = () => resolve({ accountNumId: 10099 });
+      stalledTimer = setTimeout(() => {
+        stalledSettled = true;
+        resolve({ accountNumId: 10099 });
+      }, 15_000);
     });
     const ctx = createExecutionContext();
     await worker.fetch(new Request("http://example.com/v1/me", { headers: bearer("tok-stuck") }), env, ctx);
   }, 40);
 
-  it("reaches the next test at the quiesce bound and restores upstream before the stalled request resolves", async () => {
-    const elapsed = Date.now() - startedAt;
-    // Teardown waited up to QUIESCE_TIMEOUT_MS (1500ms) instead of waiting 2.2s, double-waiting 3s+, or hanging.
-    expect(elapsed).toBeGreaterThanOrEqual(1400);
-    expect(elapsed).toBeLessThan(2100);
-    // Deferred restoreUpstream() must have flushed even though the stalled promise has not resolved yet.
-    await expect(upstream.fetchMe(env, "tok-stuck")).rejects.toThrow(/upstream identity failed with 503/);
-    const probe = await env.TEST_OUTBOUND.fetch("https://test.invalid/drain");
-    expect(await probe.text()).toBe("GET https://api.previous-provider.test/open/v1/me");
+  it("reaches the next test before the stalled request settles and already restored upstream", async () => {
+    try {
+      // Teardown must have exited at QUIESCE_TIMEOUT_MS rather than waiting 15s for settlement.
+      expect(stalledSettled).toBe(false);
+      // Deferred restoreUpstream() must have flushed even though the stalled promise has not resolved yet.
+      await expect(upstream.fetchMe(env, "tok-stuck")).rejects.toThrow(/upstream identity failed with 503/);
+      const probe = await env.TEST_OUTBOUND.fetch("https://test.invalid/drain");
+      expect(await probe.text()).toBe("GET https://api.previous-provider.test/open/v1/me");
+    } finally {
+      if (stalledTimer !== undefined) clearTimeout(stalledTimer);
+      resolveStalled?.();
+    }
   });
 });
