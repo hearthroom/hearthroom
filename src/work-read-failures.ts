@@ -36,7 +36,7 @@ export function aggregateProofFailure(error: Error | undefined): AggregateProofO
   if (error.message === 'visibility_provider_unavailable') return 'authority_unavailable';
 }
 
-export function publicReadFailureDetail(error: Error): string {
+export function publicReadFailureDetail(error: Error) {
   if (error instanceof VisibilityProviderUnavailable) return 'public_provider_unavailable';
   if (error instanceof AggregateProofRevisionChanged) return 'public_proof_revision_changed';
   if (error instanceof AggregateProofExpired) return 'public_proof_expired';
@@ -46,32 +46,56 @@ export function publicReadFailureDetail(error: Error): string {
   }
 
   const failure = d1ReadFailure(error);
-  if (failure === 'd1_overloaded') return 'public_d1_overloaded';
-  if (failure === 'd1_timeout') return 'public_d1_timeout';
-  return 'public_other';
+  return failure ? `public_${failure}` as const : 'public_other';
 }
 
-/** Pass knownSource for exceptions caught directly at a D1 binding. */
-export function d1ReadFailure(error: unknown, knownSource = false) {
-  let fromD1 = knownSource;
-  let timedOut = false;
-  let reset = false;
-  let disconnected = false;
-  // The aggregate scan and D1 binding can each wrap the original error.
+export type D1TransientFailure = 'd1_overloaded' | 'd1_timeout' | 'd1_reset' | 'd1_connection';
+export type D1Failure = D1TransientFailure | 'd1_other';
+
+/** The part of the cause chain that comes from D1. The aggregate scan and D1 binding can each wrap the original error. */
+function d1Causes(error: unknown, knownSource: boolean): Error[] {
+  const found: Error[] = [];
   let cause: unknown = error;
   for (let depth = 0; depth < 4 && cause instanceof Error; depth++, cause = cause.cause) {
-    fromD1 ||= cause instanceof AggregateProofD1ScanError || D1_ERROR.test(cause.message);
-    if (!fromD1) continue;
-    const code = 'code' in cause ? cause.code : undefined;
-    if (code === 7429 || code === '7429' || D1_OVERLOAD.test(cause.message)) return 'd1_overloaded';
-    timedOut ||= cause.name === 'TimeoutError' || D1_TIMEOUT.test(cause.message);
-    reset ||= /\breset\b/i.test(cause.message);
-    disconnected ||= /network connection lost|replica disconnected|transient issue on remote node/i.test(cause.message);
+    if (knownSource || found.length || cause instanceof AggregateProofD1ScanError || D1_ERROR.test(cause.message)) found.push(cause);
   }
-  if (timedOut) return 'd1_timeout';
-  if (reset) return 'd1_reset';
-  if (disconnected) return 'd1_connection';
+  return found;
+}
+
+/**
+ * Null means nothing ties the error to D1; 'd1_other' means it is D1's but matches no known kind.
+ * Pass knownSource for exceptions caught directly at a D1 binding.
+ * To decide whether a request may be retried, use d1TransientFailure: 'd1_other' includes plain SQL mistakes.
+ */
+export function d1ReadFailure(error: unknown, knownSource: true): D1Failure;
+export function d1ReadFailure(error: unknown): D1Failure | null;
+export function d1ReadFailure(error: unknown, knownSource = false): D1Failure | null {
+  const causes = d1Causes(error, knownSource);
+  if (!causes.length && !knownSource) return null;
+  const some = (pattern: RegExp) => causes.some(cause => pattern.test(cause.message));
+  if (some(D1_OVERLOAD) || causes.some(cause => 'code' in cause && String(cause.code) === '7429')) return 'd1_overloaded';
+  if (some(D1_TIMEOUT) || causes.some(cause => cause.name === 'TimeoutError')) return 'd1_timeout';
+  if (some(/\breset\b/i)) return 'd1_reset';
+  if (some(/network connection lost|replica disconnected|transient issue on remote node/i)) return 'd1_connection';
   return 'd1_other';
+}
+
+/** The D1 failures known to pass on their own; null for every other error, D1's or not. */
+export function d1TransientFailure(error: unknown): D1TransientFailure | null {
+  const failure = d1ReadFailure(error);
+  return failure === 'd1_other' ? null : failure;
+}
+
+/** Most telling first. A fixed list, so nothing from a message, statement or parameter can reach a log through it. */
+const D1_CODES = [
+  ...['7429', '7500'].map(code => [code, new RegExp(`\\(${code}\\)|\\bcode\\s*[:=]?\\s*${code}\\b|^D1_(?:[A-Z]+_)?ERROR:\\s*${code}\\b`, 'i')] as const),
+  ...['SQLITE_CONSTRAINT', 'SQLITE_ERROR', 'SQLITE_BUSY', 'SQLITE_FULL', 'SQLITE_TOOBIG'].map(code => [code, new RegExp(`\\b${code}(?![A-Z])`)] as const),
+  ...['D1_EXEC_ERROR', 'D1_TYPE_ERROR', 'D1_SESSION_ERROR', 'D1_DUMP_ERROR', 'D1_ERROR'].map(code => [code, new RegExp(`^${code}:`)] as const),
+];
+
+export function d1FailureCode(error: unknown): string | undefined {
+  const causes = d1Causes(error, false);
+  return D1_CODES.find(([code, pattern]) => causes.some(cause => pattern.test(cause.message) || ('code' in cause && String(cause.code) === code)))?.[0];
 }
 
 /** A write may be retried after an explicit queue rejection, before SQL ran. Other 7429 messages leave the write's outcome unknown. */

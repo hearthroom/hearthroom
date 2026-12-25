@@ -36,9 +36,34 @@ it('classifies unhandled D1 errors without logging their message or cause', asyn
   }
 });
 
+it('logs a fixed D1 code beside the category, never the message, SQL or data', async () => {
+  await resetDb();
+  const log = vi.spyOn(console, 'error').mockImplementation(() => {});
+  try {
+    for (const [message, entry] of [
+      ['D1_ERROR: UNIQUE constraint failed: members.fixture_handle: SQLITE_CONSTRAINT', { category: 'public_d1_other', d1Code: 'SQLITE_CONSTRAINT' }],
+      ['D1_ERROR: fixture_reason: SQLITE_FIXTURE (7999)', { category: 'public_d1_other', d1Code: 'D1_ERROR' }],
+      ['fixture_app_bug SQLITE_ERROR (7429)', { category: 'public_other' }],
+    ] as const) {
+      log.mockClear();
+      const ctx = createExecutionContext();
+      const db = failQuery('FROM moderation_clock', new Error(message, { cause: new Error('SELECT fixture_sql') }));
+      const response = await worker.fetch(new Request('https://c.test/v1/tags'), { ...env, DB: db }, ctx);
+      await waitOnExecutionContext(ctx);
+      expect(response.status).toBe(500);
+      expect(await response.json()).toEqual({ error: 'internal error' });
+      expect(log.mock.calls).toEqual([['unhandled_error', entry]]);
+      expect(JSON.stringify(log.mock.calls)).not.toContain('fixture');
+    }
+  } finally {
+    log.mockRestore();
+  }
+});
+
 it.each([
   ['D1_ERROR: database admission failed (7429)', 'd1_overloaded'],
   ['D1_ERROR: operation timed out', 'd1_timeout'],
+  ['D1_ERROR: no such column: private_sql: SQLITE_ERROR', 'd1_other'],
   ['Upstream timed out', 'other'],
 ])('records a bounded route and reason on failure without leaking inputs (%s)', async (message, reason) => {
   await resetDb();
@@ -51,7 +76,7 @@ it.each([
   }), { ...env, DB: db, HOSTING_SERVICE_KEY: 'fixture-key', ANALYTICS_ENABLED: 'true',
     EVENTS: {writeDataPoint: point => points.push(point!)} }, ctx);
   await waitOnExecutionContext(ctx);
-  expect(response.status).toBe(reason === 'other' ? 500 : 503);
+  expect(response.status).toBe(reason === 'other' || reason === 'd1_other' ? 500 : 503);
   expect(points[0].blobs?.[2]).toBe(route);
   expect(points[0].blobs?.[13]).toBe(reason === 'other' ? '' : reason);
   const metrics = await opsMetrics(env.DB);

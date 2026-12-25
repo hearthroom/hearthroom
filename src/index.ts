@@ -160,7 +160,7 @@ import {scheduledFailureKind} from './scheduled-failure';
 import {reconcileUnfencedPublications,releaseEventCards,runWorkReconciliation,WORK_RECONCILE_CRON} from './work-reconcile';
 import {workPolicyGateway} from "./work-policy";
 import {AGGREGATE_RESPONSE_TTL_SECONDS,filterPublicRows,currentCardAccess,unlistedCardRow,proveCachedPublicAggregates,proveScheduledPublicCatalog,type VisibilityReadSurface} from './work-read';
-import { d1ReadFailure, d1RejectedInQueue, aggregateProofFailure, AggregateProofExpired, AggregateProofRevisionChanged, publicReadFailureDetail, VisibilityProviderUnavailable } from './work-read-failures';
+import { d1FailureCode, d1ReadFailure, d1TransientFailure, d1RejectedInQueue, aggregateProofFailure, AggregateProofExpired, AggregateProofRevisionChanged, publicReadFailureDetail, VisibilityProviderUnavailable } from './work-read-failures';
 import { cardAuthorMemberSql, providerOf, requestIdentity, reviewerRole, isHumanReviewer, isReviewAgent, memberByHandle, memberNsfw, memberProfile, missingMemberStatements, requireMember, requireReviewer, resolveMember, updateMemberNsfw, viewerAllowsNsfw, memberHiddenTags, updateMemberHiddenTags } from "./members";
 import { followList, ownFollowVisibility, parseFollowVisibility, publicFollowStats, updateFollowVisibility } from "./follow-visibility";
 import { configuredProviders, hasChat, parseProvider, requireConfigured, DEFAULT_PROVIDER, PROVIDER_NAMES, type ProviderId, reviewEnabled, responseProvider } from "./providers";
@@ -230,11 +230,8 @@ import { isPromoPurchasePath, promoRedirect } from './promo-links';
 import { qaContextRoutes, verifyQAContext, excludeQABrowser, isQABrowser } from './qa-browser-context';
 
 function failureReason(...errors: unknown[]) {
-  for (const error of errors) {
-    const reason = d1ReadFailure(error);
-    if (reason !== "d1_other") return reason;
-  }
-  return "other" as const;
+  const reasons = errors.map(error => d1ReadFailure(error)).filter(reason => reason !== null);
+  return reasons.find(reason => reason !== "d1_other") ?? reasons.at(0) ?? "other";
 }
 
 const app = new Hono<{ Bindings: Env; Variables: { ev: Pending; summaryFailure?: ReturnType<typeof failureReason> } }>();
@@ -504,7 +501,8 @@ app.onError(async (err, c) => {
     return c.json({ error: err.message, ...err.extra, ...(err.detail ? {detail:err.detail} : {}) }, err.status);
   }
   if (ev) ev.outcome = "internal";
-  console.error("unhandled_error", { category: publicReadFailureDetail(err) });
+  const d1Code = d1FailureCode(err);
+  console.error("unhandled_error", { category: publicReadFailureDetail(err), ...(d1Code ? { d1Code } : {}) });
   const shell = await siteErrorShell(c.req.raw, c.req.path, c.env);
   if (shell) {
     if (ev) {
@@ -517,7 +515,7 @@ app.onError(async (err, c) => {
   // 讀取任何暫時性失敗都可重試；寫入只有 D1 明說「排隊被拒」（丟錯的那一句沒跑）才標成可重試，其他 7429、逾時與重置都可能已落庫。
   // 同一個請求裡先前的語句可能已經寫入，所以這只是告訴呼叫端「可以稍後再試」，冪等與否仍由各路由自己保證。
   const readOnly = c.req.method === "GET" || c.req.method === "HEAD";
-  if (readOnly ? d1ReadFailure(err) !== "d1_other" : d1RejectedInQueue(err)) {
+  if (readOnly ? d1TransientFailure(err) : d1RejectedInQueue(err)) {
     if (ev) ev.outcome = "unavailable";
     return c.json({ error: "temporarily_unavailable" }, 503, { "Cache-Control": "private, no-store", "Retry-After": "2" });
   }
@@ -1616,8 +1614,8 @@ app.get("/v1/cards/:id", async c => {
   try {
     return await cardDetail(c, c.req.param("id"), c.req.query("view") !== "0");
   } catch (error) {
-    const d1Failure = d1ReadFailure(error);
-    if (d1Failure !== "d1_other") {
+    const d1Failure = d1TransientFailure(error);
+    if (d1Failure) {
       c.set("summaryFailure", d1Failure);
       note(c, { outcome: "unavailable", detail: d1Failure });
       return c.json({ error: "temporarily_unavailable" }, 503, { "Cache-Control": "private, no-store", "Retry-After": "2" });
@@ -2138,8 +2136,8 @@ app.get('/v1/cards/:roleId/platforms',async(c)=>{
  if(!platforms.length&&lookupUnavailable)throw new HttpError(503,'play_platforms_unavailable');
  return c.json({platforms},200,{'Cache-Control':'no-store'});
  } catch (error) {
-  const d1Failure = d1ReadFailure(error);
-  if (d1Failure !== "d1_other") {
+  const d1Failure = d1TransientFailure(error);
+  if (d1Failure) {
    c.set("summaryFailure", d1Failure);
    note(c, { outcome: "unavailable", detail: d1Failure });
    return c.json({ error: "play_platforms_unavailable" }, 503, { "Cache-Control": "private, no-store", "Retry-After": "2" });

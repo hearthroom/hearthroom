@@ -78,7 +78,9 @@ it.each([
  ['/v1/tags', 'FROM managed_work_access p JOIN cards c', 'D1_ERROR: D1 DB is overloaded. Requests queued for too long.', 'public_d1_overloaded'],
  ['/v1/tags/counts', 'FROM managed_work_access p JOIN cards c', 'D1 DB storage operation exceeded timeout which caused object to be reset.', 'public_d1_timeout'],
  ['/v1/cards', 'FROM moderation_clock', 'D1_ERROR: database admission failed (7429)', 'public_d1_overloaded'],
- ['/v1/tags', 'FROM managed_work_access p JOIN cards c', 'D1_ERROR: SQLITE_CONSTRAINT for fixture 7429', 'public_other'],
+ ['/v1/tags', 'FROM managed_work_access p JOIN cards c', 'D1_ERROR: SQLITE_CONSTRAINT for fixture 7429', 'public_d1_other'],
+ ['/v1/cards', 'FROM moderation_clock', 'D1 DB reset because its code was updated.', 'public_d1_reset'],
+ ['/v1/tags/counts', 'FROM managed_work_access p JOIN cards c', 'D1_ERROR: Network connection lost.', 'public_d1_connection'],
  ['/v1/cards', 'FROM moderation_clock', 'Unclassified fixture timed out', 'public_other'],
 ])('classifies public read 5xx on %s without exposing exception text',async(path,query,message,reason)=>{
  const db=new Proxy(env.DB,{get(target,key){
@@ -92,7 +94,7 @@ it.each([
  }});
  const {vars,captured}=capturePublicReadEvents();
  const response=await request(`https://${reason}.test${path}`,undefined,{},db,vars);
- const status=reason==='public_other'?500:503;
+ const status=reason==='public_other'||reason==='public_d1_other'?500:503;
  expect(response.status).toBe(status);
  expect(await response.json()).toEqual({error:status===500?'internal error':'temporarily_unavailable'});
  expect(captured()).toEqual([[path,status,reason]]);

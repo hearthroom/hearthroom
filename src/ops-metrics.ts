@@ -24,7 +24,7 @@ const METRICS = {
       "/v1/updates", "/v1/announcements", "/v1/me/suki/visit", "/v1/auth/start", "/v1/auth/token",
       "/internal/workshop/default-attach-access", "/internal/cards/restricted", "other",
     ],
-    outcomes: ["d1_overloaded", "d1_timeout", "d1_reset", "d1_connection", "other"],
+    outcomes: ["d1_overloaded", "d1_timeout", "d1_reset", "d1_connection", "d1_other", "other"],
   },
   card_report_requests: {
     name: "hearthroom_card_report_requests_total",

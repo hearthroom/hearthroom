@@ -13,7 +13,7 @@ import {readLocalUpstreamPolicies,WORK_READ_BUDGET} from './work-read';
 import {bumpOp} from './ops-metrics';
 import {needsFirstRegistration} from './quota';
 import {note,type Pending} from './analytics';
-import {d1ReadFailure} from './work-read-failures';
+import {d1TransientFailure,type D1Failure} from './work-read-failures';
 import { DEFAULT_PROVIDER } from './providers';
 
 
@@ -241,7 +241,7 @@ async function ownerVisibilityBatch(env:Env,sources:string[],token:string,allowU
  return out;
 }
 
-export const workSharingRoutes=new Hono<{Bindings:Env;Variables:{ev:Pending;summaryFailure?:'d1_overloaded'|'d1_timeout'|'d1_reset'|'d1_connection'|'other'}}>();
+export const workSharingRoutes=new Hono<{Bindings:Env;Variables:{ev:Pending;summaryFailure?:D1Failure|'other'}}>();
 workSharingRoutes.get('/v1/me/cards/:id/visibility',async c=>{
  c.header('Cache-Control','private, no-store');
  try{
@@ -260,8 +260,8 @@ workSharingRoutes.get('/v1/me/cards/:id/visibility',async c=>{
   `).bind(source,member.id).first() : null;
   return c.json({workVisibility,...(pendingCancellation?{pendingCancellation}:{})});
  }catch(error){
-  const d1Failure=d1ReadFailure(error);
-  if(d1Failure!=='d1_other'){
+  const d1Failure=d1TransientFailure(error);
+  if(d1Failure){
    c.set('summaryFailure',d1Failure);
    note(c,{outcome:'unavailable',detail:`visibility_${d1Failure}`});
    return c.json({error:'temporarily_unavailable'},503,{'Cache-Control':'private, no-store','Retry-After':'2'});

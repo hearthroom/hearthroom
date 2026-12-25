@@ -11,7 +11,7 @@ import { assertReviewerCardVisible } from "./reviewer-card-visibility";
 import { assertNormalMember } from "./test-accounts";
 import { type Env, HttpError } from "./types";
 import { managedWork, type WorkAccess, workPolicyGateway } from "./work-policy";
-import { d1ReadFailure } from "./work-read-failures";
+import { d1TransientFailure, type D1Failure } from "./work-read-failures";
 import { ownerCardSource } from "./work-sharing";
 import { cancelManagedPendingSubmission, findManagedCancelOperation } from "./work-sharing-commands";
 
@@ -266,7 +266,7 @@ function parseOperationId(raw: unknown): { operationId: string; explicit: boolea
 
 export const reviewWithdrawRoutes = new Hono<{
   Bindings: Env;
-  Variables: { ev: Pending; summaryFailure?: "d1_overloaded" | "d1_timeout" | "d1_reset" | "d1_connection" | "other" };
+  Variables: { ev: Pending; summaryFailure?: D1Failure | "other" };
 }>();
 
 reviewWithdrawRoutes.post("/v1/me/cards/:id/submissions/withdraw", bodyLimit({ maxSize: 2048 }), async (c) => {
@@ -426,8 +426,8 @@ reviewWithdrawRoutes.post("/v1/me/cards/:id/submissions/withdraw", bodyLimit({ m
       access,
     });
   } catch (error) {
-    const d1Failure = d1ReadFailure(error);
-    if (d1Failure !== "d1_other") {
+    const d1Failure = d1TransientFailure(error);
+    if (d1Failure) {
       c.set("summaryFailure", d1Failure);
       note(c, { outcome: "unavailable", detail: `review_withdraw_${d1Failure}` });
       await bumpOp(c.env.DB, "review_withdraw", "withdraw", "error");

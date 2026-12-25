@@ -1035,7 +1035,7 @@ it.each([
  ['latest submission', 'FROM review_submissions s LEFT JOIN hosting_versions v', 'D1_ERROR: D1 DB is overloaded. Requests queued for too long.', 503, 'd1_overloaded'],
  ['queued seal', 'FROM hosting_seal_jobs j', 'D1_ERROR: D1 DB is overloaded. Too many requests queued.', 503, 'd1_overloaded'],
  ['transient timeout', 'FROM hosting_seal_jobs j', 'D1_ERROR: operation timed out', 503, 'd1_timeout'],
- ['unexpected SQL error', 'FROM hosting_seal_jobs j', 'D1_ERROR: no such table: fixture', 500, 'other'],
+ ['unexpected SQL error', 'FROM hosting_seal_jobs j', 'D1_ERROR: no such table: fixture', 500, 'd1_other'],
 ] as const)('classifies D1 failure on review status %s read (%s)',async(_kind,query,failure,status,reason)=>{
  const {source}=await fixture();
  const reject=vi.fn(async()=>{throw new Error(failure);});
@@ -1079,9 +1079,9 @@ it.each([
 it.each([
  ['/v1/cards/:id', 'D1_ERROR: D1 DB is overloaded. Requests queued for too long.', 503, 'temporarily_unavailable', 'd1_overloaded'],
  ['/v1/cards/:id', 'D1_ERROR: operation timed out', 503, 'temporarily_unavailable', 'd1_timeout'],
- ['/v1/cards/:id', 'D1_ERROR: no such table: fixture', 500, 'internal error', 'other'],
+ ['/v1/cards/:id', 'D1_ERROR: no such table: fixture', 500, 'internal error', 'd1_other'],
  ['/v1/cards/:roleId/platforms', 'D1_ERROR: database admission failed (7429)', 503, 'play_platforms_unavailable', 'd1_overloaded'],
- ['/v1/cards/:roleId/platforms', 'D1_ERROR: no such table: fixture', 500, 'internal error', 'other'],
+ ['/v1/cards/:roleId/platforms', 'D1_ERROR: no such table: fixture', 500, 'internal error', 'd1_other'],
 ] as const)('classifies D1 failure on %s (%s -> %d)',async(route,failure,status,errorCode,reason)=>{
  const {card}=await fixture();
  const path=route.replace(':id',String(card.id)).replace(':roleId',String(card.id));
@@ -1115,7 +1115,7 @@ it.each([
  expect(res.headers.get('Cache-Control')).toContain('no-store');
  expect(reject).toHaveBeenCalledTimes(1);
  expect(events.map(point=>[point.blobs?.[2],point.doubles?.[3],point.blobs?.[11],point.blobs?.[13]]))
-  .toEqual([[route,status,transient?'unavailable':'internal',transient?reason:'']]);
+  .toEqual([[route,status,transient?'unavailable':'internal',reason]]);
  const metrics=await opsMetrics(env.DB);
  expect(metrics).toContain(`hearthroom_route_5xx_total{route="${route}",outcome="${reason}"} 1\n`);
 });

@@ -7,11 +7,11 @@ import {parseReviewReasons} from '../shared/review-reasons';
 import {FLIP_HIDDEN} from './review';
 import {type Env,HttpError} from './types';
 import { DEFAULT_PROVIDER } from './providers';
-import {d1ReadFailure} from './work-read-failures';
+import {d1TransientFailure,type D1Failure} from './work-read-failures';
 
 
 /** Author metadata only. Never select a review snapshot, stamp, claim or private document. */
-export const reviewStatusRoutes=new Hono<{Bindings:Env;Variables:{ev:Pending;summaryFailure?:'d1_overloaded'|'d1_timeout'|'d1_reset'|'d1_connection'|'other'}}>();
+export const reviewStatusRoutes=new Hono<{Bindings:Env;Variables:{ev:Pending;summaryFailure?:D1Failure|'other'}}>();
 reviewStatusRoutes.get('/v1/me/cards/:id/review-status',async c=>{
  c.header('Cache-Control','private, no-store');
  try{
@@ -56,8 +56,8 @@ reviewStatusRoutes.get('/v1/me/cards/:id/review-status',async c=>{
   const {rejectionCodes,...rest}=effectiveLatest??{} as Record<string,unknown>;
   return c.json({publicVersionId:publicVersionId??null,latestSubmission:effectiveLatest?{...rest,rejectionReasonCodes:parseReviewReasons(rejectionCodes as string|null),silentUpdate:effectiveLatest.silentUpdate===null?null:effectiveLatest.silentUpdate===1}:null});
  }catch(error){
-  const d1Failure=d1ReadFailure(error);
-  if(d1Failure!=='d1_other'){
+  const d1Failure=d1TransientFailure(error);
+  if(d1Failure){
    c.set('summaryFailure',d1Failure);
    note(c,{outcome:'unavailable',detail:`review_status_${d1Failure}`});
    await bumpOp(c.env.DB,'review_status','read','unavailable');

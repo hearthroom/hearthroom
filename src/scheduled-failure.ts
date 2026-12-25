@@ -8,7 +8,5 @@ export function scheduledFailureKind(error:unknown){
   if(cause.name==='TimeoutError'||cause.name==='AbortError')return 'timeout';
  }
  if(error instanceof HttpError)return error.status===409?'conflict':error.status<500?'denied':'unavailable';
- const d1=d1ReadFailure(error);
- if(d1!=='d1_other'||(error instanceof Error&&/^D1[ _]/i.test(error.message)))return d1;
- return 'other';
+ return d1ReadFailure(error)??'other';
 }
