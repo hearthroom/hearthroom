@@ -34,14 +34,14 @@ export default {
     const url = new URL(request.url);
     if (url.pathname === "/dev/stats") return Response.json(counters.get(env.ROOMS.idFromName(url.searchParams.get("code") ?? "").toString()) ?? blank());
     if (url.pathname !== "/dev/enter" && url.pathname !== "/dev/next") return rooms.fetch(request as never, env);
-    const body = await request.json<{ account: string; name: string; version?: string; create?: unknown; code?: string; spectator?: boolean; resume?: number; mutes?: string[]; options?: unknown }>();
+    const body = await request.json<{ account: string; accountNumId?: number; name: string; version?: string; create?: unknown; code?: string; spectator?: boolean; resume?: number; mutes?: string[]; options?: unknown }>();
     if (url.pathname === "/dev/next") {
       const made = await env.ROOMS.get(env.ROOMS.idFromName(body.code ?? "")).next({ accountKey: body.account, name: body.name, avatarUrl: "", mutes: body.mutes }, body.options ?? null, { code: newRoomCode(), version: body.version ?? "1" });
       return Response.json(made, { status: made.ok ? 200 : 409 });
     }
     const code = body.create ? newRoomCode() : body.code ?? "";
     const enter: EnterRequest = body.create ? { create: body.create } : { join: { spectator: !!body.spectator, resume: body.resume } };
-    const result = await env.ROOMS.get(env.ROOMS.idFromName(code)).enter(code, body.version ?? "1", { accountKey: body.account, name: body.name, avatarUrl: "", mutes: body.mutes }, enter);
+    const result = await env.ROOMS.get(env.ROOMS.idFromName(code)).enter(code, body.version ?? "1", { accountKey: body.account, name: body.name, avatarUrl: "", mutes: body.mutes, accountNumId: body.accountNumId }, enter);
     return Response.json(result.ok ? { code, ticket: result.ticket, page: result.page, url: `${url.origin.replace(/^http/, "ws")}/r/${code}` } : result, { status: result.ok ? 200 : 409 });
   },
 } satisfies ExportedHandler<Env>;

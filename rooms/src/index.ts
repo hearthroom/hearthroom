@@ -1,10 +1,28 @@
-/** 房間服務的公開入口只有一個：帶一次性入場券的 WebSocket。其他一律 404。 */
+/** 房間服務的公開入口只有兩個：帶一次性入場券的 WebSocket，與計費伺服器簽過章的 POST /billing。其他一律 404。 */
+import { checkBody, record, SIGNATURE } from "./billing";
 import { ticketOf, type Env } from "./room";
 import { checkTicket } from "./ticket";
 export { Room } from "./room";
 
+/** 一份結果最多 256 KB，寫成 JSON 後最多變成六倍。 */
+const BILLING_MAX = 2 * 1024 * 1024;
+/** 驗過簽章才看內容、才叫醒房間。 */
+async function billing(request: Request, env: Env): Promise<Response> {
+  if (Number(request.headers.get("Content-Length") ?? 0) > BILLING_MAX) return new Response(null, { status: 413 });
+  const raw = await request.text();
+  if (!(await checkBody(env.BILLING_INBOUND_SECRETS, request.headers.get(SIGNATURE), raw, Date.now()))) return new Response(null, { status: 401 });
+  let body: unknown = null;
+  try { body = JSON.parse(raw); } catch { /* 看不懂 */ }
+  if (!record(body) || typeof body.roomId !== "string") return new Response(null, { status: 400 });
+  let id: DurableObjectId;
+  try { id = env.ROOMS.idFromString(body.roomId); } catch { return new Response(null, { status: 400 }); }
+  const answer = await env.ROOMS.get(id).billing(body);
+  return answer ? Response.json(answer) : new Response(null, { status: 400 });
+}
+
 export default {
   async fetch(request, env) {
+    if (request.method === "POST" && env.BILLING_INBOUND_SECRETS && new URL(request.url).pathname === "/billing") return billing(request, env);
     const code = /^\/r\/([A-HJ-NP-Z2-9]{10})$/.exec(new URL(request.url).pathname)?.[1];
     const ticket = ticketOf(request);
     if (!code || !ticket || !(await checkTicket(env.ROOM_TICKET_SECRET, code, ticket, Date.now()))) return new Response(null, { status: 404 });

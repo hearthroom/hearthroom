@@ -9,6 +9,8 @@ import { ROOM_FRAME_MAX, roomCreateArgs, roomError, type ClientFrame, type Serve
 import { RoomEngine, roomAccountOf, roomEvidence, type RoomEvidenceResult, type RoomEntry, type StoredMessage, type RoomOutput, type RoomPerson, type RoomPreview, type RoomMembership, type RoomSnapshot, type RoomTrace, type RoomWrite } from "../../stage/src/common/room-engine";
 import type { RoomTextRulesSnapshot } from "../../stage/src/common/room-text";
 import { ROOM_CLOSE, ROOM_PROTOCOL, type ResumeFrame } from "../../stage/src/common/room-socket";
+import type { RoomAiOrder } from "../../stage/src/common/room-ai-rules";
+import { callAnswer, callBody, fundingOf, isNotOpened, isStale, noticeOf, signBody, SIGNATURE, wireRoster, type BillingReply, type WireRoster } from "./billing";
 import { createRoomTelemetryReporter, type RoomMarkEvent, type RoomTelemetryReporter, type SiteTelemetryBinding } from "./room-telemetry";
 import { signTicket } from "./ticket";
 
@@ -24,7 +26,15 @@ export interface Env {
   ROOM_DIALS?: RateLimit;
   /** 主站收告警用的計數；沒綁就不送。 */
   SITE_TELEMETRY?: SiteTelemetryBinding;
+  /** 計費伺服器的 …/open/v1/hosting/rooms；與下一個都設了才會送。沒設就沒有房間共同 AI。 */
+  BILLING_URL?: string;
+  /** 簽我們送出去的。 */
+  BILLING_SECRET?: string;
+  /** 驗對方送來的；逗號隔開，換密鑰時新舊並存。沒設就不收。 */
+  BILLING_INBOUND_SECRETS?: string;
 }
+/** accountNumId：付費用的帳號編號，只在伺服器之間用；引擎不經手，不會出現在給頁面的任何東西裡。 */
+export type Entrant = RoomPerson & { accountNumId?: number };
 /** text：網站目前的文字規則。 */
 export type EnterRequest = { text?: RoomTextRulesSnapshot | null } & ({ /** 卡片給的原樣，這裡自己驗。 */ create: unknown; /** 先前幾間移出過的帳號鍵；從上一間開過來的才有。 */ barred?: string[]; /** 從哪一間開過來的（房間編號）。 */ from?: string } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } });
 export type EnterResult = { ok: true; ticket: string; page: number } | { ok: false; code: string; data?: Record<string, unknown> };
@@ -32,6 +42,11 @@ export type EnterResult = { ok: true; ticket: string; page: number } | { ok: fal
 export type NextResult = { ok: true; code: string | null } | { ok: false; code: string; data?: Record<string, unknown> };
 /** renewed：頁面說過收到新的續連憑證了。since：在那之前就先要的整間內容，從哪一則接著補；沒要過就沒有。 */
 type Attachment = { conn: string; member: string; ready: boolean; at: number; renewed: boolean; since?: number };
+
+/** 計費伺服器多久沒回就當沒送到。 */
+const BILLING_MS = 15_000;
+/** 名單沒送成，隔多久再送；一直失敗就越隔越久。第一個數字也是「送到一半房間重啟」時多久後補送。 */
+const ROSTER_RETRY_MS = [30_000, 60_000, 120_000, 300_000];
 
 /** 入場券多久內要用掉。 */
 const TICKET_MS = 30_000;
@@ -66,6 +81,8 @@ export class Room extends DurableObject<Env> {
   private stale = false;
   /** 上一次有人送東西的時間。休眠過就忘了，剛好等於「沒人動作」。 */
   private activeAt = 0;
+  /** 成員代號 → 付費用的帳號編號。 */
+  private accounts = new Map<string, number>();
 
   private readonly telemetry: RoomTelemetryReporter;
   constructor(ctx: DurableObjectState, env: Env) {
@@ -90,20 +107,33 @@ export class Room extends DurableObject<Env> {
     this.exec("CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID");
     this.exec("CREATE TABLE IF NOT EXISTS log (seq INTEGER PRIMARY KEY, json TEXT NOT NULL)");
     this.exec("CREATE TABLE IF NOT EXISTS tickets (ticket TEXT PRIMARY KEY, member TEXT NOT NULL, page INTEGER NOT NULL, expires INTEGER NOT NULL, conn TEXT) WITHOUT ROWID");
+    this.aiTables();
     this.exec("CREATE TABLE IF NOT EXISTS faults (member TEXT PRIMARY KEY, count INTEGER NOT NULL, at INTEGER NOT NULL) WITHOUT ROWID");
+  }
+
+  /** calls：AI 的呼叫紀錄；accounts：帳號編號；roster：還沒送成的那一份名單，只留最新的。 */
+  private aiTables() {
+    this.exec("CREATE TABLE IF NOT EXISTS calls (id TEXT PRIMARY KEY, json TEXT NOT NULL) WITHOUT ROWID");
+    this.exec("CREATE TABLE IF NOT EXISTS accounts (member TEXT PRIMARY KEY, num INTEGER NOT NULL) WITHOUT ROWID");
+    this.exec("CREATE TABLE IF NOT EXISTS roster (id INTEGER PRIMARY KEY CHECK (id = 1), json TEXT NOT NULL, tries INTEGER NOT NULL, due INTEGER NOT NULL)");
   }
 
   /** 從存下來的內容重建。沒有資料表＝從沒開過，或已經結束刪除；不為了讀而建表，亂猜邀請碼不會留下東西。 */
   private load() {
-    if (!this.exec("SELECT 1 FROM sqlite_master WHERE name = 'meta'").length) return;
+    if (!this.has("meta")) return;
     const meta = this.exec<{ json: string }>("SELECT json FROM meta")[0];
     if (!meta) return;
+    // 有房間共同 AI 之前就開著的房間
+    if (!this.has("roster")) this.aiTables();
+    this.accounts = new Map(this.exec<{ member: string; num: number }>("SELECT member, num FROM accounts").map((r) => [r.member, r.num]));
     const rows = <T>(query: string) => this.exec<{ json: string }>(query).map((r) => JSON.parse(r.json) as T);
-    const snapshot = { meta: JSON.parse(meta.json), members: rows("SELECT json FROM members"), entries: rows("SELECT json FROM entries"), log: rows("SELECT json FROM log ORDER BY seq") } as RoomSnapshot;
+    const snapshot = { meta: JSON.parse(meta.json), members: rows("SELECT json FROM members"), entries: rows("SELECT json FROM entries"), log: rows("SELECT json FROM log ORDER BY seq"), calls: rows("SELECT json FROM calls") } as RoomSnapshot;
     this.engine = new RoomEngine(snapshot, id, newRoomCode);
     this.engine.restore(this.sockets().map(([, a]) => ({ id: a.conn, member: a.member, ready: a.ready })));
     this.stale = true;
   }
+
+  private has(table: string): boolean { return this.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", table).length > 0; }
 
   /** 上一間要把人帶過來之前先問：還在嗎、他進得來嗎。 */
   async entry(accountKey: string, spectator: boolean): Promise<RoomEntry> { return this.engine?.entry(accountKey, spectator) ?? "gone"; }
@@ -114,7 +144,7 @@ export class Room extends DurableObject<Env> {
     return roomError("ROOM_UNAVAILABLE", undefined, found ? { next: trace.next } : undefined);
   }
   private trace(): RoomTrace | null {
-    if (!this.exec("SELECT 1 FROM sqlite_master WHERE name = 'trace'").length) return null;
+    if (!this.has("trace")) return null;
     const row = this.exec<{ json: string }>("SELECT json FROM trace")[0];
     return row ? JSON.parse(row.json) as RoomTrace : null;
   }
@@ -132,12 +162,12 @@ export class Room extends DurableObject<Env> {
   }
 
   /** 主站驗過身分、卡片與地區之後才叫。回一次性的入場券，憑它開連線。 */
-  async enter(code: string, version: string, person: RoomPerson, request: EnterRequest): Promise<EnterResult> {
+  async enter(code: string, version: string, person: Entrant, request: EnterRequest): Promise<EnterResult> {
     const result = await this.admit(code, version, person, request);
     this.mark("enter", result.ok ? "create" in request ? "created" : request.join.resume !== undefined ? "returned" : "joined" : result.code);
     return result;
   }
-  private async admit(code: string, version: string, person: RoomPerson, request: EnterRequest): Promise<EnterResult> {
+  private async admit(code: string, version: string, person: Entrant, request: EnterRequest): Promise<EnterResult> {
     if ("create" in request && !this.open) return { ok: false, code: "NOT_SUPPORTED" };
     // 要等的先做完：動到房間狀態之後、存檔之前不能讓別的事件插進來
     const ticket = await signTicket(this.env.ROOM_TICKET_SECRET, code, Date.now() + TICKET_MS);
@@ -164,7 +194,11 @@ export class Room extends DurableObject<Env> {
         catch (e) { if (typeof (e as { code?: unknown }).code !== "string") this.rebuild(); throw e; }
         memberId = admitted.memberId; page = admitted.page; out = admitted.out;
       }
+      const { accountNumId: num } = person;
+      const paying = Number.isSafeInteger(num) && this.accounts.get(memberId) !== num;
+      if (paying) this.accounts.set(memberId, num!);
       await this.apply(out, () => {
+        if (paying) this.exec("INSERT INTO accounts (member, num) VALUES (?, ?) ON CONFLICT (member) DO UPDATE SET num = excluded.num", memberId, num!);
         this.exec("DELETE FROM tickets WHERE expires < ?1 OR (member = ?2 AND conn IS NOT NULL AND page < ?3)", now, memberId, page);
         this.exec("INSERT INTO tickets (ticket, member, page, expires) VALUES (?, ?, ?, ?)", ticket, memberId, page, now + TICKET_MS);
       });
@@ -252,6 +286,130 @@ export class Room extends DurableObject<Env> {
     await this.wake();
     if (this.engine) await this.apply(act(this.engine, Date.now()));
     return !!this.engine;
+  }
+
+  // ── 房間共同 AI：跟計費伺服器往來 ──
+
+  private get billed() { return !!(this.env.BILLING_URL && this.env.BILLING_SECRET); }
+  /** 主站開局要附的名單；這間房不在、或這裡沒接計費伺服器是 null。 */
+  async aiRoster(): Promise<WireRoster | null> {
+    await this.wake();
+    if (!this.engine || !this.billed) return null;
+    const { roster, out } = this.engine.aiRoster(Date.now());
+    await this.apply(out);
+    return wireRoster(this.ctx.id.toString(), roster, this.accounts);
+  }
+  /** 主站開局成功後，把計費伺服器的回應原樣交過來。 */
+  async aiOpened(reply: Record<string, unknown>): Promise<boolean> { return this.funded(reply); }
+  private async funded(body: Record<string, unknown>): Promise<boolean> {
+    const funding = fundingOf(body);
+    await this.wake();
+    if (!funding || !this.engine) return false;
+    await this.apply(this.engine.aiFunding(funding, Date.now()));
+    return true;
+  }
+  /** 計費伺服器送來的，簽章已經在門口驗過。存好才回；欄位不對是 null。 */
+  async billing(body: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+    const notice = noticeOf(body);
+    if (!notice) return null;
+    // 以後新增的種類，還沒跟上之前先收下
+    if (notice === "unknown") return {};
+    await this.wake();
+    const { engine } = this;
+    if (!engine) return notice.action === "hold" ? { held: false } : notice.action === "result" ? { ended: true } : {};
+    const now = Date.now();
+    switch (notice.action) {
+      case "funding": await this.apply(engine.aiFunding(notice.funding, now)); return {};
+      case "hold": { const { held, out } = engine.aiHold(notice.callId, now); await this.apply(out); return { held }; }
+      case "release": await this.apply(engine.aiRelease(notice.callId, now)); return {};
+      case "result": await this.apply(engine.aiResult(notice.report, now)); this.mark("ai", `result_${["complete", "interrupted", "stopped"].includes(notice.report.status) ? notice.report.status : "failed"}`); return { stored: true };
+    }
+  }
+
+  /** 引擎要送的：名單只留最後一份，其他照順序。 */
+  private outgoing(out: RoomOutput) {
+    const orders: Array<Exclude<RoomAiOrder, { act: "members" }>> = [];
+    let roster: WireRoster | null = null;
+    if (this.billed) for (const order of out.ai ?? []) if (order.act === "members") roster = wireRoster(this.ctx.id.toString(), order.roster, this.accounts); else orders.push(order);
+    return { orders, roster };
+  }
+  /** 不等結果，房間照常處理其他事；自己接住所有錯誤。 */
+  protected background(work: Promise<void>): void {
+    this.ctx.waitUntil(work.catch((e: unknown) => { this.mark("roster", "error"); console.error(JSON.stringify({ event: "room_billing_failed", error: e instanceof Error ? e.name : typeof e })); }));
+  }
+  protected post(url: string, init: RequestInit): Promise<Response> { return fetch(url, init); }
+  private async ask(path: "members" | "call" | "stop", body: object): Promise<BillingReply> {
+    const raw = JSON.stringify({ action: path, ...body });
+    try {
+      const response = await this.post(`${this.env.BILLING_URL!.replace(/\/$/, "")}/${path}`, { method: "POST", headers: { "Content-Type": "application/json", [SIGNATURE]: await signBody(this.env.BILLING_SECRET!, raw, Date.now()) }, body: raw, signal: AbortSignal.timeout(BILLING_MS) });
+      const answer: unknown = await response.json().catch(() => null);
+      return { status: response.status, body: answer && typeof answer === "object" ? answer as Record<string, unknown> : {} };
+    } catch { return { status: 0, body: {} }; }
+  }
+  /** 附名單的請求：名單太舊就換新的版次再送一次。房間結束了是 null。 */
+  private async withRoster(path: "call" | "stop", order: Exclude<RoomAiOrder, { act: "members" }>, body: (roster: WireRoster) => object): Promise<BillingReply | null> {
+    let { roster } = order;
+    for (let again = false; ; again = true) {
+      if (!this.engine) return null;
+      const reply = await this.ask(path, body(wireRoster(this.ctx.id.toString(), roster, this.accounts)));
+      if (again || !isStale(reply)) return reply;
+      this.mark("roster", "stale");
+      await this.wake();
+      if (!this.engine) return null;
+      const fresh = this.engine.aiRoster(Date.now());
+      await this.apply(fresh.out);
+      ({ roster } = fresh);
+    }
+  }
+  private async callAi(order: Extract<RoomAiOrder, { act: "call" }>): Promise<void> {
+    const reply = await this.withRoster("call", order, (roster) => callBody(order, roster, this.accounts));
+    if (!reply) return;
+    await this.wake();
+    if (!this.engine) return;
+    const now = Date.now();
+    const answer = callAnswer(reply, now);
+    this.mark("ai", answer.ok ? answer.reused ? "reused" : "started" : answer.reason);
+    await this.apply(this.engine.aiAnswered(order, answer, now));
+  }
+  private async stopAi(order: Extract<RoomAiOrder, { act: "stop" }>): Promise<void> {
+    const reply = await this.withRoster("stop", order, (roster) => ({ ...roster, callId: order.callId }));
+    if (!reply) return;
+    this.mark("ai", reply.status === 200 ? "stop" : "stop_failed");
+    if (reply.status === 200) await this.funded(reply.body);
+  }
+
+  private pendingRoster() { return this.has("roster") ? this.exec<{ json: string; tries: number; due: number }>("SELECT json, tries, due FROM roster")[0] ?? null : null; }
+  /** 送目前這一份名單。沒送成就留著，由鬧鐘再送；等的時候有更新的一份，舊的就不管了。 */
+  private async report(): Promise<void> {
+    const row = this.pendingRoster();
+    if (!row) return;
+    const reply = await this.ask("members", JSON.parse(row.json) as WireRoster);
+    await this.wake();
+    if (this.pendingRoster()?.json !== row.json) return;
+    const stale = isStale(reply);
+    // 送到了、沒開 AI、或格式不對：都不用再送
+    if (reply.status === 200 || isNotOpened(reply) || reply.status === 400) {
+      this.exec(this.engine ? "DELETE FROM roster" : "DROP TABLE roster");
+      // 房間結束後只為了這一份才留著的，送到就全刪
+      const trace = this.engine ? null : this.trace();
+      if (trace && !trace.next && !this.exec("SELECT 1 FROM log LIMIT 1").length) await this.ctx.storage.deleteAll();
+      this.mark("roster", reply.status === 200 ? "ok" : reply.status === 400 ? "invalid" : "not_opened");
+      if (reply.status === 200 && this.engine) await this.funded(reply.body);
+      return;
+    }
+    this.mark("roster", stale ? "stale" : "failed");
+    let { json } = row;
+    if (stale) {
+      const fresh = this.engine?.aiRoster(Date.now());
+      if (fresh) await this.apply(fresh.out);
+      if (!this.has("roster")) return;
+      const old = JSON.parse(json) as WireRoster;
+      json = JSON.stringify(fresh ? wireRoster(old.roomId, fresh.roster, this.accounts) : { ...old, revision: old.revision + 1 });
+    }
+    const due = Date.now() + ROSTER_RETRY_MS[Math.min(row.tries, ROSTER_RETRY_MS.length - 1)];
+    this.exec("UPDATE roster SET json = ?, tries = tries + 1, due = ?", json, due);
+    const current = await this.alarmTime();
+    if (current === null || current > due) await this.setAlarm(due);
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -372,7 +530,10 @@ export class Room extends DurableObject<Env> {
     const now = Date.now();
     if (!this.engine) {
       const until = this.trace()?.until ?? 0;
-      if (until <= now) await this.ctx.storage.deleteAll(); else await this.setAlarm(until);
+      const roster = this.pendingRoster();
+      if (until <= now) { if (roster) this.mark("roster", "abandoned"); await this.ctx.storage.deleteAll(); return; }
+      if (roster && roster.due <= now) this.background(this.report());
+      await this.setAlarm(roster && roster.due > now ? Math.min(until, roster.due) : until);
       return;
     }
     await this.wake();
@@ -382,6 +543,8 @@ export class Room extends DurableObject<Env> {
       if (now - heard > SILENT_MS[this.engine.isHidden(at.member) ? "hidden" : "visible"]) { ws.close(1001); await this.apply(this.engine.detach(at.conn, now, heard)); }
     }
     await this.apply(this.engine.tick(now));
+    const roster = this.pendingRoster();
+    if (roster && roster.due <= now) this.background(this.report());
   }
   /** 最後一次聽到這條連線；還沒 ping 過的從連上那一刻算。 */
   protected heardAt(ws: WebSocket, at: Attachment): number { return this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? at.at; }
@@ -397,7 +560,8 @@ export class Room extends DurableObject<Env> {
    * 開不成就整件事不算，按的人看到網路錯誤可以再按；多開的空房間會自己過期。
    */
   private async spawn({ code, version, person, options, barred, text }: NonNullable<RoomOutput["spawn"]>): Promise<void> {
-    const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, person, { create: options, barred, from: this.ctx.id.toString(), text }).catch(() => null));
+    const accountNumId = this.accounts.get(this.engine?.memberOf(person.accountKey) ?? "");
+    const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, { ...person, ...(accountNumId === undefined ? {} : { accountNumId }) }, { create: options, barred, from: this.ctx.id.toString(), text }).catch(() => null));
     if (!made?.ok) throw new Unsaved(null, true);
   }
 
@@ -419,7 +583,10 @@ export class Room extends DurableObject<Env> {
     // 跟開下一間一樣：下一間沒移出成就整件事不算，按的人看到網路錯誤可以再按，不會以為移出了
     if (bar && !(await this.ctx.blockConcurrencyWhile(() => this.stub(bar.code).bar(bar.accountKey, bar.by).then(() => true, () => false)))) throw new Unsaved(null, true);
     const destroyed = out.writes.find((w) => w.t === "destroy");
-    if (!destroyed && (out.writes.length || also)) try { this.ctx.storage.transactionSync(() => { for (const w of out.writes) this.write(w); also?.(); }); } catch (e) { throw new Unsaved(e); }
+    // 名單跟造成它的變動一起存：送到一半房間重啟，醒來還會補送。結束時帳號表會刪，所以先換好
+    const { orders, roster } = this.outgoing(out);
+    const keep = () => { if (roster) this.exec("INSERT INTO roster (id, json, tries, due) VALUES (1, ?1, 0, ?2) ON CONFLICT (id) DO UPDATE SET json = ?1, tries = 0, due = ?2", JSON.stringify(roster), Date.now() + ROSTER_RETRY_MS[0]); };
+    if (!destroyed && (out.writes.length || also || roster)) try { this.ctx.storage.transactionSync(() => { for (const w of out.writes) this.write(w); also?.(); keep(); }); } catch (e) { throw new Unsaved(e); }
     if (out.leadPaused) this.mark("lead", "paused");
     if (out.textBlocked) this.mark("text", out.textBlocked);
     const byConn = new Map(this.sockets().map(([ws, a]) => [a.conn, ws]));
@@ -432,23 +599,28 @@ export class Room extends DurableObject<Env> {
     }
     if (destroyed) {
       this.engine = null;
+      this.accounts.clear();
       const { trace } = destroyed;
       // 沒有要留的就一次全刪，鬧鐘也一起；刪的時候執行環境不會放別的事件進來
-      if (!trace.next && !this.exec("SELECT 1 FROM log WHERE json_extract(json, '$.text') IS NOT NULL LIMIT 1").length) { await this.ctx.storage.deleteAll(); return; }
+      if (!trace.next && !roster && !this.exec("SELECT 1 FROM log WHERE json_extract(json, '$.text') IS NOT NULL LIMIT 1").length) { await this.ctx.storage.deleteAll(); return; }
       // 只留說過的文字（檢舉要用）與下一間的入口；卡片資料、憑證與其他的都刪掉
       try { this.ctx.storage.transactionSync(() => {
         this.exec("DELETE FROM log WHERE json_extract(json, '$.text') IS NULL");
-        this.exec("UPDATE log SET json = json_remove(json, '$.data') WHERE json_extract(json, '$.data') IS NOT NULL");
-        for (const table of ["meta", "members", "entries", "tickets", "faults"]) this.exec(`DROP TABLE ${table}`);
+        this.exec("UPDATE log SET json = json_remove(json, '$.data', '$.ai', '$.redo')");
+        for (const table of ["meta", "members", "entries", "tickets", "faults", "calls", "accounts"]) this.exec(`DROP TABLE ${table}`);
         this.exec("CREATE TABLE trace (json TEXT NOT NULL)");
         this.exec("INSERT INTO trace (json) VALUES (?)", JSON.stringify(trace));
+        if (roster) keep(); else this.exec("DROP TABLE roster");
       }); } catch (e) { this.restart(e); }
-      await this.setAlarm(trace.until);
+      await this.setAlarm(roster ? Math.min(trace.until, Date.now() + ROSTER_RETRY_MS[0]) : trace.until);
+      if (roster) this.background(this.report());
       return;
     }
+    for (const order of orders) this.background(order.act === "call" ? this.callAi(order) : this.stopAi(order));
+    if (roster) this.background(this.report());
     if (out.alarmAt === null) return;
     const now = Date.now();
-    const next = this.engine?.connections().length ? Math.min(out.alarmAt, now + (now - this.activeAt < SWEEP_MS.idle ? SWEEP_MS.active : SWEEP_MS.idle)) : out.alarmAt;
+    const next = Math.min(out.alarmAt, this.engine?.connections().length ? now + (now - this.activeAt < SWEEP_MS.idle ? SWEEP_MS.active : SWEEP_MS.idle) : Infinity, roster ? now + ROSTER_RETRY_MS[0] : Infinity);
     const current = await this.alarmTime();
     // 只往前調：設鬧鐘算一次寫入，每則訊息都設會白花錢；早醒一次只是多看一眼
     if (current === null || current > next || current < now) await this.setAlarm(next);
@@ -464,6 +636,8 @@ export class Room extends DurableObject<Env> {
     else if (w.t === "entry") this.exec("INSERT INTO entries (key, json) VALUES (?, ?) ON CONFLICT (key) DO UPDATE SET json = excluded.json", w.entry.key, JSON.stringify(w.entry));
     else if (w.t === "entry.remove") this.exec("DELETE FROM entries WHERE key = ?", w.key);
     else if (w.t === "message") this.exec("INSERT INTO log (seq, json) VALUES (?, ?)", w.message.seq, JSON.stringify(w.message));
+    else if (w.t === "ai") this.exec("INSERT INTO calls (id, json) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET json = excluded.json", w.call.callId, JSON.stringify(w.call));
+    else if (w.t === "ai.remove") this.exec("DELETE FROM calls WHERE id = ?", w.callId);
     else if (w.t === "message.remove") this.exec("DELETE FROM log WHERE seq = ?", w.seq);
   }
 }
