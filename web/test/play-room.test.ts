@@ -1,0 +1,186 @@
+/**
+ * 遊玩頁接聯機房間（lib/play-room）：真的 communityRequest、假的 fetch 與假的連線。
+ * 連線本身在 moonstage 的 room.spec.ts 測；這裡只看主站要什麼、網址記哪一間、面板看到什麼。
+ */
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createPlayRoom, fetchRoomCard, roomCodeOf, type LoadedPage, type PlayRoomPage, type RoomFrame, type RoomRequest, type RoomSink, type RoomSocketDeps } from "../src/lib/play-room";
+
+const CODE = "K7WM2QHX4T", NEXT = "ABCDEFGHJK";
+type Reply = { status?: number; body: unknown };
+let replies: Record<string, Reply> = {};
+let asked: Array<{ path: string; body: any }> = [];
+beforeEach(() => {
+  asked = [];
+  replies = { [`/rooms/extensions?card=7`]: { body: { extensions: [] } }, "/rooms": { body: pass(CODE, "v1") }, [`/rooms/${CODE}/enter`]: { body: pass(CODE, "v1") }, [`/rooms/${NEXT}/enter`]: { body: pass(NEXT, "v1") } };
+  vi.stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input instanceof Request ? input.url : input).replace(/^.*?\/v1/, "");
+    asked.push({ path, body: typeof init?.body === "string" ? JSON.parse(init.body) : undefined });
+    const { status = 200, body } = replies[path] ?? { status: 404, body: { error: "not_found" } };
+    return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+  });
+});
+afterEach(() => { vi.unstubAllGlobals(); });
+
+function pass(code: string, version: string) { return { code, url: `wss://rooms.test/r/${code}`, ticket: "t", page: 1, version, card: "7" }; }
+const info = (code: string) => ({ code, self: "a", host: "a", locked: false, presence: "everyone", leadPaused: false, leadSlipped: [], closingAt: null });
+const sync = (code: string): RoomFrame => ({ t: "sync", now: Date.now() + 5_000, info: info(code), members: [], lead: { id: "a" } }) as unknown as RoomFrame;
+
+/** 跟真的一樣的順序：先要入場券，再離開原本那間（舊的收到結束），才接上新的。 */
+function rig(over: Partial<PlayRoomPage> = {}, loaded: LoadedPage = { workshopHash: "h", assetVersion: 3 }, gate: boolean | null = true) {
+  let deps!: RoomSocketDeps;
+  let now: RoomSink | null = null;
+  const dial = vi.fn(async () => {});
+  const socket = { hidden: vi.fn(), stop: vi.fn(), ask: vi.fn(async () => {}), post: vi.fn(), close: vi.fn(), stalled: vi.fn() };
+  const page = { roleId: "role", number: "7", cardName: "狼人殺", room: null, token: async () => "tok", link: (code: string) => `https://site.test/r/${code}`, mark: vi.fn(), load: vi.fn(), ...over };
+  const panels = { open: vi.fn(() => true), confirmStart: vi.fn(async () => true), showRestricted: vi.fn(), showWithdrawn: vi.fn() };
+  const room = createPlayRoom({ open: () => gate, decided: async () => gate === true });
+  room.enterPage(page);
+  room.setPanels(panels);
+  const port = room.connect((given) => { deps = given; return { ...socket, pending: deps.pending, link: deps.link, panel: deps.panel, next: (options) => deps.next(CODE, options),
+    async open(request, sink, admitted) { await deps.enter(request); await admitted(); now = sink; await dial(); sink.connection("online"); } }; }, "role", () => loaded);
+  const seen: unknown[] = [];
+  const sink = { frame: (f: RoomFrame) => { seen.push(f.t); }, connection: (c: string) => { seen.push(c); } };
+  const open = (request: RoomRequest, admitted = async () => {}) => port!.open(request, sink, admitted);
+  return { room, port, page, panels, socket, dial, seen, open, enter: (request: RoomRequest, resume?: number) => deps.enter(request, resume), tell: (frame: RoomFrame) => now!.frame(frame), line: (c: "online" | "reconnecting" | "replaced") => now!.connection(c) };
+}
+const create: RoomRequest = { create: { capacity: 4 } };
+const join = (code: string | null): RoomRequest => ({ join: { code, spectator: false } });
+
+describe("開房", () => {
+  it("先列出擴充、玩家確認了才開；帶這一頁載的內容，成功後只換網址不重載", async () => {
+    const { room, open, page, panels, tell } = rig();
+    await open(create);
+    expect(asked).toEqual([{ path: "/rooms/extensions?card=7", body: undefined }, { path: "/rooms", body: { card: "7", options: { capacity: 4 }, page: { roleId: "role", workshopHash: "h", assetVersion: 3 } } }]);
+    expect(panels.confirmStart).toHaveBeenCalledWith(24, []);
+    expect([page.mark.mock.calls, page.load.mock.calls.length]).toEqual([[[CODE]], 0]);
+    tell(sync(CODE));
+    expect(room.host.state).toMatchObject({ code: CODE, url: `https://site.test/r/${CODE}`, cardName: "狼人殺", leadId: "a", hasSaves: false });
+    expect(room.host.now() - Date.now()).toBeGreaterThan(4_000);
+    expect(room.contentBase()).toMatch(new RegExp(`^https?://.+/rooms/${CODE}$`));
+  });
+
+  it("玩家按取消：不開房，網址不動", async () => {
+    const { open, page, panels, room } = rig();
+    panels.confirmStart.mockResolvedValue(false);
+    await expect(open(create)).rejects.toMatchObject({ code: "UNAUTHORIZED" });
+    expect([asked.length, page.mark.mock.calls.length, room.contentBase()]).toEqual([1, 0, null]);
+  });
+
+  it("說不準這一頁裝了哪些擴充：整頁載入房間那一版，不往下連", async () => {
+    const { open, page, dial } = rig({}, {});
+    void open(create);
+    await vi.waitFor(() => expect(page.load).toHaveBeenCalledWith(CODE));
+    expect(dial).not.toHaveBeenCalled();
+  });
+
+  it("被限制開房：面板說到什麼時候，卡片只拿到代碼", async () => {
+    replies["/rooms"] = { status: 403, body: { error: "NOT_ALLOWED", until: 123 } };
+    const { open, panels } = rig();
+    await expect(open(create)).rejects.toMatchObject({ code: "NOT_ALLOWED" });
+    await vi.waitFor(() => expect(panels.showRestricted).toHaveBeenCalledWith(123));
+  });
+
+  it("面板載不下來：開房失敗而不是一直等", async () => {
+    const { room, open } = rig();
+    room.setPanels(null);
+    const waiting = open(create);
+    waiting.catch(() => {});
+    await vi.waitFor(() => expect(asked).toHaveLength(1));
+    room.panelsFailed();
+    await expect(waiting).rejects.toMatchObject({ code: "NETWORK" });
+  });
+});
+
+describe("進房與換房", () => {
+  const inRoom = { room: { code: CODE, version: "v1", invited: true } };
+
+  it("從邀請過來：進得去就接上，之後重新整理算回來", async () => {
+    const { port, open, page } = rig(inRoom);
+    expect(port!.pending()).toBe("invite");
+    await open(join(null));
+    expect([port!.pending(), page.mark.mock.calls.length, page.load.mock.calls.length]).toEqual(["rejoin", 0, 0]);
+  });
+
+  it("平常的頁面輸入邀請碼加入：內容不是房間那一版，整頁載入", async () => {
+    const { open, page } = rig();
+    void open(join(CODE));
+    await vi.waitFor(() => expect(page.load).toHaveBeenCalledWith(CODE));
+  });
+
+  it("下一間同一版：舊的那間結束不動網址，直接換到新的；版本不同就整頁載入", async () => {
+    const { room, open, page, tell } = rig(inRoom);
+    await open(join(null)); tell(sync(CODE));
+    await open(join(NEXT), async () => { tell({ t: "end", reason: "left" } as RoomFrame); });
+    expect(page.mark.mock.calls).toEqual([[NEXT]]);
+    tell(sync(NEXT));
+    expect(room.host.state).toMatchObject({ code: NEXT });
+    replies[`/rooms/${CODE}/enter`] = { body: pass(CODE, "v2") };
+    void open(join(CODE));
+    await vi.waitFor(() => expect(page.load).toHaveBeenCalledWith(CODE));
+  });
+
+  it("換房途中，舊的那間重連的回應才回來：網址還是記新的那間", async () => {
+    const { open, enter, page, tell } = rig(inRoom);
+    await open(join(null)); tell(sync(CODE));
+    await open(join(NEXT), async () => { await enter(join(CODE), 1); });
+    expect(page.mark.mock.calls).toEqual([[NEXT]]);
+  });
+
+  it("在等的那間已經沒有了：網址拿掉，照原樣告訴卡片；網路不通的留著可以再試", async () => {
+    const gone = rig(inRoom);
+    replies[`/rooms/${CODE}/enter`] = { status: 503, body: { error: "x" } };
+    await expect(gone.open(join(null))).rejects.toMatchObject({ code: "NETWORK" });
+    expect(gone.port!.pending()).toBe("invite");
+    replies[`/rooms/${CODE}/enter`] = { status: 404, body: { error: "ROOM_UNAVAILABLE" } };
+    await expect(gone.open(join(null))).rejects.toMatchObject({ code: "ROOM_UNAVAILABLE" });
+    expect([gone.page.mark.mock.calls, gone.port!.pending()]).toEqual([[[null]], null]);
+  });
+
+  it("房間結束：網址拿掉、面板收起來；平台收回的才說那一句", async () => {
+    for (const reason of ["ended", "withdrawn"]) {
+      const { room, open, page, panels, tell, seen } = rig(inRoom);
+      await open(join(null)); tell(sync(CODE)); tell({ t: "end", reason });
+      await Promise.resolve();
+      expect([page.mark.mock.calls, room.host.state, room.contentBase(), panels.showWithdrawn.mock.calls.length]).toEqual([[[null]], null, null, reason === "withdrawn" ? 1 : 0]);
+      expect(seen).toEqual(["online", "sync", "end"]);
+    }
+  });
+
+  it("另一個視窗接手：面板收起來，但這一頁還是屬於那間", async () => {
+    const { room, open, port, tell, line } = rig(inRoom);
+    await open(join(null)); tell(sync(CODE)); line("replaced");
+    expect([room.host.state, port!.pending()]).toEqual([null, "rejoin"]);
+  });
+});
+
+describe("什麼時候沒有房間", () => {
+  it("沒開放就不給；還沒問到的先給，用的時候再等答案", async () => {
+    expect(rig({}, {}, false).port).toBe(null);
+    const waiting = rig({}, {}, null);
+    await expect(waiting.open(create)).rejects.toMatchObject({ code: "NOT_SUPPORTED" });
+    expect(asked).toEqual([]);
+  });
+
+  it("別張卡、離開這一頁之後都不給；離開時連線停掉", async () => {
+    const { room, socket } = rig();
+    expect(room.connect(() => { throw new Error("no"); }, "other", () => ({}))).toBe(null);
+    room.leavePage();
+    expect(socket.stop).toHaveBeenCalled();
+    expect(room.connect(() => { throw new Error("no"); }, "role", () => ({}))).toBe(null);
+  });
+
+  it("面板上按的送到房間；頁面切到背景也會說", async () => {
+    const { room, socket } = rig();
+    await room.host.setLocked(true); await room.host.remove("b"); await room.host.takeover("c"); await room.host.end();
+    expect(socket.ask.mock.calls).toEqual([[{ t: "room", act: "update", set: { locked: true } }], [{ t: "room", act: "remove", to: "b" }], [{ t: "takeover", to: "c" }], [{ t: "room", act: "end" }]]);
+    const before = socket.hidden.mock.calls.length;
+    document.dispatchEvent(new Event("visibilitychange"));
+    expect(socket.hidden.mock.calls).toHaveLength(before + 1);
+  });
+});
+
+it("房間的卡片只留用得到的；網址上的碼格式不對就當沒有", async () => {
+  replies[`/rooms/${CODE}/card`] = { body: { cardNumber: "7", roleId: "role", version: "v1", roomId: "secret", roleDetail: { roleName: "狼人殺" } } };
+  expect(await fetchRoomCard(CODE, "tok")).toEqual({ cardNumber: "7", roleId: "role", version: "v1", name: "狼人殺" });
+  expect([roomCodeOf(CODE.toLowerCase()), roomCodeOf("nope"), roomCodeOf([CODE]), roomCodeOf(undefined)]).toEqual([CODE, null, null, null]);
+});

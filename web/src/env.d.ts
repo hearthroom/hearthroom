@@ -62,6 +62,10 @@ declare module "moonstage/stage" {
     };
     /** 這一頁是作者本人試玩這張卡（lib/play-author.ts，擁有權已驗過）；舞台據此開 ?sdkDebug=1 的除錯面板。 */
     authorPlaytest?(roleId: string): boolean;
+    /** 卡片內容（介紹、作者資產、擴充）改向這裡要；null＝跟其他請求一樣（lib/play-room.ts）。 */
+    cardContentBase?(): string | null;
+    /** 聯機房間：給這張卡一條通往房間的線；沒開放回 null（lib/play-room.ts）。 */
+    rooms?: { connect(roleId: string, page: () => import("@/lib/play-room").LoadedPage): import("@/lib/play-room").RoomPort | null };
   }
   export interface StageI18n {
     getLocaleMessage(locale: string): Record<string, unknown>;
@@ -100,6 +104,8 @@ declare module "moonstage/stage" {
   /** 掛畫布前先讀作者資產與角色細節；畫布發同樣的請求時接這一份（上游 src/stage/opening-reads.ts）。 */
   export function prefetchOpeningReads(options: { apiBase: string; roleId: string; token: string | null; locale: string }): void;
   export function mergeStageMessages(i18n: StageI18n): void;
+  /** 房間的連線：憑證與重連都在裡面（上游 src/common/room-socket.ts）。 */
+  export function createRoomSocket(deps: import("@/lib/play-room").RoomSocketDeps): import("@/lib/play-room").RoomSocket;
   /** 刪掉這個 origin 上的作者規則快取、之後只用記憶體，並叫開著的沙箱卡也清掉（登出用）。 */
   export function clearAuthorRuleStorage(): Promise<void>;
   export const MoonStage: Component;

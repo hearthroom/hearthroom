@@ -15,7 +15,7 @@ const code = computed(() => String(route.params.code).toUpperCase());
 // replace：從遊戲按上一頁不會又回到邀請頁
 const source = roomInviteSource({
   token: () => session.accessToken(),
-  go: (pass) => router.replace({ path: lp(`/play/${pass.card}`), query: { room: pass.code } }),
+  go: (pass) => router.replace({ path: lp(`/play/${pass.card}`), query: { room: pass.code }, state: { roomInvite: pass.code } }),
 });
 </script>
 

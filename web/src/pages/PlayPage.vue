@@ -24,7 +24,7 @@ import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import { contentLang, pageTitle } from "@/lib/i18n";
 import { track } from "@/lib/track";
-import { fetchMeAt } from "@/lib/api";
+import { fetchCard, fetchMeAt } from "@/lib/api";
 import { isRetryableServerError, retryOnceOnRetryable503, waitRetryableDelay } from "@/lib/retryable-error";
 import { PlayConversationNotFound, resolvePlayCard } from "@/lib/play-card";
 import { takeEarlyPlayCard } from "@/lib/play-early";
@@ -32,6 +32,8 @@ import { prefetchOpening } from "@/lib/play-opening";
 import { fetchOwnedHistory } from "@/lib/owned-history";
 import { authorPlaytest } from "@/lib/play-recovery";
 import { loginPath } from "@/lib/login-return";
+import { fetchRoomCard, playRoom, roomCodeOf, type RoomPanelsRef } from "@/lib/play-room";
+import { roomsDecided } from "@/lib/features";
 import { isManagedAuth } from "@/lib/managed-auth";
 import { applyCardHead } from "@/lib/card-manifest";
 import { requestInstallToast } from "@/lib/pwa";
@@ -241,6 +243,32 @@ function startShareRef(profileReady: Promise<unknown>) {
   pendingShareRef = id ? profileReady.then(() => currentReferralCode(id)).catch(() => null) : null;
 }
 
+/**
+ * 聯機房間（lib/play-room）：網址帶 ?room= 就載房間那一版，只有房裡的人讀得到；不是的話回邀請頁，由它說明。
+ * 平台面板等卡片真的用到房間才下載。
+ */
+const roomPanels = shallowRef<Component | null>(null);
+watch(playRoom.wanted, async (on) => {
+  if (!on) { roomPanels.value = null; return; }
+  try { roomPanels.value = (await import("@/components/room/RoomPanels.vue")).default as Component; }
+  catch { playRoom.panelsFailed(); }
+});
+const setRoomPanels = (ref: unknown) => playRoom.setPanels(ref as RoomPanelsRef | null);
+const siteUrl = (path: string) => { const links = mainSiteLinks({ locale: String(locale.value), lp }); return links.origin + links.lp(path); };
+function toInvite(code: string) {
+  if (playApp) location.replace(siteUrl(`/r/${code}`));
+  else void router.replace(lp(`/r/${code}`));
+}
+/** 進出房間只換網址，不重跑開卡；這一格瀏覽紀錄記著的存檔要跟著走。 */
+async function markRoom(code: string | null) {
+  const destination = { path: route.path, query: { ...route.query, room: code ?? undefined }, hash: route.hash };
+  const path = router.resolve(destination).fullPath;
+  const archive = window.history.state?.playArchive;
+  canonicalNavigation = path;
+  try { await router.replace({ ...destination, state: { playArchive: archive ? { ...archive, path } : null, roomInvite: null } }); }
+  finally { if (canonicalNavigation === path) canonicalNavigation = ""; }
+}
+
 let generation = 0;
 let canonicalNavigation = "";
 let pendingDeletedResume = "";
@@ -293,13 +321,14 @@ async function replaceLinkedResume(conversationId: string, successorId: string |
   }
 }
 let playerProvider = "";
-onBeforeUnmount(() => { generation++; playReportEntry.value = null; registerPlayCard(null); setPlayShare(null); setPlayModScope(""); setSandboxCard(null); settleAdultAsk(false); });
+onBeforeUnmount(() => { generation++; playReportEntry.value = null; registerPlayCard(null); setPlayShare(null); setPlayModScope(""); setSandboxCard(null); settleAdultAsk(false); playRoom.leavePage(); });
 onMounted(() => {
   const app = getCurrentInstance()?.appContext.app;
   if (!app) return;
-  watch([routeId, () => route.query.provider, () => route.query.mode, () => route.query.review, () => route.query.resume, () => route.query.resumeFromRole, retry], async () => {
+  watch([routeId, () => route.query.provider, () => route.query.mode, () => route.query.review, () => route.query.resume, () => route.query.resumeFromRole, () => route.query.room, retry], async () => {
     if (route.fullPath === canonicalNavigation) return;
     pendingDeletedResume = "";
+    playRoom.leavePage();
     const request = ++generation;
     const stale = () => request !== generation;
     // 換卡（同一個元件實例）：上一張的封面不能留在新卡的載入畫面上
@@ -324,6 +353,7 @@ onMounted(() => {
     setPlayShare(null);
     setAuthorPlaytest(null);
     let recoveryProvider: ProviderId | null = null;
+    let roomCode: string | null = null;
     try {
       void preloadStage();
       const provider = playProvider(route.query.provider);
@@ -334,12 +364,15 @@ onMounted(() => {
       if(playerProvider&&playerProvider!==documentIdentity){location.assign(route.fullPath);return;}
       const sameProvider = provider === currentProvider();
       const returnTo = route.fullPath;
-      const publicPlay = sameProvider && route.query.mode !== "source" && typeof route.query.review !== "string" && typeof route.query.resume !== "string";
+      const plain = sameProvider && route.query.mode !== "source" && typeof route.query.review !== "string" && typeof route.query.resume !== "string";
+      roomCode = plain && provider === DEFAULT_PROVIDER ? roomCodeOf(route.query.room) : null;
+      const publicPlay = !roomCode && plain;
       // A library anchor starts a fresh document too. Restore the saved session
       // before asking for credentials; otherwise accessToken() can refresh an
       // empty in-memory session while App's restore is still in flight.
       if (!publicPlay && !session.me && !session.ready) await session.restore();
       if (stale()) return;
+      if (roomCode && !session.me) { toInvite(roomCode); return; }
       const profileReady = session.ensureProfile();
       if (!sameProvider) await profileReady;
       if (stale()) return;
@@ -386,7 +419,14 @@ onMounted(() => {
         id: route.query.resume, token: await session.accessToken() ?? "", providerToken: token,
         ...(typeof route.query.resumeFromRole === 'string' ? { resumeFromRole: route.query.resumeFromRole } : {}),
       } : undefined;
-      const readPlayCard = () => resolvePlayCard(routeId.value, provider, contentLang(locale.value), route.query.mode === "source", reviewOpts, resumeOpts, takeEarly());
+      let room: Awaited<ReturnType<typeof fetchRoomCard>> | null = null;
+      const readRoomCard = async (code: string): ReturnType<typeof resolvePlayCard> => {
+        room = await fetchRoomCard(code, token);
+        // 頁首的收藏與卡片資訊用公開的那一份；作者後來改成私人就沒有
+        const card = await fetchCard(room.cardNumber, contentLang(locale.value), { quiet: true }).catch(() => null);
+        return { card, number: room.cardNumber, roleId: room.roleId };
+      };
+      const readPlayCard = () => roomCode ? readRoomCard(roomCode) : resolvePlayCard(routeId.value, provider, contentLang(locale.value), route.query.mode === "source", reviewOpts, resumeOpts, takeEarly());
       let cardRead = readPlayCard();
       cardSettled(cardRead);
       // 工坊試玩的資產帶別的參數，先讀的對不上
@@ -403,7 +443,7 @@ onMounted(() => {
         [authorized, , resolved] = await Promise.all([authorization, profileReady, cardRead]);
       }
       if (!authorized || stale()) return;
-      if (!reviewId && typeof route.query.resume !== "string") {
+      if (!reviewId && !roomCode && typeof route.query.resume !== "string") {
         const selected = rememberedArchive(provider);
         if (selected) {
           const owned = await fetchOwnedHistory(provider, selected, token, true).catch((error: unknown) => {
@@ -420,7 +460,7 @@ onMounted(() => {
       const player = sameProvider ? session.me : await fetchMeAt(apiBaseOf(provider), token);
       if (stale()) return;
       playerProvider = documentIdentity;
-      if (provider === DEFAULT_PROVIDER && !reviewId && (resolved.authorSource || route.query.mode !== "source")) {
+      if (provider === DEFAULT_PROVIDER && !roomCode && !reviewId && (resolved.authorSource || route.query.mode !== "source")) {
         workshopToken.value = accessToken;
         if (resolved.authorSource) {
           void fetchPolicy(resolved.roleId, token).then(policy => {
@@ -435,9 +475,21 @@ onMounted(() => {
           }, () => {});
         }
       }
+      if (plain && provider === DEFAULT_PROVIDER) {
+        const at = room as Awaited<ReturnType<typeof fetchRoomCard>> | null;
+        // 從房間連結進來的一定要等到答案；平常玩卡不為這件事多等
+        if (at) await roomsDecided();
+        if (stale()) return;
+        playRoom.enterPage({
+          roleId: resolved.roleId, number: resolved.number, cardName: at?.name || displayName(resolved.card?.name ?? "", locale.value),
+          room: at && roomCode ? { code: roomCode, version: at.version, invited: window.history.state?.roomInvite === roomCode } : null,
+          token: accessToken, link: (code) => siteUrl(`/r/${code}`), mark: (code) => { void markRoom(code); },
+          load: (code) => location.assign(router.resolve({ path: route.path, query: { room: code } }).href),
+        });
+      }
       const stage = await ensureStage({ app, router, session, provider, accessToken, player,
         currentPath: () => route.fullPath, currentRoleId: () => roleId.value, lp, reviewId,
-        workshopAllowed: id => id === roleId.value && workshopAllowed.value,
+        workshopAllowed: id => id === roleId.value && workshopAllowed.value && !playRoom.inRoom(),
       });
       if (stale()) return;
       Stage.value = stage;
@@ -452,6 +504,7 @@ onMounted(() => {
         error.value = t('play.conversationMissing');
         return;
       }
+      if (roomCode && status === 404) { toInvite(roomCode); return; }
       if (isRegionUnavailable(err)) { regionBlocked.value = true; return; }
       if (status === 403 && code === "adult_content") { gateUnrated.value = reason === 'unrated'; gated.value = true; cardNumber.value ||= routeId.value; return; }
       if (isRetryableServerError(err)) {
@@ -462,7 +515,7 @@ onMounted(() => {
       backToReview.value = typeof route.query.review === "string" && (code === "claim this submission first" || status === 410);
       // No extra request on a successful entrance. Keep the cover while checking,
       // and never infer ownership from public author metadata or from a 404.
-      if (session.me && recoveryProvider && route.query.mode !== "source" && typeof route.query.review !== "string" && typeof route.query.resume !== "string") {
+      if (session.me && recoveryProvider && !roomCode && route.query.mode !== "source" && typeof route.query.review !== "string" && typeof route.query.resume !== "string") {
         const actor = session.me.accountNumId;
         const number = await authorPlaytest(routeId.value, recoveryProvider, contentLang(locale.value));
         if (stale()) return;
@@ -512,6 +565,7 @@ watch(locale, () => { void remergeStageMessages(); });
          transition. Once loading ends, remove the input-blocking cover directly. -->
     <PlayLoading v-if="covering" :name="intro?.name" :art="intro?.art" :backdrop="intro?.backdrop" :opening-progress="openingProgress" />
     <PlayInfoPanel />
+    <component :is="roomPanels" v-if="roomPanels" :ref="setRoomPanels" :host="playRoom.host" :blocks-href="siteUrl('/settings/content#blocked')" />
     <CardReportControl ref="reportControl" :card-id="reportTarget(reportCard)" :own="reportOwn" embedded />
     <PlayModWindow
       :open="playModWindow.open" :conversation-id="playModWindow.conversationId" :token="workshopToken"

@@ -1,0 +1,286 @@
+/**
+ * 遊玩頁接上聯機房間：卡片的 sdk.room 要開房、進房、去下一間時，由這裡向主站要入場券、連線，並把房間的狀態交給平台面板。
+ *
+ * 一頁屬於哪一間房記在網址的 ?room=<邀請碼>，重新整理還回得來。這一頁載的卡片內容要跟房間同一版：
+ * 自己開的房間由主站比對過，留在原頁；加入別人的、或換到版本不同的下一間，就整頁重新載入那一版。
+ * 房間裡只有卡片內容向房間要（contentBase），玩家自己的聊天與設定照舊。
+ */
+import { shallowRef } from "vue";
+import { ROOM_CODE_RE, roomApiProxyBase } from "../../../shared/room-proxy";
+import { ApiError } from "./api";
+import { communityRequest } from "./community";
+import { roomsDecided, roomsOpen, roomsPending } from "./features";
+import type { RoomPass } from "./room-invite";
+import type { RoomExtension, RoomPanelHost, RoomPanelInfo, RoomPanelMember, RoomPanelName, RoomPanelState } from "./rooms";
+
+// ---- 舞台那一側的型別（上游 common/room.ts、room-socket.ts），只寫這裡用得到的 ----
+export type RoomFrame =
+  | { t: "sync"; now: number; info: RoomPanelInfo & { code: string }; members: RoomPanelMember[]; lead: { id: string | null } }
+  | { t: "room"; info: RoomPanelInfo & { code: string }; members: RoomPanelMember[] }
+  | { t: "lead"; lead: { id: string | null } }
+  | { t: "end"; reason: string; next?: string }
+  | { t: "re" | "data" | "msg" };
+export interface RoomSink { frame(frame: RoomFrame): void; connection(now: "online" | "reconnecting" | "replaced"): void }
+export type RoomRequest = { create: unknown } | { join: { code: string | null; spectator: boolean } };
+export interface RoomPort {
+  pending(): "invite" | "rejoin" | null;
+  open(request: RoomRequest, sink: RoomSink, admitted: () => Promise<void>): Promise<void>;
+  post(frame: unknown): void;
+  next(options: unknown): Promise<{ code: string }>;
+  close(): void;
+  link(code: string): string | null;
+  panel(panel: RoomPanelName, memberId: string | null): boolean;
+  stalled(on: boolean): void;
+}
+type PlatformFrame = { t: "takeover"; to: string } | { t: "room"; act: "end" } | { t: "room"; act: "remove"; to: string } | { t: "room"; act: "update"; set: { locked: boolean } };
+export interface RoomSocket extends RoomPort { hidden(hidden: boolean): void; stop(): void; ask(frame: PlatformFrame): Promise<void> }
+export interface RoomSocketDeps {
+  pending: RoomPort["pending"]; link: RoomPort["link"]; panel: RoomPort["panel"];
+  enter(request: RoomRequest, resume?: number): Promise<RoomPass>;
+  next(code: string, options: unknown): Promise<{ code: string }>;
+}
+/** 畫布現在裝著哪一份內容；沒有 workshopHash＝說不準。 */
+export interface LoadedPage { workshopHash?: string; assetVersion?: number }
+
+/** 房間結束後保留聊天供檢舉的時數；跟房間服務的 ROOM_KEEP_MS 同一個數字。 */
+const KEEP_HOURS = 24;
+
+/** 房間要的那一版卡片（GET /v1/rooms/:code/card），只有房裡的人讀得到。 */
+export interface RoomCard { cardNumber: string; roleId: string; version: string; name: string }
+export async function fetchRoomCard(code: string, token: string): Promise<RoomCard> {
+  const { cardNumber, roleId, version, roleDetail } = await communityRequest<{ cardNumber: string; roleId: string; version: string; roleDetail?: { roleName?: unknown } }>(`/rooms/${encodeURIComponent(code)}/card`, token);
+  return { cardNumber, roleId, version, name: typeof roleDetail?.roleName === "string" ? roleDetail.roleName : "" };
+}
+/** 網址上的邀請碼；格式不對就當沒有。 */
+export function roomCodeOf(raw: unknown): string | null {
+  const code = typeof raw === "string" ? raw.toUpperCase() : "";
+  return ROOM_CODE_RE.test(code) ? code : null;
+}
+
+/** 平台面板露出來的方法（RoomPanels.vue）。 */
+export interface RoomPanelsRef {
+  open(panel: RoomPanelName, memberId?: string | null): boolean;
+  confirmStart(retentionHours?: number | null, extensions?: readonly RoomExtension[]): Promise<boolean>;
+  showRestricted(until: number): void;
+  showWithdrawn(): void;
+}
+/** 遊玩頁現在這張卡。 */
+export interface PlayRoomPage {
+  roleId: string;
+  number: string;
+  cardName: string;
+  /** 這一頁載的是哪一間房的內容；平常的頁面是 null。invited：從邀請頁過來、還沒進過。 */
+  room: { code: string; version: string; invited: boolean } | null;
+  token(): Promise<string | null>;
+  /** 邀請連結。 */
+  link(code: string): string;
+  /** 把網址換成在這間房裡（或不在任何一間），不重新載入。 */
+  mark(code: string | null): void;
+  /** 整頁載入這間房的版本。 */
+  load(code: string): void;
+}
+
+const KNOWN = new Set(["NOT_SUPPORTED", "INVALID_ARGS", "RATE_LIMITED", "NETWORK", "CONFLICT", "ROOM_UNAVAILABLE", "ROOM_FULL", "VERSION_MISMATCH", "NOT_ALLOWED"]);
+const failure = (code: string, data?: Record<string, unknown>) => Object.assign(new Error(code), { code }, data ? { data } : {});
+
+/** 聯機房間對這個人開不開：null＝還沒問到。 */
+export interface RoomGate { open(): boolean | null; decided(): Promise<boolean> }
+
+export function createPlayRoom(gate: RoomGate) {
+  let page: PlayRoomPage | null = null;
+  let socket: RoomSocket | null = null;
+  /** 這一頁屬於哪一間房。 */
+  let bound: string | null = null;
+  /** 這一頁載的內容是哪一版；平常載入的不知道，是 null。 */
+  let version: string | null = null;
+  let invited = false;
+  /** 畫面上那份狀態是第幾次進房的；換房間時舊的那間還會收到幾則。 */
+  let shown = 0;
+  let opens = 0;
+  /** 已經確定進得去下一間，正在離開原本那一間：它的結束不算離開房間。 */
+  let moving = false;
+  let skew = 0;
+  /** 這一次進房拿到的；重連拿的不算，它可能在換房間的途中才回來。 */
+  let lastPass: RoomPass | null = null;
+
+  const state = shallowRef<RoomPanelState | null>(null);
+  const panels = shallowRef<RoomPanelsRef | null>(null);
+  /** 卡片開始用房間了，才載入平台面板；沒用到房間的卡不多下載。 */
+  const wanted = shallowRef(false);
+  let arrived: Array<{ done(ref: RoomPanelsRef): void; fail(err: Error): void }> = [];
+  const panel = () => panels.value ? Promise.resolve(panels.value) : new Promise<RoomPanelsRef>((done, fail) => { arrived.push({ done, fail }); wanted.value = true; });
+  /** 面板在畫面上才做；載不到就算了。 */
+  const tell = (act: (ref: RoomPanelsRef) => void) => { void panel().then(act, () => {}); };
+
+  async function call<T>(path: string, body?: unknown): Promise<T> {
+    let told: Record<string, unknown> = {};
+    try {
+      const token = await page?.token();
+      if (!token) throw failure("NOT_ALLOWED");
+      return await communityRequest<T>(path, token, body === undefined ? "GET" : "POST", body, undefined, (result) => { told = result; });
+    } catch (err) {
+      const code = (err as { code?: unknown }).code;
+      if (!(err instanceof ApiError)) throw code === "NOT_ALLOWED" ? err : failure("NETWORK");
+      if (typeof told.until === "number") tell((ref) => ref.showRestricted(told.until as number));
+      throw failure(typeof code === "string" && KNOWN.has(code) ? code : err.status === 429 ? "RATE_LIMITED" : err.status >= 500 ? "NETWORK" : "NOT_SUPPORTED", told);
+    }
+  }
+
+  const bind = (code: string | null) => {
+    if (bound === code) return;
+    bound = code;
+    invited = false;
+    page?.mark(code);
+  };
+
+  /** 房間說的事照樣交給卡片，同時留一份給平台面板。 */
+  function watch(sink: RoomSink, mine: number): RoomSink {
+    const set = (next: Partial<RoomPanelState>) => { if (state.value) state.value = { ...state.value, ...next }; };
+    return {
+      connection(now) {
+        // 被別的視窗接手：這一頁不能再管這間房，面板收起來；拿回來時會收到完整狀態
+        if (mine === shown && now === "replaced") state.value = null;
+        sink.connection(now);
+      },
+      frame(frame: RoomFrame) {
+        if (mine === shown) {
+          if (frame.t === "sync") {
+            skew = frame.now - Date.now();
+            const { code } = frame.info;
+            // 房間裡還不能存檔，不請玩家存
+            state.value = { code, url: page?.link(code) ?? null, cardName: page?.cardName ?? "", hasSaves: false, retentionHours: KEEP_HOURS, info: frame.info, members: frame.members, leadId: frame.lead.id };
+          } else if (frame.t === "room") set({ info: frame.info, members: frame.members });
+          else if (frame.t === "lead") set({ leadId: frame.lead.id });
+          else if (frame.t === "end") {
+            state.value = null;
+            if (!moving) {
+              bind(null);
+              if (frame.reason === "withdrawn") tell((ref) => ref.showWithdrawn());
+            }
+          }
+        }
+        sink.frame(frame);
+      },
+    };
+  }
+
+  function connect(create: (deps: RoomSocketDeps) => RoomSocket, roleId: string, loaded: () => LoadedPage): RoomPort | null {
+    if (!page || page.roleId !== roleId || gate.open() === false) return null;
+    const at = page;
+    const line = create({
+      pending: () => (bound ? invited ? "invite" : "rejoin" : null),
+      link: (code) => at.link(code),
+      panel: (name, memberId) => panels.value?.open(name, memberId) ?? false,
+      async enter(request, resume): Promise<RoomPass> {
+        if ("create" in request) {
+          const now = loaded();
+          lastPass = await call<RoomPass>("/rooms", { card: at.number, options: request.create, page: { roleId, ...now, ...(version ? { version } : {}) } });
+          // 主站比對過這一頁載的就是目前這一版；說不準裝了哪些擴充的就重新載入
+          if (now.workshopHash !== undefined) version = lastPass.version;
+          return lastPass;
+        }
+        const code = request.join.code ?? bound;
+        if (!code) throw failure("ROOM_UNAVAILABLE");
+        try {
+          const pass = await call<RoomPass>(`/rooms/${code}/enter`, { card: at.number, spectator: request.join.spectator, ...(resume === undefined ? {} : { resume }) });
+          if (resume === undefined) lastPass = pass;
+          return pass;
+        } catch (err) {
+          // 這一頁在等的那一間已經沒有了；斷線重連的由連線那一層說結束
+          if (resume === undefined && code === bound && !state.value && (err as { code?: string }).code === "ROOM_UNAVAILABLE") bind(null);
+          throw err;
+        }
+      },
+      next: (code, options) => call<{ code: string }>(`/rooms/${code}/next`, { options }),
+    });
+    socket?.stop();
+    socket = line;
+    line.hidden(document.hidden);
+    return {
+      pending: line.pending, link: line.link, panel: line.panel, post: line.post, next: line.next, stalled: line.stalled,
+      async open(request, sink, admitted) {
+        // 開卡時還沒問到的，到要用的這一刻才等
+        if (!(await gate.decided())) throw failure("NOT_SUPPORTED");
+        wanted.value = true;
+        if ("create" in request) {
+          const { extensions } = await call<{ extensions: RoomExtension[] }>(`/rooms/extensions?card=${encodeURIComponent(at.number)}`);
+          if (!(await (await panel()).confirmStart(KEEP_HOURS, extensions))) throw failure("UNAUTHORIZED");
+        }
+        const mine = (opens += 1);
+        let left = false;
+        try {
+          await line.open(request, watch(sink, mine), async () => {
+            moving = true;
+            await admitted();
+            left = true;
+            const pass = lastPass!;
+            if (pass.version !== version) {
+              at.load(pass.code);
+              // 這一頁要換掉了，不再往下連
+              await new Promise(() => {});
+            }
+            shown = mine;
+            state.value = null;
+            bind(pass.code);
+            invited = false;
+          });
+        } catch (err) {
+          // 已經離開原本那一間、新的卻沒連上：人還在新的那一間的名單上，留著網址讓他重新整理回得去
+          if (left) state.value = null;
+          throw err;
+        } finally { moving = false; }
+      },
+      close() { state.value = null; line.close(); },
+    };
+  }
+
+  const visible = () => socket?.hidden(document.hidden);
+  const ask = (frame: Parameters<RoomSocket["ask"]>[0]) => socket ? socket.ask(frame) : Promise.reject(failure("NETWORK"));
+  const host: RoomPanelHost = {
+    get state() { return state.value; },
+    now: () => Date.now() + skew,
+    setLocked: (on: boolean) => ask({ t: "room", act: "update", set: { locked: on } }),
+    remove: (memberId: string) => ask({ t: "room", act: "remove", to: memberId }),
+    end: () => ask({ t: "room", act: "end" }),
+    takeover: (memberId: string) => ask({ t: "takeover", to: memberId }),
+  };
+
+  return {
+    /** 平台面板要不要掛上。 */
+    wanted,
+    host,
+    connect,
+    /** 換到這一頁的這張卡。 */
+    enterPage(next: PlayRoomPage) {
+      page = next;
+      bound = next.room?.code ?? null;
+      version = next.room?.version ?? null;
+      invited = next.room?.invited ?? false;
+      document.addEventListener("visibilitychange", visible);
+    },
+    leavePage() {
+      document.removeEventListener("visibilitychange", visible);
+      socket?.stop();
+      socket = null; page = null; bound = null; version = null; invited = false;
+      state.value = null; this.panelsFailed();
+    },
+    setPanels(ref: RoomPanelsRef | null) {
+      panels.value = ref;
+      if (ref) for (const { done } of arrived.splice(0)) done(ref);
+    },
+    /** 面板載不下來：等著它的動作都算失敗，下次再試。 */
+    panelsFailed() {
+      wanted.value = false;
+      for (const { fail } of arrived.splice(0)) fail(failure("NETWORK"));
+    },
+    /** 卡片內容改向哪裡要；不在房間裡是 null。 */
+    contentBase(): string | null {
+      const base = bound && roomApiProxyBase(bound);
+      return base ? new URL(base, location.origin).href : null;
+    },
+    inRoom: () => bound !== null,
+  };
+}
+
+/** 舞台一份文件只裝一次，所以這裡也只有一份；換卡時由遊玩頁換掉裡面的那一頁。 */
+export const playRoom = createPlayRoom({ open: () => (roomsPending.value ? null : roomsOpen.value), decided: roomsDecided });

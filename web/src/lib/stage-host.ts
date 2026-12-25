@@ -42,6 +42,7 @@ import { playSocialHost } from "@/lib/play-social";
 import { playShareHost } from "@/lib/play-share";
 import { playSharedHost } from "@/lib/play-shared";
 import { isAuthorPlaytest } from "@/lib/play-author";
+import { playRoom } from "@/lib/play-room";
 import { markStageContentReady } from "@/lib/stage-ready";
 import { creditsRecovery, noteShortfallShown } from "@/lib/credits-recovery";
 import { useCheckin } from "@/lib/checkin-store";
@@ -476,6 +477,11 @@ export function ensureStage(deps: StageDeps): Promise<Component> {
       shared: playSharedHost({ links: () => mainSiteLinks({ locale: String(i18n.global.locale.value), lp: deps.lp }) }),
       // ?sdkDebug=1 的除錯面板只給作者本人試玩（lib/play-author，PlayPage 驗過擁有權才設）
       authorPlaytest: (roleId: string) => isAuthorPlaytest(roleId),
+      // 聯機房間：要登入、只在本站這一家；這一頁這張卡能不能用由 lib/play-room 決定
+      ...(provider === DEFAULT_PROVIDER && !deps.guest && !deps.reviewId ? {
+        cardContentBase: () => playRoom.contentBase(),
+        rooms: { connect: (roleId, page) => playRoom.connect(stage.createRoomSocket, roleId, page) },
+      } : {}),
     });
     const player = deps.player === undefined ? deps.session.me : deps.player;
     // 作者規則快取綁在這個帳號上（雜湊，不是帳號 ID）；沒登入就不存。登出時由 stage-storage 叫舞台清掉。

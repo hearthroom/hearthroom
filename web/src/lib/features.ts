@@ -69,6 +69,7 @@ function decided(state: Ref<boolean | null>): Promise<boolean> {
 /** 等到有答案為止（路由守衛、/games 與 /events 頁用）。 */
 export const gamesDecided = (): Promise<boolean> => decided(games);
 export const eventsDecided = (): Promise<boolean> => decided(events);
+export const roomsDecided = (): Promise<boolean> => decided(rooms);
 
 /** 測試用。 */
 export function setGamesForTest(value: boolean | null): void { games.value = value; }
