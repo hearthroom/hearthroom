@@ -60,6 +60,7 @@ it('every configured landing sends the original campaign and saves the referral'
       : ['bh-86364-echopawn-20261225', 'blog-echopawn-20261225'].includes(code) ? 'CRQR7R9U'
       : ['bh-33651-terra-20261227', 'blog-terra-20261227'].includes(code) ? 'UVTEJ3N6'
       : code === 'blog-farmland-20261227' ? 'HEZEBZNC'
+      : code === 'blog-kafka-20261223' ? 'R8P7JNNH'
       : ['bh-40823-misaka-20261222', 'blog-misaka-20261222', 'bh-42388-asuna-20261223', 'blog-asuna-20261223'].includes(code) ? 'PK8CX4Q6'
       : MALIANG_CODES.includes(code) ? '6M9ZV5FS' : '94A9H94Z';
     expect(pendingShareRef()?.code).toBe(expectedRef);
@@ -123,6 +124,7 @@ it.each([
   ['bh-33651-terra-20261227', 'UVTEJ3N6', 'bh-33651-terra-20261227', 'bahamut', 'forum', '/cards/_'],
   ['blog-terra-20261227', 'UVTEJ3N6', 'blog-terra-20261227', 'blog', 'blog', '/cards/_'],
   ['blog-farmland-20261227', 'HEZEBZNC', 'blog-farmland-20261227', 'blog', 'blog', '/cards/_'],
+  ['blog-kafka-20261223', 'R8P7JNNH', 'blog-kafka-20261223', 'blog', 'blog', '/cards/_'],
   ['vc-howto-textgame-20261226', '94A9H94Z', 'vc-howto-textgame-20261226', 'vocus', 'blog', '/'],
   ['blog-howto-textgame-20261226', '94A9H94Z', 'blog-howto-textgame-20261226', 'blog', 'blog', '/'],
   // Each platform owns the traffic for its own year-end links.
