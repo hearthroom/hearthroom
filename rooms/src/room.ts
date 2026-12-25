@@ -234,6 +234,18 @@ export class Room extends DurableObject<Env> {
     if (this.engine) await this.apply(this.engine.setMutes(accountKey, mutes.slice(0, MUTES_MAX), Date.now(), rev));
   }
 
+  /** 這張卡不能再玩了：留時間給房裡的人存檔再結束。重複叫沒關係。回 false 表示這間已經不在了。 */
+  async withdraw(): Promise<boolean> { return this.manage((engine, now) => engine.withdraw(now)); }
+  /** 帳號被平台停權：當下移出。 */
+  async expel(accountKey: string): Promise<boolean> { return this.manage((engine, now) => engine.expel(accountKey, now)); }
+  /** 文字規則改了。 */
+  async textRules(rules: RoomTextRulesSnapshot): Promise<boolean> { return this.manage((engine, now) => engine.textRules(rules, now)); }
+  private async manage(act: (engine: RoomEngine, now: number) => RoomOutput): Promise<boolean> {
+    await this.wake();
+    if (this.engine) await this.apply(act(this.engine, Date.now()));
+    return !!this.engine;
+  }
+
   async fetch(request: Request): Promise<Response> {
     const ticket = ticketOf(request);
     if (!ticket || !this.engine || !this.exec("SELECT 1 FROM tickets WHERE ticket = ?", ticket).length) return new Response(null, { status: 404 });

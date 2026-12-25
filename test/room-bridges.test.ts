@@ -1,18 +1,23 @@
 /** 檢舉與封鎖接上房間服務（房間服務是假的，路由與資料庫是真的）。 */
 import { env } from "cloudflare:test";
-import { beforeEach, expect, it } from "vitest";
+import { beforeEach, expect, it, vi } from "vitest";
 import worker from "../src/index";
 import { recordMemberRoomParticipation } from "../src/room-reports";
+import { reviewActiveRooms } from "../src/room-sweep";
+import { bumpRoomTextRulesVersionStmt } from "../src/room-text-rules";
 import { bearer, identities, makeMember, resetDb, roomsGate } from "./helpers";
 
 const CODE = "ABCDEFGHJK";
 let alice: string, bob: string, carol: string, calls: unknown[][], evidence: unknown;
 const ROOMS = {
   idFromName: (code: string) => `id-of-${code}`,
+  idFromString: (id: string) => id,
   get: (id: string) => ({
     evidence: async (...args: unknown[]) => { calls.push(["evidence", id, ...args]); return evidence; },
     accountOf: async (requester: string, member: string) => (requester === alice && member === "m_bob" ? bob : null),
     setMutes: async (...args: unknown[]) => { calls.push(["mutes", id, ...args]); },
+    expel: async (...args: unknown[]) => { calls.push(["expel", id, ...args]); return true; },
+    textRules: async (rules: { version: number }) => { calls.push(["text", id, rules.version]); return true; },
   }),
 };
 const send = async (path: string, body: unknown, more: object = {}) => {
@@ -50,4 +55,40 @@ it("封鎖：用房內的代號封鎖，名單連同版次馬上送進房間", a
   expect(calls).toEqual([["mutes", `id-of-${CODE}`, alice, [bob], expect.any(Number)]]);
   expect(JSON.stringify(made.body)).not.toContain(bob);
   expect((await send("/me/blocks", { roomCode: CODE, targetMemberId: "m_none", nickname: "X" })).status).toBe(404);
+});
+
+it("巡查：停權的帳號從他的房間移出，其他人不動；查不到就不動", async () => {
+  const now = Date.now();
+  await recordMemberRoomParticipation(env.DB, { memberId: bob, roomCode: CODE, cardId: null, cardName: "Card", roomMemberId: "m_bob", nickname: "Bob", avatarUrl: "", now });
+  // 兩天前的房間早就結束了，不必問
+  await recordMemberRoomParticipation(env.DB, { memberId: carol, roomCode: "KKKKKKKKKK", cardId: null, cardName: "Card", roomMemberId: "m_carol", nickname: "Carol", avatarUrl: "", now: now - 48 * 3600_000 });
+  const asked: number[][] = [];
+  let answer = (ids: number[]) => Response.json({ items: ids.map((accountNumId) => ({ accountNumId, active: accountNumId !== 52002 })) });
+  const upstream = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => { const { accountNumIds } = JSON.parse(String(init?.body)); asked.push(accountNumIds); return answer(accountNumIds); });
+  try {
+    const withKey = { ...env, ROOMS, HOSTING_SERVICE_KEY: "k" } as never;
+    answer = () => new Response(null, { status: 500 });
+    await reviewActiveRooms(withKey, now);
+    expect(calls).toEqual([]);
+    answer = (ids) => Response.json({ items: ids.map((accountNumId) => ({ accountNumId, active: accountNumId !== 52002 })) });
+    await reviewActiveRooms(withKey, now);
+    expect(asked).toEqual([[52001, 52002], [52001, 52002]]);
+    expect(calls).toEqual([["expel", `id-of-${CODE}`, bob]]);
+    await reviewActiveRooms({ ...env, ROOMS, HOSTING_SERVICE_KEY: undefined } as never, now);
+    expect(asked).toHaveLength(2);
+  } finally { upstream.mockRestore(); }
+});
+
+it("巡查：文字規則改了才送到開著的房間", async () => {
+  const now = Date.now();
+  const row = "INSERT INTO room_card_versions (room_id, card_id, provider, source_role_id, pinned_role_id, version_token, snapshot_hash, created_at, expires_at, ended_at) VALUES (?, 1, 'harperharbor', 'r', 'r', 'r', 'h', ?, ?, ?)";
+  await env.DB.batch([env.DB.prepare(row).bind("open", now, now + 3600_000, null), env.DB.prepare(row).bind("over", now, now + 3600_000, now)]);
+  const run = (at: number) => reviewActiveRooms({ ...env, ROOMS, HOSTING_SERVICE_KEY: undefined } as never, at);
+  await run(now);
+  expect(calls).toEqual([]);
+  await bumpRoomTextRulesVersionStmt(env.DB, alice, now).run();
+  await run(now + 1);
+  expect(calls).toEqual([["text", "open", 2]]);
+  await run(now + 11 * 60_000);
+  expect(calls).toHaveLength(1);
 });

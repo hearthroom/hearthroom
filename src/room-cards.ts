@@ -12,7 +12,7 @@ type Ctx = Context<{ Bindings: Env }>;
 export const roomsOf = (env: Env) => (env.ROOMS as unknown as RoomNamespace | undefined) ?? null;
 
 export function roomCards(lang: (c: Ctx) => string): RoomCards {
-  const shown = (c: Ctx, card: CardRow): RoomCard => ({ id: Number(card.id), name: pickLocale(JSON.parse(card.names), lang(c)), coverUrl: card.background_url });
+  const shown = (c: Ctx, card: CardRow | null, id = 0): RoomCard => !card ? { id, name: "", coverUrl: null } : ({ id: Number(card.id), name: pickLocale(JSON.parse(card.names), lang(c)), coverUrl: card.background_url });
   return {
     async capture(c, { roomId, card, viewer, page }) {
       let which: { cardRef: string; provider?: ProviderId };
@@ -37,7 +37,7 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
     },
     async check(c, roomId, viewer, joining) {
       const found = await checkRoomJoinCardEligibility(c.env, roomId, viewer, Date.now(), joining ? "join_new" : "member_read");
-      if (found.ok) return { ok: true, card: shown(c, found.card), version: found.room.version_token, extensions: found.extensions };
+      if (found.ok) return { ok: true, card: shown(c, found.card, found.room.card_id), version: found.room.version_token, extensions: found.extensions };
       if (found.error === "extension_unusable" && found.card) return { ok: false, reason: "extensions", card: shown(c, found.card), extensions: found.extensions ?? [] };
       return { ok: false, reason: found.error === "adult_content" ? "adult" : found.error === "region_unavailable" ? "region" : found.error === "card_private_unavailable" ? "closed" : "gone" };
     },
@@ -50,5 +50,9 @@ export const bindRoomMembership = () => setRoomMembershipGateway({
   async membership(env, code, accountKey) {
     const at = roomsOf(env);
     return at ? await at.get(at.idFromName(code.toUpperCase())).membership(accountKey) : null;
+  },
+  async withdraw(env, roomId) {
+    const at = roomsOf(env);
+    return at ? await at.get(at.idFromString(roomId)).withdraw() : false;
   },
 });

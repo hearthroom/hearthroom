@@ -22,11 +22,12 @@ function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?
     enter: async () => ({ ok: true, ticket: "t.t.t", page: 1 }),
     next: async (_p, _o, opening) => ({ ok: true, code: opening?.code ?? null }),
     evidence: async () => ({ ok: false, code: "ROOM_NOT_FOUND" }), accountOf: async () => null, setMutes: async () => {},
+    withdraw: async () => true, expel: async () => true, textRules: async () => true,
     ...over.room,
   };
   const stub = { enter: note("enter", room.enter), next: note("next", room.next), preview: note("preview", room.preview), membership: note("membership", room.membership) } as RoomStub;
   const deps: RoomEntryDeps = {
-    rooms: () => ({ idFromName: (code) => ({ toString: () => `id-of-${code}` }), get: () => stub }),
+    rooms: () => ({ idFromName: (code) => ({ toString: () => `id-of-${code}` }), idFromString: (id) => ({ toString: () => id }), get: () => stub }),
     newCode: () => NEXT,
     cards: {
       capture: note("capture", async () => (over.capture ? over.capture() : { version: "v2", card })),

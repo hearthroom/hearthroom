@@ -14,7 +14,7 @@ const DISPLAY_LIMIT = 5;
 const DISPLAY_THRESHOLD = 3;
 const ADULT_IDS = JSON.stringify(adultGameTagIds);
 const STATUS_CHECK_MS = 600_000;
-const STATUS_BATCH_LIMIT = 200;
+export const STATUS_BATCH_LIMIT = 200;
 
 export function parseGameTag(raw: string, adult: boolean) {
   const id = /^[1-9]\d{0,9}$/.test(raw) ? Number(raw) : -1;
@@ -104,6 +104,17 @@ export async function refreshGameVoterStatuses(env: Env, now: number) {
     ORDER BY checked_at,account_num_id LIMIT ?`).bind(now-STATUS_CHECK_MS, STATUS_BATCH_LIMIT).all<{ account_num_id: number }>();
   const accountNumIds = due.results.map(row => row.account_num_id);
   if (!accountNumIds.length) return 0;
+  const items = await accountStatuses(env, accountNumIds);
+  // One provider response updates the full batch. A stale response cannot overwrite
+  // a fresher check from another scheduled instance.
+  await env.DB.prepare(`UPDATE game_voting_accounts SET active=json_extract(result.value,'$.active'),checked_at=?1
+    FROM json_each(?2) AS result WHERE account_num_id=json_extract(result.value,'$.accountNumId') AND checked_at<?1`)
+    .bind(now, JSON.stringify(items)).run();
+  return accountNumIds.length;
+}
+
+/** Asks the default Provider which accounts are active (at most STATUS_BATCH_LIMIT). Throws unless the whole answer is usable. */
+export async function accountStatuses(env: Env, accountNumIds: number[]): Promise<{ accountNumId: number; active: boolean }[]> {
   const key = hostingKey(env, DEFAULT_PROVIDER);
   if (!key) throw new HttpError(503, "game_voter_status_unavailable");
   const response = await fetch(`${openApiBaseOf(env, DEFAULT_PROVIDER)}/open/v1/hosting/account-status/batch`, {
@@ -116,12 +127,7 @@ export async function refreshGameVoterStatuses(env: Env, now: number) {
       !data.items.every((item, index) => item?.accountNumId === accountNumIds[index] && typeof item.active === "boolean")) {
     throw new HttpError(503, "game_voter_status_unavailable");
   }
-  // One provider response updates the full batch. A stale response cannot overwrite
-  // a fresher check from another scheduled instance.
-  await env.DB.prepare(`UPDATE game_voting_accounts SET active=json_extract(result.value,'$.active'),checked_at=?1
-    FROM json_each(?2) AS result WHERE account_num_id=json_extract(result.value,'$.accountNumId') AND checked_at<?1`)
-    .bind(now, JSON.stringify(data.items)).run();
-  return accountNumIds.length;
+  return data.items;
 }
 
 const VOTERS_CHECKED = (cardId: string, cutoff: string) => `NOT EXISTS(SELECT 1 FROM card_game_tag_votes v

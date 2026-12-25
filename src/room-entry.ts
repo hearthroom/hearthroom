@@ -32,9 +32,14 @@ export interface RoomStub {
   /** 待過這間房的人，才能把房內的成員代號換成站內成員編號。 */
   accountOf(requesterKey: string, memberId: string): Promise<string | null>;
   setMutes(accountKey: string, mutes: string[], rev: number): Promise<void>;
+  /** 這張卡不能再玩了：60 秒後結束。回 false 表示這間已經不在了；下面兩個也是。 */
+  withdraw(): Promise<boolean>;
+  /** 帳號被停權：當下移出。 */
+  expel(accountKey: string): Promise<boolean>;
+  textRules(rules: RoomTextRulesSnapshot): Promise<boolean>;
   membership(accountKey: string): Promise<{ roomId: string; memberId: string; version: string; from: string | null } | null>;
 }
-export interface RoomNamespace { idFromName(code: string): { toString(): string }; get(id: { toString(): string }): RoomStub }
+export interface RoomNamespace { idFromName(code: string): { toString(): string }; idFromString(id: string): { toString(): string }; get(id: { toString(): string }): RoomStub }
 
 export interface RoomViewer { allowAdult: boolean; countryRegion: string | null; authorization: string }
 export interface RoomExtensionView { id: string; name: string; usable?: boolean; reason?: string }

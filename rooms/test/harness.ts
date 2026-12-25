@@ -184,6 +184,7 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
     site: (name, up) => sites.get(name)!(up),
     person: (name, opts = {}) => person(name, `account-${++people}-${name}`, { ...opts }),
     settle,
+    async withdraw(code) { await stubOf(code).withdraw(); },
     async advance(ms) {
       await settle();
       last = Math.max(last, Date.now()) + ms;

@@ -2,6 +2,7 @@ import { createExecutionContext, env, waitOnExecutionContext } from "cloudflare:
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getCard, upsertCard } from "../src/cards";
 import { opsMetrics } from "../src/ops-metrics";
+import { reviewActiveRooms } from "../src/room-sweep";
 import {
   captureRoomCardVersion,
   checkRoomJoinCardEligibility,
@@ -1006,6 +1007,54 @@ describe("multiplayer room card version & host extension snapshot", () => {
     state.approvedSet.add(v1RoleId);
     await env.DB.prepare("UPDATE cards SET public_blocked = 1 WHERE id = ?").bind(card.id).run();
     expect((await callWorker(`/arkolink-api/rooms/P23CYAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "alice", env: e })).status).toBe(410);
+
+    // 房間正在倒數結束：原本的成員仍能載入與存檔，沒進過房的人照樣擋
+    const told: string[] = [];
+    let open = true;
+    setRoomMembershipGateway({
+      membership: async (_env, code, key) => { const at = roomSeats.get(code); return at?.members.has(key) ? { roomId: at.roomId, version: at.version } : null; },
+      withdraw: async (_env, roomId) => { told.push(roomId); return open; },
+    });
+    const serve = (token: string) => callWorker(`/arkolink-api/rooms/P23CYAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token, env: e });
+    expect([(await serve("alice")).status, (await serve("stranger")).status]).toEqual([200, 404]);
+    expect((await callWorker("/v1/rooms/P23CYAAA22/card", { token: "alice", env: e })).status).toBe(200);
+    expect(await checkRoomJoinCardEligibility(e, "rid_policy_01", { allowAdult: true }, now + 2_000, "member_read")).toMatchObject({ ok: true });
+    expect(await checkRoomJoinCardEligibility(e, "rid_policy_01", { allowAdult: true }, now + 2_000)).toMatchObject({ ok: false, status: 410 });
+    expect(new Set(told)).toEqual(new Set(["rid_policy_01"]));
+    open = false;
+    expect((await serve("alice")).status).toBe(410);
+  }, T);
+
+  it("定時巡查：只叫卡片不能再玩的房間；改私人、查不到時不動；已經結束的登記結束", async () => {
+    const { card, sourceRoleId, workId, state } = await seedManagedCard();
+    installProviderMock(sourceRoleId, workId, state);
+    const told: string[] = [];
+    let open = true;
+    const e = { ...makeEnv(), ROOMS: { idFromString: (id: string) => id, idFromName: (code: string) => code, get: (id: string) => ({ withdraw: async () => { told.push(id); return open; } }) } } as never as ReturnType<typeof makeEnv>;
+    const now = Date.now(), later = now + 2 * 60_000;
+    await captureRoomCardVersion(e, { roomId: "rid_sweep_01", cardRef: String(card.id), viewerAllowAdult: true, now });
+    await captureRoomCardVersion(e, { roomId: "rid_sweep_02", cardRef: String(card.id), viewerAllowAdult: true, now });
+    const work = async (set: string) => { await env.DB.prepare(`UPDATE managed_work_access SET ${set} WHERE work_id = ?`).bind(workId).run(); };
+    await reviewActiveRooms(e, later);
+    state.access = "private"; state.epoch = 2; await work("access = 'private', epoch = 2");
+    await reviewActiveRooms(e, later);
+    // Provider 沒回：當作沒查到
+    const provider = globalThis.fetch;
+    globalThis.fetch = (async () => { throw new Error("down"); }) as typeof fetch;
+    await reviewActiveRooms(e, later);
+    globalThis.fetch = provider;
+    expect(told).toEqual([]);
+    state.access = "public"; state.restriction = "suspended"; state.epoch = 3; await work("access = 'public', restriction = 'suspended', epoch = 3");
+    // 剛開的房間還在建立，先不碰
+    await reviewActiveRooms(e, now + 1_000);
+    expect(told).toEqual([]);
+    await reviewActiveRooms(e, later);
+    expect(told.sort()).toEqual(["rid_sweep_01", "rid_sweep_02"]);
+    open = false;
+    await reviewActiveRooms(e, later);
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM room_card_versions WHERE ended_at IS NULL").first()).toEqual({ n: 0 });
+    await reviewActiveRooms(e, later);
+    expect(told).toHaveLength(4);
   }, T);
 
   it("entrance: opens with the pinned version, keeps people inside after the author goes private, ends for everyone on suspension", async () => {

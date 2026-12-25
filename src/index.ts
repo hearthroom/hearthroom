@@ -65,6 +65,7 @@ import { apiProxyRequestPath, proxyApi } from './api-proxy';
 import { createRoomEntryRoutes, newRoomCode } from './room-entry';
 import { roomBlockBridge, roomReportBridge } from './room-bridges';
 import { bindRoomMembership, roomCards, roomsOf } from './room-cards';
+import { reviewActiveRooms } from './room-sweep';
 import { roomVersionRoutes, sweepExpiredRoomCardVersions } from './room-version';
 import { accountAuthRoutes, accountAuthMaintenance, canReadSiteSession, siteSessionCookie, siteSessionIdentity, syncNickname } from './account-auth';
 import { PROVIDER_ENVELOPE_PATH, providerEnvelopeRoutes } from './credential-envelope-cutover';
@@ -4485,6 +4486,8 @@ export default {
         .catch(async () => { console.warn('Review snapshot retention purge unavailable'); await bumpOp(cronEnv.DB, 'review_retention', 'purge', 'error'); }));
       run(purgeExpiredRoomReportData(cronEnv.DB, event.scheduledTime)
         .catch(async () => { console.warn('Room report retention purge unavailable'); await bumpOp(cronEnv.DB, 'room_reports', 'purge', 'error'); }));
+      // 進行中的房間：卡片被撤回就收房、停權的帳號移出、文字規則改了就送
+      run(reviewActiveRooms(cronEnv, event.scheduledTime).catch(() => { console.warn('Active room review unavailable'); }));
       // 聯機房間鎖定卡片版本的過期快照保底清理
       run(sweepExpiredRoomCardVersions(cronEnv, event.scheduledTime).catch(() => { console.warn('Room card version snapshot sweep unavailable'); }));
       // 審卡 V2：更新差異的摘要補漏（送審後當下沒算成的、0146 之前就在排隊的單）。每 5 分鐘 3 張：

@@ -422,6 +422,23 @@ it("文字規則：主站進房時帶來，版號舊的不收；休眠醒來與�
   expect(await send(a, "fine")).toBe("ok");
 });
 
+it("停權：當下移出，進不回來；其他人照玩；不存在的房間回 false，也不會留下東西", async () => {
+  const rooms = harness();
+  const [a, b] = [rooms.person("A"), rooms.person("B")];
+  const { code } = await a.sdk.room.create({ capacity: 3 });
+  await b.sdk.room.join({ code }); await rooms.settle();
+  const ends: unknown[] = []; a.sdk.on("room:end", (p) => { ends.push(p); });
+  const keyOf = (name: string) => runInDurableObject(stubOf(code), (_o, state) => state.storage.sql.exec<{ json: string }>("SELECT json FROM members").toArray().map((r) => JSON.parse(r.json)).find((m) => m.name === name).accountKey as string);
+  expect(await stubOf(code).expel(await keyOf("A"))).toBe(true); await rooms.settle();
+  expect(ends).toEqual([{ reason: "removed" }]);
+  await expect(a.sdk.room.join({ code })).rejects.toMatchObject({ code: "ROOM_UNAVAILABLE" });
+  await b.sdk.room.send({ text: "still here" });
+  expect(b.sdk.room.info()!.host).toBe(b.sdk.room.info()!.self);
+  const none = stubOf("ZZZZZZZZZZ");
+  expect([await none.withdraw(), await none.expel("x")]).toEqual([false, false]);
+  expect(await runInDurableObject(none, (_o, state) => state.storage.sql.exec("SELECT name FROM sqlite_master WHERE name NOT LIKE '\\_cf%' ESCAPE '\\'").toArray())).toEqual([]);
+});
+
 it("一條連線一接上就送太大的內容，或剛醒來就重複要整間：只收掉他自己，別人不斷線", async () => {
   const enter = async (body: object) => (await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify(body) })).json<RoomTicket & { code: string }>();
   const dial = async (made: RoomTicket) => {
