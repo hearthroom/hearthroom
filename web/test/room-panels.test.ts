@@ -198,11 +198,12 @@ describe("卡片不能再玩，房間要結束了", () => {
     const { host } = fakeHost(closing());
     const mounting = mount(RoomPanels, { host });
     await vi.advanceTimersByTimeAsync(20); await mounting;
-    const spoken = () => byId("room-closing")!.querySelector("[role=status]")!.textContent;
+    const spoken = () => byId("room-closing-spoken")!.textContent;
     const first = spoken();
     expect(bar()).toContain(" 60 秒");
     await vi.advanceTimersByTimeAsync(5_000);
     expect(bar()).toContain(" 55 秒");
+    expect(first).toContain(" 60 秒");
     expect(spoken()).toBe(first);
     expect(byId("room-closing")!.querySelector("p")!.closest("[role=status],[aria-live]:not([aria-live=off])")).toBeNull();
   });
