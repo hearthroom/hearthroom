@@ -25,6 +25,7 @@
       "model",
       "on",
       "role",
+      "room",
       "save",
       "share",
       "shared",
@@ -90,6 +91,35 @@
       "model.get",
       "on",
       "role.get",
+      "room.connection",
+      "room.create",
+      "room.data.get",
+      "room.data.keys",
+      "room.data.remove",
+      "room.data.set",
+      "room.data.version",
+      "room.data.write",
+      "room.end",
+      "room.forward",
+      "room.info",
+      "room.join",
+      "room.lead.claim",
+      "room.lead.get",
+      "room.lead.pass",
+      "room.lead.release",
+      "room.leave",
+      "room.limits",
+      "room.link",
+      "room.members",
+      "room.messages",
+      "room.next",
+      "room.now",
+      "room.open",
+      "room.pending",
+      "room.remove",
+      "room.send",
+      "room.spectate",
+      "room.update",
       "save.get",
       "save.keys",
       "save.limits",
@@ -168,7 +198,25 @@
       "channel.restore",
       "channel.unpin",
       "batch.open",
-      "batch.close"
+      "batch.close",
+      "room.create",
+      "room.join",
+      "room.open",
+      "room.next",
+      "room.spectate",
+      "room.leave",
+      "room.update",
+      "room.remove",
+      "room.end",
+      "room.send",
+      "room.forward",
+      "room.messages",
+      "room.data.set",
+      "room.data.remove",
+      "room.data.write",
+      "room.lead.claim",
+      "room.lead.release",
+      "room.lead.pass"
     ],
     "notProvided": [
       "sdk.off",
@@ -707,6 +755,129 @@
       "withoutHost": "HOST_DENIED",
       "neverSentToTheModel": true
     },
+    "room": {
+      "requiresProtocol": 2,
+      "capability": "capabilities().rooms",
+      "withoutHost": "NOT_SUPPORTED",
+      "formats": "sandbox cards only",
+      "connects": "only when the card first calls room.create or room.join; one room per page",
+      "codePattern": "^[A-HJ-NP-Z2-9]{10}$",
+      "limits": {
+        "capacity": 32,
+        "spectators": 32,
+        "textChars": 2000,
+        "messageBytes": 16384,
+        "keptMessages": 2000,
+        "keptBytes": 2097152,
+        "valueBytes": 262144,
+        "dataBytes": 1048576,
+        "dataKeys": 256,
+        "nesting": 64,
+        "changesPerWrite": 64,
+        "perSecond": 20,
+        "burst": 60,
+        "leadPerSecond": 60,
+        "leadBurst": 180
+      },
+      "textLimits": "room.limits() also returns maxExternalLinks, textPerWindow, textWindowMs, leadTextPerWindow, leadTextWindowMs, maxConsecutiveRepeat and repeatWindowMs; the platform can change them (null = no limit) and room:change follows",
+      "blockedText": "CONTENT_BLOCKED means nobody else saw the text; keep what the player typed so they can edit it",
+      "events": {
+        "room:change": [
+          "info",
+          "members",
+          "connection"
+        ],
+        "room:message": [
+          "seq",
+          "from",
+          "name",
+          "lead",
+          "to",
+          "text",
+          "data",
+          "at",
+          "by?",
+          "muted?"
+        ],
+        "room:data": [
+          "key",
+          "value",
+          "version",
+          "removed"
+        ],
+        "room:lead": [
+          "id",
+          "term",
+          "self"
+        ],
+        "room:end": [
+          "reason",
+          "next?"
+        ]
+      },
+      "endReasons": [
+        "ended",
+        "left",
+        "removed",
+        "expired",
+        "next",
+        "withdrawn"
+      ],
+      "withdrawn": "the card can no longer be played: room:change first carries info.closingAt (60 seconds ahead); play and saving keep working until then, the platform tells the players, then room:end with reason withdrawn",
+      "replayedToLateSubscribers": false,
+      "readCurrentWith": [
+        "room.info",
+        "room.members",
+        "room.data.get",
+        "room.lead.get",
+        "room.messages"
+      ],
+      "visibility": "messages and values are sent only to the members they are addressed to; the lead can hold the full state, so developer tools on that device can show it",
+      "errorData": {
+        "VERSION_MISMATCH": [
+          "version"
+        ],
+        "ROOM_UNAVAILABLE": [
+          "next?"
+        ],
+        "RATE_LIMITED": [
+          "retryAfterMs?"
+        ],
+        "CONTENT_BLOCKED": [
+          "reason",
+          "retryAfterMs?",
+          "maxExternalLinks?",
+          "blockedLinks?"
+        ],
+        "OUTDATED": [
+          "key",
+          "version?",
+          "value?"
+        ],
+        "LIMIT_REACHED": [
+          "maxKeys",
+          "maxBytes"
+        ]
+      },
+      "errors": [
+        "NOT_SUPPORTED",
+        "INVALID_ARGS",
+        "UNAUTHORIZED",
+        "HOST_DENIED",
+        "RATE_LIMITED",
+        "NETWORK",
+        "CONFLICT",
+        "OUTDATED",
+        "LIMIT_REACHED",
+        "ROOM_UNAVAILABLE",
+        "ROOM_FULL",
+        "VERSION_MISMATCH",
+        "NOT_IN_ROOM",
+        "NOT_ALLOWED",
+        "CONTENT_BLOCKED"
+      ],
+      "accountIds": "never exposed; member ids are valid only inside this room"
+    },
     "stage": {
       "modes": [
         "content",
@@ -826,7 +997,13 @@
     "PAUSED",
     "MODEL_UNSUPPORTED",
     "BATCH_CLOSED",
-    "OUTDATED"
+    "OUTDATED",
+    "ROOM_UNAVAILABLE",
+    "ROOM_FULL",
+    "VERSION_MISMATCH",
+    "NOT_IN_ROOM",
+    "NOT_ALLOWED",
+    "CONTENT_BLOCKED"
   ],
   "events": {
     "names": [
@@ -846,7 +1023,12 @@
       "generation:phase",
       "generation:outcome",
       "share:change",
-      "state:change"
+      "state:change",
+      "room:change",
+      "room:message",
+      "room:data",
+      "room:lead",
+      "room:end"
     ],
     "replayedToLateSubscribers": [
       "message:mount",
@@ -923,6 +1105,7 @@
         "data",
         "messageId"
       ],
+      "room:*": "see sdk.room.events",
       "conversation:switch": [
         "conversationId"
       ],
@@ -1758,5 +1941,5 @@
       ]
     }
   },
-  "stageCommit": "c2c193923a6fb50c5a8c61629cea19691a800351"
+  "stageCommit": "2bbb46b516c02ca1bb0aeb2b8bd5b4b53a94dc5e"
 }
