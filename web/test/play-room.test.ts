@@ -51,6 +51,24 @@ describe("本人提問", () => {
   const signal = new AbortController().signal;
   const enter = async () => { const r = rig(); await r.open(create); r.tell(sync(CODE)); return r; };
 
+  it("重連從斷線到重新同步都不沿用本人的舊狀態，同支付版次也重新讀", async () => {
+    const { room, line, port, panels, tell } = await enter();
+    tell({ t: "ai", ai: { status: "ready" } });
+    tell({ t: "pay", roomId: ROOM, revision: 1 });
+    const link = room.host.state!.funding!;
+    room.host.personal!(link, ["advisor"]);
+    line("reconnecting"); line("online");
+    expect(room.host.state!.funding!.reconnecting).toBe(true);
+    tell({ ...sync(CODE), ai: { status: "ready" } } as RoomFrame);
+    expect(room.host.state!.funding).not.toBe(link);
+    expect(room.host.state!.funding!.reconnecting).toBeFalsy();
+    expect(port!.personal!()).toBe(false);
+    const waitFunding = vi.fn(async () => true);
+    room.setPanels({ ...panels, waitFunding });
+    await port!.waitFunding!();
+    expect(waitFunding).toHaveBeenCalledOnce();
+  });
+
   it("只採自己當前房間的 personal，關掉、重開、404 及離開都不沿用舊資格", async () => {
     const { port, tell, seen, room: { host } } = await enter();
     const off = { status: "off", siteOpen: true as const };

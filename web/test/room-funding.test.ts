@@ -321,3 +321,22 @@ it("僅本人從仍在全付轉回分攤承擔時通知，其他人或原本已�
   await changed(split(3, ["yu"], mine));
   expect(told).toEqual([{ kind: "splitRestored", roomId: "r1", latestEndAt: null }]);
 });
+
+it("同房等待只認最新連線與版次，離房、換房、卸載不補送", async () => {
+  reply = () => ({ body: at(1) });
+  const funding = await start();
+  link.value = { roomId: "r1", revision: 2 };
+  const waiting = funding.waitFunding();
+  await settle();
+  expect(funding.current()).toBe(false);
+  reply = () => ({ body: at(2) });
+  await settle(1000);
+  expect(await waiting).toBe(true);
+  for (const next of [null, { roomId: "r2", revision: 2 }, "dispose"] as const) {
+    link.value = { roomId: "r1", revision: 2, reconnecting: true };
+    const pending = funding.waitFunding();
+    if (next === "dispose") scope.stop(); else link.value = next;
+    expect(await pending).toBe(false);
+    await settle();
+  }
+});

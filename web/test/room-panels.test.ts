@@ -853,6 +853,68 @@ describe("AI 積分", () => {
       expect(link.relList.contains("noopener")).toBe(true);
     };
 
+    function delayRead() {
+      let release!: () => void;
+      const wait = new Promise<void>((done) => { release = done; });
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
+        if (String(url).includes("/room-funding/state")) await wait;
+        return fakeFetch(url, init);
+      });
+      return release;
+    }
+
+    it("重連早按支付：等本人狀態後直接進分攤，重複點擊只開一次", async () => {
+      const release = delayRead();
+      const { panels } = await start(sharing(2));
+      const first = panels.value.open("payment"), again = panels.value.open("payment");
+      await flush();
+      expect(byId("payment-stop")).toBeNull();
+      release();
+      expect(await Promise.all([first, again])).toEqual([true, true]);
+      await flush();
+      expect(byId("payment-stop")).not.toBeNull();
+      expect(at("state")).toHaveLength(1);
+    });
+
+    it.each(["join", "limit", "stop"])("重連早按 %s：同版次也要等新狀態，只送一次", async (act) => {
+      const first = act === "join" ? { ...none, modes: ["split"] } : sharing(2);
+      const { push } = await payment(first);
+      if (act === "limit") { await click("payment-limit"); await type("600"); }
+      const release = delayRead();
+      await push(first);
+      const path = act === "stop" ? "stop" : "start";
+      replies["POST /room-funding/" + path] = () => ({ body: act === "stop" ? stopping(3) : sharing(3) });
+      const button = byId(act === "stop" ? "payment-stop" : "pay-submit")!;
+      button.click(); button.click(); await flush();
+      expect(at(path)).toHaveLength(0);
+      release(); await flush();
+      expect(at(path)).toHaveLength(1);
+      expect(at(path)[0]!.body).toMatchObject(act === "stop" ? { paymentId: "s1" } : { mode: "split", creditLimit: act === "limit" ? 600 : null });
+    });
+
+    it("重連等待中付款已換人，不送舊的上限", async () => {
+      const { push } = await payment(sharing(2));
+      await click("payment-limit"); await type("600");
+      const release = delayRead();
+      await push(sharing(3, ["kai"], { paymentId: "new" }));
+      await click("pay-submit"); release(); await flush();
+      expect(at("start")).toHaveLength(0);
+    });
+
+    it("重連等待逾時只提示一次，遲到的本人狀態不補送", async () => {
+      const { push } = await payment(sharing(2));
+      const release = delayRead();
+      await push(sharing(2));
+      vi.useFakeTimers();
+      try {
+        byId("payment-stop")!.click();
+        await vi.advanceTimersByTimeAsync(5000);
+        expect(text()).toContain("這次沒有成功");
+        release(); await vi.advanceTimersByTimeAsync(100);
+        expect(at("stop")).toHaveLength(0);
+      } finally { vi.useRealTimers(); }
+    });
+
     it("只有平均分攤：直接是參與分攤，三件事都在按鈕之前，不用再點開", async () => {
       await payment({ ...none, modes: ["split"] });
       expect(head()).toBe("參與分攤");

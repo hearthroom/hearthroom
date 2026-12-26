@@ -9,7 +9,7 @@ import { authHeaders } from "./api";
 import { UPSTREAM_API } from "./config";
 
 /** 房間那一側給的：哪一間、支付狀態第幾版。每次重新連上都換一個新的物件。 */
-export interface RoomFundingLink { roomId: string; revision: number }
+export interface RoomFundingLink { roomId: string; revision: number; reconnecting?: boolean }
 
 /**
  * 「由我支付」「參與分攤」與「積分說明」是哪一版。改了面板或說明頁（RoomCreditsPage）的意思，要和計費伺服器一起換。
@@ -135,6 +135,7 @@ const NOT_READY_TRIES = 5, NOT_READY_MS = 1_000, LAST_MS = 3_000, LAST_TRIES = 2
  */
 export function useRoomFunding(deps: {
   link(): RoomFundingLink | null;
+  identity?(): string | undefined;
   token(): Promise<string | null>;
   /** 計費伺服器還不認得這間房時，請主站補開局。 */
   reopen(): Promise<unknown>;
@@ -145,6 +146,25 @@ export function useRoomFunding(deps: {
   /** 看著支付停下來的：這時才請人接著付。還沒有人付過的房間由卡片的等待室說；自己按停的不用再請他。 */
   const dropped = shallowRef(false);
   let run = 0, timer: ReturnType<typeof setTimeout> | undefined, notReady = 0, failures = 0, reopened = false;
+
+  // 即使版次相同，重連前的資料也不能替這條連線確認本人資格。只等原來那間房，不替操作重送。
+  const synced = shallowRef<RoomFundingLink | null>(null);
+  const disposed = shallowRef(false);
+  const current = () => !disposed.value && !!synced.value && deps.link() === synced.value;
+  function waitFunding(): Promise<boolean> {
+    if (current() || disposed.value) return Promise.resolve(current());
+    const identity = deps.identity?.(), roomId = deps.link()?.roomId;
+    return new Promise((resolve, reject) => {
+      const timeout = setTimeout(() => { unwatch(); reject(new FundingError("network")); }, 4000);
+      const unwatch = watch([synced, disposed, deps.link, () => deps.identity?.()], () => {
+        const same = identity === deps.identity?.() && (!roomId || roomId === deps.link()?.roomId);
+        if (!disposed.value && same && !current()) return;
+        clearTimeout(timeout);
+        unwatch();
+        resolve(same && current());
+      }, { flush: "sync" });
+    });
+  }
 
   function apply(next: FundingState) {
     const before = state.value;
@@ -178,24 +198,27 @@ export function useRoomFunding(deps: {
       if (mine === run && link && deps.link() === link) deps.personal?.(link, ids);
     };
     clearTimeout(timer);
-    if (!room || document.hidden) return;
+    if (!room || document.hidden || link?.reconnecting) return;
     const again = (ms: number) => { timer = setTimeout(() => { void refresh(); }, ms); };
     try {
       const token = await deps.token();
       if (!token || mine !== run) { updatePersonal([]); return; }
       const next = await fetchFundingState(token, room);
       if (mine !== run) return;
-      notReady = failures = 0;
-      if (next.revision >= (state.value?.revision ?? 0) && next.revision >= (link?.revision ?? 0)) {
-        updatePersonal(Array.isArray(next.personal) ? next.personal : []);
+      if (link && (next.revision < (state.value?.revision ?? 0) || next.revision < link.revision)) {
+        if (notReady++ < NOT_READY_TRIES) again(NOT_READY_MS);
+        return;
       }
+      notReady = failures = 0;
       apply(next);
+      updatePersonal(Array.isArray(next.personal) ? next.personal : []);
+      synced.value = link;
       if (!deps.link()) { if (untold() && ++lastTries <= LAST_TRIES) again(LAST_MS); else leave(""); }
     } catch (err) {
       if (mine !== run) return;
       updatePersonal([]);
       const code = fundingCode(err);
-      if (FUNDING_GONE.has(code)) state.value = null;
+      if (FUNDING_GONE.has(code)) { state.value = null; synced.value = link; }
       else if (code === "room_funding_not_ready") {
         if (++notReady > NOT_READY_TRIES) { state.value = null; return; }
         if (!reopened) { reopened = true; await deps.reopen().catch(() => {}); if (mine !== run) return; }
@@ -218,6 +241,6 @@ export function useRoomFunding(deps: {
   }, { immediate: true });
   const visible = () => { if (!document.hidden) { notReady = failures = 0; void refresh(); } };
   document.addEventListener("visibilitychange", visible);
-  onScopeDispose(() => { stop(); run++; clearTimeout(timer); document.removeEventListener("visibilitychange", visible); });
-  return { state, dropped, refresh, apply };
+  onScopeDispose(() => { disposed.value = true; stop(); run++; clearTimeout(timer); document.removeEventListener("visibilitychange", visible); });
+  return { state, dropped, refresh, apply, waitFunding, current };
 }

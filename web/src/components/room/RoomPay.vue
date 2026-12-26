@@ -13,6 +13,8 @@ import { topUpUrl } from "@/lib/topup";
 
 const props = defineProps<{
   roomId: string;
+  paymentId?: string;
+  beforePay(mode: FundingMode, paymentId?: string): Promise<boolean>;
   /** 「積分說明」的網址 */
   aboutHref: string;
   /** 可以選的支付方式；兩種都有時並排給他選，先停在第一種 */
@@ -56,6 +58,7 @@ let gone = false;
 onBeforeUnmount(() => { gone = true; });
 const wait = (ms: number) => new Promise((done) => { setTimeout(done, ms); });
 async function submit() {
+  const { paymentId } = props;
   const wanted = creditLimit.value, by = mode.value, same = `${by} ${wanted}`;
   if (sending.value || wanted === undefined || tooLow.value || noRoom.value) return;
   sending.value = true;
@@ -67,6 +70,8 @@ async function submit() {
       try {
         const token = await session.accessToken();
         if (!token) throw new FundingError("network");
+        if (!await props.beforePay(by, paymentId)) throw new FundingError("network");
+        if (gone) return;
         const next = await startFunding(token, { roomId: props.roomId, mode: by, creditLimit: wanted }, key);
         if (!gone) emit("done", next);
         return;

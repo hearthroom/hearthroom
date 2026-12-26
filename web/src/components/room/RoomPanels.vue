@@ -88,10 +88,19 @@ const push = (next: View) => show([...stack.value, next]);
 const back = () => show(stack.value.slice(0, -1));
 const closeAll = () => show([]);
 
-function open(panel: RoomPanelName, memberId?: string | null, anchor?: RoomAnchor): boolean {
+function open(panel: RoomPanelName, memberId?: string | null, anchor?: RoomAnchor): boolean | Promise<boolean> {
   const now = state.value;
   if (!now) return false;
-  if (panel === "payment") { if (!payStep.value) return false; void show([payStep.value]); return true; }
+  if (panel === "payment") {
+    if (!now.funding && now.aiOff === undefined) return false;
+    if (funding.current()) return showPayment();
+    if (!openingPayment) {
+      const before = stack.value;
+      openingPayment = waitFunding().then(ok => ok && before === stack.value && showPayment())
+        .finally(() => { openingPayment = null; });
+    }
+    return openingPayment;
+  }
   if (panel === "invite" || panel === "members") { void show([{ name: panel }]); return true; }
   // 舞台認得、這一版還沒有的面板：說做不到，不開一張空的
   if (panel !== "member") return false;
@@ -109,7 +118,7 @@ const roomRef = (): RoomRef | null => state.value ? { code: state.value.code, ca
 const showRestricted = (until: number) => { void show([{ name: "restricted", until }]); };
 const showBlockedExtensions = (names: string[]) => { if (names.length) void show([{ name: "blockedExtensions", names }]); };
 const showWithdrawn = () => { withdrawn.value = true; };
-defineExpose({ open, showRestricted, showBlockedExtensions, showWithdrawn, asked });
+defineExpose({ open, waitFunding, showRestricted, showBlockedExtensions, showWithdrawn, asked });
 
 watch(state, (now) => {
   if (now) { withdrawn.value = false; return; }
@@ -191,11 +200,27 @@ async function undoBlock(id: string, who: Person, room: RoomRef) {
 // ---- AI 積分 ----
 const funding = useRoomFunding({
   link: () => state.value?.funding ?? null,
+  identity: () => state.value?.code,
   token: () => session.accessToken(),
   reopen: async () => props.host.openFunding?.(),
   told: toldFunding,
   personal: (link, ids) => props.host.personal?.(link, ids),
 });
+let openingPayment: Promise<boolean> | null = null;
+function showPayment() {
+  if (!funding.current() || !payStep.value) return false;
+  void show([payStep.value]);
+  return true;
+}
+async function waitFunding() {
+  try { return await funding.waitFunding() && funding.current(); }
+  catch { toast.value = { message: t("rooms.actionFailed") }; return false; }
+}
+async function beforePay(mode: FundingMode, id?: string) {
+  const from = stake.value;
+  return await funding.waitFunding() && funding.current() && id === money.value?.mine?.paymentId &&
+    from === stake.value && modes.value.includes(mode) && (!!from || canPay.value);
+}
 const money = computed(() => { const now = funding.state.value; return now && state.value?.aiOff ? { ...now, ai: { status: "off" as const } } : now; });
 const nameOf = (id: string) => state.value?.members.find((m) => m.id === id)?.name ?? "";
 /** 一個人全付時才有。 */
@@ -335,7 +360,10 @@ async function stopPaying() {
   try {
     const token = await session.accessToken();
     if (!token) throw new Error("session required");
-    funding.apply(await stopFunding(token, { roomId, paymentId }));
+    if (!await funding.waitFunding() || !funding.current() || paymentId !== money.value?.mine?.paymentId || money.value.mine.status === "stopping" || !stake.value) return;
+    const next = await stopFunding(token, { roomId, paymentId });
+    if (state.value?.funding?.roomId !== roomId) return;
+    funding.apply(next);
     // 停止鈕換成別的了：焦點留在面板裡，用鍵盤的人才不會掉出去
     await nextTick();
     if (view.value?.name === "payment" && !body.value?.contains(document.activeElement)) body.value?.focus({ preventScroll: true });
@@ -491,7 +519,7 @@ const title = computed(() => {
 
         <!-- 改完上限回到上一張，看得到新的上限 -->
         <RoomPay
-          v-else-if="view.name === 'pay'" :key="`${view.roomId} ${view.modes}`" v-model:title="payTitle" :room-id="view.roomId" :modes="payModes(view)" :limit="view.limit" :share="view.share" :about-href="aboutUrl"
+          v-else-if="view.name === 'pay'" :key="`${view.roomId} ${view.modes}`" v-model:title="payTitle" :room-id="view.roomId" :payment-id="money?.mine?.paymentId" :before-pay="beforePay" :modes="payModes(view)" :limit="view.limit" :share="view.share" :about-href="aboutUrl"
           @close="back" @done="paid" @gone="(off) => { closeAll(); if (off) toast = { message: $t('rooms.pay.off') }; funding.refresh(); }"
         />
         <RoomPayment
