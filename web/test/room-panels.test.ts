@@ -1000,6 +1000,18 @@ describe("AI 積分", () => {
       expect(keys[2]).toBe(keys[0]);
     });
 
+    it("表單開著時少了一種付法：沒選的那種當場拿掉；選中的那種沒了就收起，不默默換成另一種", async () => {
+      const { push } = await payment({ ...open, revision: 1 });
+      await click("pay-mode-split");
+      await type("500");
+      await push({ ...open, revision: 2, modes: ["split"] });
+      expect([byId("pay-mode-host"), byId("pay-page-host")]).toEqual([null, null]);
+      expect([(byId("pay-limit") as HTMLInputElement).value, go()]).toEqual(["500", "參與分攤"]);
+      await push({ ...open, revision: 3, modes: ["host"] });
+      expect(byId("pay-submit")).toBeNull();
+      expect(at("start")).toEqual([]);
+    });
+
     it("沒設過上限的人重新加入：不給上限欄位", async () => {
       await payment(stopping(1, { creditLimit: null }));
       await click("payment-rejoin");

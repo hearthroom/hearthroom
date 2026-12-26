@@ -263,6 +263,8 @@ watch([stake, canPay], ([mine, can]) => {
 });
 // 停止後再存上限會變成重新加入：正在改的表單收回，要加入得他自己按
 watch(() => money.value?.mine?.status, (now) => { if (now === "stopping" && view.value?.name === "pay" && view.value.limit !== undefined) void show([...stack.value.slice(0, -1).filter((v) => v.name !== "payment"), { name: "payment" }]); });
+/** 表單開著時付法變少了，只留現在還能用的；改上限和付法無關。 */
+const payModes = (v: Extract<View, { name: "pay" }>) => v.limit === undefined ? v.modes.filter((m) => modes.value.includes(m)) : v.modes;
 /** 伺服器收下了。改上限、從分攤改過來的回到上一張；剛加入分攤的留在這裡，看得到自己已經在分攤。 */
 function paid(now: FundingState) {
   const under = stack.value[stack.value.length - 2];
@@ -474,7 +476,7 @@ const title = computed(() => {
 
         <!-- 改完上限回到上一張，看得到新的上限 -->
         <RoomPay
-          v-else-if="view.name === 'pay'" :key="`${view.roomId} ${view.modes}`" v-model:title="payTitle" :room-id="view.roomId" :modes="view.modes" :limit="view.limit" :share="view.share" :about-href="aboutUrl"
+          v-else-if="view.name === 'pay'" :key="`${view.roomId} ${view.modes}`" v-model:title="payTitle" :room-id="view.roomId" :modes="payModes(view)" :limit="view.limit" :share="view.share" :about-href="aboutUrl"
           @close="back" @done="paid" @gone="(off) => { closeAll(); if (off) toast = { message: $t('rooms.pay.off') }; funding.refresh(); }"
         />
         <RoomPayment

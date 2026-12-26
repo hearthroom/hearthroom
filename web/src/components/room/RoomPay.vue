@@ -85,6 +85,9 @@ async function submit() {
 }
 const reload = () => { location.reload(); };
 
+// 選中的付法現在不能用了：收起來，不換成另一種，免得他剛好按下去付錯。送出途中等伺服器回答
+watch([() => props.modes, sending], ([list, busy]) => { if (!busy && !limiting.value && !list.includes(mode.value)) emit("gone", false); });
+
 const picker = ref<HTMLElement | null>(null);
 async function pick(next: FundingMode, focus = false) {
   if (sending.value) return;
