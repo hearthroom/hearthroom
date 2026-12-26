@@ -78,6 +78,14 @@ export async function stopFunding(token: string, input: { roomId: string; paymen
   }
 }
 
+/** 本人提問（扣自己的積分）：回應原樣交給舞台去讀，它是一條串流。連不上就丟錯。 */
+export const postRoomAsk = (token: string, path: "/ask" | "/ask/stop", roomId: string, body: Record<string, unknown>, signal: AbortSignal) =>
+  fetch(`${UPSTREAM_API}/open/v1/room-ai${path}`, {
+    method: "POST", signal, headers: { ...authHeaders(token), "Content-Type": "application/json", Accept: "text/event-stream, application/json" }, body: JSON.stringify({ ...body, roomId }),
+  });
+/** 舞台說本人提問問得怎樣。started：真的問了新的一次，會扣自己的積分；拿回舊答案什麼都不說。 */
+export type RoomAskNotice = { kind: "started" } | { kind: "refused"; reason: "credits" | "busy" | "unavailable" | "network" } | { kind: "ended" };
+
 /** 這間房沒有支付這回事：沒開放、卡片不支援、已經離開。畫面整個不出現。 */
 export const FUNDING_GONE: ReadonlySet<string> = new Set(["room_funding_unavailable", "room_funding_unsupported"]);
 

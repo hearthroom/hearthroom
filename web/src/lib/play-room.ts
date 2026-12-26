@@ -10,6 +10,7 @@ import { ROOM_CODE_RE, roomApiProxyBase } from "../../../shared/room-proxy";
 import { ApiError } from "./api";
 import { communityRequest } from "./community";
 import { roomAiOpen, roomsDecided, roomsOpen, roomsPending } from "./features";
+import { postRoomAsk, type RoomAskNotice } from "./room-funding";
 import type { RoomPass } from "./room-invite";
 import type { RoomPanelHost, RoomPanelInfo, RoomPanelMember, RoomPanelName, RoomPanelState } from "./rooms";
 
@@ -39,6 +40,9 @@ export interface RoomPort {
   ai?(): boolean;
   /** 重新載入平常的這一頁。 */
   goSolo?(): void;
+  /** 本人提問：補上房間編號與登入送到計費伺服器。 */
+  askPost?(path: "/ask" | "/ask/stop", body: Record<string, unknown>, signal: AbortSignal): Promise<Response>;
+  asked?(notice: RoomAskNotice): void;
 }
 type PlatformFrame = { t: "room"; act: "end" } | { t: "room"; act: "remove"; to: string } | { t: "room"; act: "update"; set: { locked: boolean } };
 export interface RoomSocket extends RoomPort { hidden(hidden: boolean): void; stop(): void; ask(frame: PlatformFrame): Promise<void> }
@@ -70,6 +74,8 @@ export interface RoomPanelsRef {
   open(panel: RoomPanelName, memberId?: string | null): boolean;
   showRestricted(until: number): void;
   showWithdrawn(): void;
+  /** 本人提問問得怎樣，只有他自己這一頁知道。 */
+  asked?(notice: RoomAskNotice): void;
 }
 /** 遊玩頁現在這張卡。 */
 export interface PlayRoomPage {
@@ -92,6 +98,9 @@ const failure = (code: string, data?: Record<string, unknown>) => Object.assign(
 
 /** 聯機房間對這個人開不開：null＝還沒問到。 */
 export interface RoomGate { open(): boolean | null; decided(): Promise<boolean>; /** 這個站接了房間共同 AI。 */ ai(): boolean }
+
+/** 本人提問遇到還沒開局時多試幾次、隔多久；跟支付面板一樣。 */
+const ASK_TRIES = 5, ASK_WAIT_MS = 1_000;
 
 export function createPlayRoom(gate: RoomGate) {
   let page: PlayRoomPage | null = null;
@@ -223,6 +232,8 @@ export function createPlayRoom(gate: RoomGate) {
       offered: () => gate.open() === true,
       ai: () => gate.ai(),
       goSolo: () => load(at, null),
+      askPost,
+      asked: (notice) => tell((ref) => ref.asked?.(notice)),
       async open(request, sink, admitted) {
         if (!(await gate.decided())) throw failure("NOT_SUPPORTED");
         wanted.value = true;
@@ -254,6 +265,21 @@ export function createPlayRoom(gate: RoomGate) {
       },
       close() { state.value = null; line.close(); },
     };
+  }
+
+  /** 計費伺服器還不認得這間房時，請主站補開局再試。 */
+  async function askPost(path: "/ask" | "/ask/stop", body: Record<string, unknown>, signal: AbortSignal): Promise<Response> {
+    const code = state.value?.code;
+    for (let tries = 0; ; tries += 1) {
+      const now = state.value;
+      const link = now && now.code === code ? now.funding : null;
+      const token = link && await page?.token();
+      const res = link && token ? await postRoomAsk(token, path, link.roomId, body, signal) : null;
+      const early = res ? !res.ok && ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "room_funding_not_ready" : !link && !!now;
+      if (!early || tries >= ASK_TRIES || path === "/ask/stop") return res ?? new Response(JSON.stringify({ error: "room_funding_unavailable" }), { status: 404 });
+      if (!tries) await host.openFunding?.().catch(() => {});
+      await new Promise((done) => { setTimeout(done, ASK_WAIT_MS); });
+    }
   }
 
   const visible = () => socket?.hidden(document.hidden);
