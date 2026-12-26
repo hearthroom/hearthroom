@@ -45,8 +45,8 @@ const locked = computed(() => message.value === "locked" || (tooLow.value && (le
 const sending = ref(false);
 const message = ref<"" | "short" | "terms" | "locked" | "failed">("");
 watch([typed, mode], () => { if (message.value) message.value = ""; });
-const action = computed(() => limiting.value ? "rooms.pay.save" : mode.value === "split" ? "rooms.pay.split" : "rooms.pay.title");
-watchEffect(() => { title.value = t(message.value === "short" ? "rooms.pay.shortTitle" : limiting.value ? "rooms.pay.limit" : both.value ? "rooms.pay.method" : action.value); });
+const actionOf = (m: FundingMode) => limiting.value ? "rooms.pay.save" : m === "split" ? "rooms.pay.split" : "rooms.pay.title";
+watchEffect(() => { title.value = t(message.value === "short" ? "rooms.pay.shortTitle" : limiting.value ? "rooms.pay.limit" : both.value ? "rooms.pay.method" : actionOf(mode.value)); });
 
 /** 沒收到回應時用同一把鍵重送，不會重複開始；伺服器明確拒絕、或改了內容就換新的。 */
 let key = "", keyFor = "", gone = false;
@@ -117,7 +117,7 @@ function arrow(e: KeyboardEvent) {
         :disabled="sending" :data-testid="`pay-mode-${m}`" @click="pick(m)"
       >{{ $t(m === "split" ? "rooms.pay.modeSplit" : "rooms.pay.modeHost") }}</button>
     </div>
-    <!-- 兩種說明疊在同一格，高度取長的那個：切換時關閉鈕和下面的按鈕都不會跳 -->
+    <!-- 兩種說明疊在同一格，高度取長的那個；按鈕的字也一樣取寬的：切換時關閉鈕和按鈕都不會跳 -->
     <div class="pay__pages">
       <div v-for="m in modes" :key="m" class="pay__page" :class="{ 'pay__page--off': mode !== m }" :inert="mode !== m" :aria-hidden="mode !== m || undefined" :data-testid="`pay-page-${m}`">
         <template v-if="!limiting">
@@ -143,7 +143,7 @@ function arrow(e: KeyboardEvent) {
     </div>
     <p v-if="message === 'failed'" class="notice notice--error" role="alert">{{ $t("rooms.actionFailed") }}</p>
     <div class="modal__actions">
-      <button type="submit" class="btn btn--primary" :disabled="sending || creditLimit === undefined || tooLow || message === 'locked'" :aria-busy="sending" data-testid="pay-submit">{{ $t(action) }}</button>
+      <button type="submit" class="btn btn--primary" :disabled="sending || creditLimit === undefined || tooLow || message === 'locked'" :aria-busy="sending" data-testid="pay-submit"><span class="pay__go"><span v-for="m in modes" :key="m" :class="{ 'pay__page--off': mode !== m }" :aria-hidden="mode !== m || undefined">{{ $t(actionOf(m)) }}</span></span></button>
     </div>
   </form>
 </template>
@@ -158,6 +158,8 @@ function arrow(e: KeyboardEvent) {
 .pay__limit { gap: var(--s-2); font-size: 14px; }
 .pay__pages { display: grid; }
 .pay__page { grid-area: 1 / 1; min-width: 0; }
+.pay__go { display: grid; }
+.pay__go > span { grid-area: 1 / 1; }
 .pay__page--off { visibility: hidden; }
 .pay__modes { display: flex; }
 .pay__modes .seg__item { flex: 1; min-width: 0; height: var(--h-md); }

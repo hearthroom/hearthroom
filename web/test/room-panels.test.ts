@@ -841,6 +841,7 @@ describe("AI 積分", () => {
     const shown = () => byId("room-panel")!.textContent!.replace(/\s+/g, " ");
     const page = (mode: string) => byId(`pay-page-${mode}`)!;
     const bodies = () => at("start").map((r) => r.body);
+    const go = () => byId("pay-submit")!.querySelector(".pay__go > span:not([aria-hidden])")!.textContent;
     const head = () => document.querySelector(".sheet__title")!.textContent!.trim();
     const RULES = ["中途離開房間或停止分攤，仍會支付到這一局結束。", "其他分攤的人積分不夠或到上限時，你分攤的積分會變多。", "積分上限只能在開始前設定，開始後只能調高或取消。"];
 
@@ -865,11 +866,11 @@ describe("AI 積分", () => {
       expect([host!.textContent, split!.textContent]).toEqual(["房主支付", "平均分攤"]);
       expect(host!.getAttribute("aria-checked")).toBe("true");
       expect([page("host").hasAttribute("inert"), page("split").hasAttribute("inert")]).toEqual([false, true]);
-      expect(byId("pay-submit")!.textContent).toBe("由我支付");
+      expect(go()).toBe("由我支付");
       host!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); await flush();
       expect(document.activeElement).toBe(split);
       expect([page("host").hasAttribute("inert"), page("split").hasAttribute("inert")]).toEqual([true, false]);
-      expect(byId("pay-submit")!.textContent).toBe("參與分攤");
+      expect(go()).toBe("參與分攤");
       // 在分攤填過的上限不會跟著房主支付送出去
       await type("300");
       await click(host!);

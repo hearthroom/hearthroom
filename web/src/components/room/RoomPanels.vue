@@ -497,6 +497,8 @@ const title = computed(() => {
 <style scoped>
 .room-panel { display: grid; gap: var(--s-3); }
 .room-panel :deep(p) { margin: 0; }
+/* 韓文在空白處換行，不從詞中間斷開 */
+.room-panel:lang(ko), .room-bar:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
 .room-panel__rows { display: grid; margin: 0 calc(-1 * var(--s-2)); }
 .room-panel__host { padding-top: var(--s-2); border-top: 1px solid var(--line); }
 .room-panel:focus { outline: none; }
