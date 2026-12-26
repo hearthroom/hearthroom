@@ -37,6 +37,7 @@ const WS_HID_ID = "019a0000-0000-7000-8000-000000000202";
 const WS_RET_ID = "019a0000-0000-7000-8000-000000000203";
 
 interface MockEnvOpts {
+  roomSupported?: boolean;
   roomFunding?: Record<string, unknown> | null;
   workshops?: Array<{
     workshopId: string;
@@ -47,6 +48,7 @@ interface MockEnvOpts {
   }>;
   cardStatus?: "approved" | "unlisted" | "private";
   hostingKey?: string | null;
+  roleDetailHeadersSeen?: Array<string | null>;
 }
 
 let alice = "";
@@ -106,11 +108,13 @@ function mockProvider(opts: MockEnvOpts = {}) {
       });
     }
     if (url.pathname === "/open/v1/role/detail") {
+      opts.roleDetailHeadersSeen?.push(new Headers(init?.headers).get("Authorization"));
       const detail: Record<string, unknown> = {
         characterRoleId: url.searchParams.get("roleId") ?? PINNED_ID,
         roleName: "測試卡",
         roleWelcome: "Hello",
       };
+      if (opts.roomSupported !== undefined) detail.roomSupported = opts.roomSupported;
       if (opts.roomFunding) detail.roomFunding = opts.roomFunding;
       return Response.json(detail);
     }
@@ -224,62 +228,87 @@ afterEach(() => {
   setRoomMembershipGateway(null);
 });
 
-describe("② 卡片須宣告支援房間（roomFunding）", () => {
-  it("公開卡與不公開卡未宣告 roomFunding 拒開房；宣告 modes 或只宣告 personal 皆放行；作者測試房放行", async () => {
+describe("② 卡片須宣告支援房間（roomSupported 與舊版 modes 回退）", () => {
+  it("只認計費端 roomSupported（false 即使殘留 modes 也擋；缺欄才回退 modes 非空且不認單獨 personal）；公開讀取維持匿名；作者測試房放行", async () => {
     await seedCard("approved");
     const testEnv = makeEnv();
 
-    // 1. 公開卡（如 106851）沒有 roomFunding → 拒開房 403 room_card_not_supported
-    mockProvider({ roomFunding: null });
+    // 1. 缺欄且沒有 modes（如 106851）→ 拒開房 403 room_card_not_supported，且讀取角色詳情保持匿名
+    const anonHeaders: Array<string | null> = [];
+    mockProvider({ roomFunding: null, roleDetailHeadersSeen: anonHeaders });
     await expect(captureRoomCardVersion(testEnv, {
       roomId: "rid_no_decl_01",
       cardRef: seededCardId,
       viewerAllowAdult: true,
       hostAuthorization: "Bearer host",
     })).rejects.toMatchObject({ status: 403, message: "room_card_not_supported" });
+    expect(anonHeaders).toEqual([null]);
     vi.restoreAllMocks();
 
-    // 2. 公開卡宣告 modes: ["host", "split"] → 放行
+    // 2. 新伺服器 roomSupported: false 即使殘留 roomFunding.modes 也一律拒開房
+    mockProvider({ roomSupported: false, roomFunding: { modes: ["host"] } });
+    await expect(captureRoomCardVersion(testEnv, {
+      roomId: "rid_false_with_modes",
+      cardRef: seededCardId,
+      viewerAllowAdult: true,
+      hostAuthorization: "Bearer host",
+    })).rejects.toMatchObject({ status: 403, message: "room_card_not_supported" });
+    vi.restoreAllMocks();
+
+    // 3. 舊伺服器缺 roomSupported 且只有 roomFunding.personal（無 modes）→ 拒開房
+    mockProvider({ roomFunding: { personal: ["advisor"] } });
+    await expect(captureRoomCardVersion(testEnv, {
+      roomId: "rid_missing_only_personal",
+      cardRef: seededCardId,
+      viewerAllowAdult: true,
+      hostAuthorization: "Bearer host",
+    })).rejects.toMatchObject({ status: 403, message: "room_card_not_supported" });
+    vi.restoreAllMocks();
+
+    // 4. 新伺服器 roomSupported: true（即使只有 personal AI 或無 roomFunding，且維持匿名讀取）→ 放行，hostPay 為 false
+    const anonHeadersTrue: Array<string | null> = [];
+    mockProvider({ roomSupported: true, roomFunding: null, roleDetailHeadersSeen: anonHeadersTrue });
+    const okBool = await captureRoomCardVersion(testEnv, {
+      roomId: "rid_bool_true_01",
+      cardRef: seededCardId,
+      viewerAllowAdult: true,
+      hostAuthorization: "Bearer host",
+    });
+    expect(String(okBool.cardId)).toBe(seededCardId);
+    expect(okBool.hostPay).toBe(false);
+    expect(anonHeadersTrue).toEqual([null]);
+    vi.restoreAllMocks();
+
+    mockProvider({ roomSupported: true, roomFunding: { personal: ["advisor"] } });
+    const okBoolPersonal = await captureRoomCardVersion(testEnv, {
+      roomId: "rid_bool_personal_01",
+      cardRef: seededCardId,
+      viewerAllowAdult: true,
+      hostAuthorization: "Bearer host",
+    });
+    expect(String(okBoolPersonal.cardId)).toBe(seededCardId);
+    expect(okBoolPersonal.hostPay).toBe(false);
+    vi.restoreAllMocks();
+
+    // 5. 舊伺服器缺 roomSupported 時回退檢查 roomFunding.modes 非空 → 放行
     mockProvider({ roomFunding: { modes: ["host", "split"] } });
-    const okModes = await captureRoomCardVersion(testEnv, {
+    const okLegacyModes = await captureRoomCardVersion(testEnv, {
       roomId: "rid_modes_01",
       cardRef: seededCardId,
       viewerAllowAdult: true,
       hostAuthorization: "Bearer host",
     });
-    expect(String(okModes.cardId)).toBe(seededCardId);
+    expect(String(okLegacyModes.cardId)).toBe(seededCardId);
+    expect(okLegacyModes.hostPay).toBe(true);
     vi.restoreAllMocks();
 
-    // 3. 公開卡只宣告 personal（modes: ["personal"] 或 personal: ["advisor"]）→ 也算宣告支援房間，放行且 hostPay 為 false
-    mockProvider({ roomFunding: { modes: ["personal"] } });
-    const okPersonalMode = await captureRoomCardVersion(testEnv, {
-      roomId: "rid_personal_mode_01",
-      cardRef: seededCardId,
-      viewerAllowAdult: true,
-      hostAuthorization: "Bearer host",
-    });
-    expect(String(okPersonalMode.cardId)).toBe(seededCardId);
-    expect(okPersonalMode.hostPay).toBe(false);
-    vi.restoreAllMocks();
-
-    mockProvider({ roomFunding: { personal: ["advisor"] } });
-    const okPersonal = await captureRoomCardVersion(testEnv, {
-      roomId: "rid_personal_01",
-      cardRef: seededCardId,
-      viewerAllowAdult: true,
-      hostAuthorization: "Bearer host",
-    });
-    expect(String(okPersonal.cardId)).toBe(seededCardId);
-    expect(okPersonal.hostPay).toBe(false);
-    vi.restoreAllMocks();
-
-    // 4. 作者私人測試房（author_only）即使沒有 roomFunding 也放行作者開發試跑
+    // 6. 作者私人測試房（author_only）即使沒有宣告也放行作者開發試跑
     await resetDb();
     await roomsGate("on");
     identities({ alice: 71001, bob: 71002 });
     alice = await makeMember(71001);
     await seedCard("private");
-    mockProvider({ cardStatus: "private", roomFunding: null });
+    mockProvider({ cardStatus: "private", roomSupported: false, roomFunding: null });
     const okAuthor = await captureRoomCardVersion(testEnv, {
       roomId: "rid_author_01",
       cardRef: seededCardId,
@@ -292,12 +321,12 @@ describe("② 卡片須宣告支援房間（roomFunding）", () => {
     expect(okAuthor.accessMode).toBe("author_only");
   });
 
-  it("舊房間連結指向無宣告的公開卡：/invite 回 unsupported、/enter 拒 403、/card 拒 403（不帶進單人對話）", async () => {
+  it("舊房間連結指向無宣告的公開卡：可預覽時 /invite 回 unsupported、/enter 與 /card 拒 403；不可預覽時維持一致回應", async () => {
     await seedCard("approved");
     const testEnv = makeEnv();
     mockProvider({ roomFunding: null });
 
-    // 模擬升級前已留下的舊房間快照（沒有 roomFunding）
+    // 模擬升級前已留下的舊房間快照（沒有 roomSupported 與 roomFunding）
     const now = Date.now();
     const snapKey = "room-snapshots/legacy-no-room.json";
     await testEnv.ROOM_SNAPSHOTS!.put(snapKey, JSON.stringify({
@@ -319,9 +348,10 @@ describe("② 卡片須宣告支援房間（roomFunding）", () => {
       env.DB.prepare("INSERT INTO room_card_versions (room_id, card_id, provider, source_role_id, pinned_role_id, is_unlisted, version_token, snapshot_hash, extensions_json, created_at, expires_at, ended_at, keep_days, last_active_at) VALUES (?, ?, ?, ?, ?, 0, ?, 'h_legacy', '[]', ?, ?, NULL, 0, ?)").bind(ROOM_ID, Number(seededCardId), DEFAULT_PROVIDER, SOURCE_ID, PINNED_ID, PINNED_ID, now, now + 86_400_000, now),
     ]);
 
+    let canPreview = true;
     const stub: Partial<RoomStub> = {
       membership: async () => ({ roomId: ROOM_ID, memberId: "m_bob", version: PINNED_ID, from: null }),
-      preview: async () => ({ version: PINNED_ID, host: { name: "A", avatarUrl: "" }, people: [{ name: "A", avatarUrl: "" }], capacity: 4, full: false, spectatable: true }),
+      preview: async () => (canPreview ? { version: PINNED_ID, host: { name: "A", avatarUrl: "" }, people: [{ name: "A", avatarUrl: "" }], capacity: 4, full: false, spectatable: true } : null),
       enter: async () => ({ ok: true, ticket: "t", page: 1 }),
     };
     const app = new Hono<{ Bindings: Env }>();
@@ -332,7 +362,21 @@ describe("② 卡片須宣告支援房間（roomFunding）", () => {
       newCode: () => CODE,
     }));
 
-    // 邀請頁回 kind: "unsupported"（不露卡名與加入鈕）
+    // 不可預覽（上鎖／被移出）時，/invite 與 /enter 都維持一致的 unavailable／ROOM_UNAVAILABLE，不洩露卡片宣告狀態
+    canPreview = false;
+    const lockedInv = await app.request(`https://c.test/v1/rooms/${CODE}/invite`, { headers: bearer("bob") }, testEnv);
+    expect(lockedInv.status).toBe(200);
+    expect(await lockedInv.json()).toEqual({ kind: "unavailable" });
+    const lockedEnt = await app.request(`https://c.test/v1/rooms/${CODE}/enter`, {
+      method: "POST",
+      headers: { ...bearer("bob"), "Content-Type": "application/json" },
+      body: JSON.stringify({}),
+    }, testEnv);
+    expect(lockedEnt.status).toBe(404);
+    expect(await lockedEnt.json()).toEqual({ error: "ROOM_UNAVAILABLE" });
+
+    // 可預覽時，邀請頁回 kind: "unsupported"（不露卡名與加入鈕）
+    canPreview = true;
     const inv = await app.request(`https://c.test/v1/rooms/${CODE}/invite`, { headers: bearer("bob") }, testEnv);
     expect(inv.status).toBe(200);
     expect(await inv.json()).toEqual({ kind: "unsupported" });
@@ -351,6 +395,59 @@ describe("② 卡片須宣告支援房間（roomFunding）", () => {
     const cardRes = await worker.fetch(new Request(`https://c.test/v1/rooms/${CODE}/card`, { headers: bearer("bob") }), testEnv as never, { waitUntil() {}, passThroughOnException() {} } as never);
     expect(cardRes.status).toBe(403);
     expect(await cardRes.json()).toMatchObject({ error: "room_card_not_supported" });
+  });
+
+  it("讀不到鎖定快照（缺綁定、R2 暫時失敗、缺檔）一律 fail-closed 並回可重試 503 NETWORK，不得進房或產生可加入預覽", async () => {
+    await seedCard("approved");
+    const testEnv = makeEnv();
+    mockProvider({ roomSupported: true });
+    const now = Date.now();
+    const snapKey = "room-snapshots/missing-or-failing.json";
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO room_card_snapshots (snapshot_hash, r2_key, byte_size, created_at, last_referenced_at) VALUES ('h_fail', ?, 200, ?, ?)").bind(snapKey, now, now),
+      env.DB.prepare("INSERT INTO room_card_versions (room_id, card_id, provider, source_role_id, pinned_role_id, is_unlisted, version_token, snapshot_hash, extensions_json, created_at, expires_at, ended_at, keep_days, last_active_at) VALUES (?, ?, ?, ?, ?, 0, ?, 'h_fail', '[]', ?, ?, NULL, 0, ?)").bind(ROOM_ID, Number(seededCardId), DEFAULT_PROVIDER, SOURCE_ID, PINNED_ID, PINNED_ID, now, now + 86_400_000, now),
+    ]);
+
+    let enterCalled = 0;
+    const stub: Partial<RoomStub> = {
+      membership: async () => null,
+      preview: async () => ({ version: PINNED_ID, host: { name: "A", avatarUrl: "" }, people: [{ name: "A", avatarUrl: "" }], capacity: 4, full: false, spectatable: true }),
+      enter: async () => { enterCalled++; return { ok: true, ticket: "t", page: 1 }; },
+    };
+    const app = new Hono<{ Bindings: Env }>();
+    app.onError((e, c) => (e instanceof HttpError ? c.json({ error: e.message, ...e.extra }, e.status) : c.json({ error: "internal" }, 500 as never)));
+    app.route("/", createRoomEntryRoutes({
+      rooms: () => ({ idFromName: () => ({ toString: () => ROOM_ID }), idFromString: () => ({ toString: () => ROOM_ID }), get: () => stub as RoomStub }),
+      cards: roomCards(() => "zh-Hant"),
+      newCode: () => CODE,
+    }));
+
+    const cases: Array<{ label: string; envOverride: Env }> = [
+      { label: "缺綁定 ROOM_SNAPSHOTS", envOverride: { ...testEnv, ROOM_SNAPSHOTS: undefined } as unknown as Env },
+      {
+        label: "R2 暫時讀失敗",
+        envOverride: {
+          ...testEnv,
+          ROOM_SNAPSHOTS: { get: async () => { throw new Error("r2_transient_io"); } },
+        } as unknown as Env,
+      },
+      { label: "R2 缺檔（null）", envOverride: testEnv },
+    ];
+
+    for (const { label, envOverride } of cases) {
+      const inv = await app.request(`https://c.test/v1/rooms/${CODE}/invite`, { headers: bearer("bob") }, envOverride);
+      expect(inv.status, `${label} /invite status`).toBe(503);
+      expect(await inv.json(), `${label} /invite body`).toMatchObject({ error: "NETWORK", reason: "room_snapshot_unavailable" });
+
+      const ent = await app.request(`https://c.test/v1/rooms/${CODE}/enter`, {
+        method: "POST",
+        headers: { ...bearer("bob"), "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      }, envOverride);
+      expect(ent.status, `${label} /enter status`).toBe(503);
+      expect(await ent.json(), `${label} /enter body`).toMatchObject({ error: "NETWORK", reason: "room_snapshot_unavailable" });
+    }
+    expect(enterCalled).toBe(0);
   });
 });
 

@@ -51,13 +51,18 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
     },
     async check(c, roomId, viewer, joining) {
       const member = await callerMember(c);
-      const found = await checkRoomJoinCardEligibility(
-        c.env,
-        roomId,
-        { ...viewer, memberId: member?.id, externalId: member?.externalId, provider: member?.provider },
-        Date.now(),
-        joining ? "join_new" : "member_read",
-      );
+      let found: Awaited<ReturnType<typeof checkRoomJoinCardEligibility>>;
+      try {
+        found = await checkRoomJoinCardEligibility(
+          c.env,
+          roomId,
+          { ...viewer, memberId: member?.id, externalId: member?.externalId, provider: member?.provider },
+          Date.now(),
+          joining ? "join_new" : "member_read",
+        );
+      } catch (e) {
+        throw refusedCard(e);
+      }
       if (found.ok) return { ok: true, card: shown(c, found.card, found.room.card_id), sourceRoleId: found.room.source_role_id, version: found.room.version_token, extensions: found.extensions };
       // 擴充的分級跟卡片一樣對待：看不到的人連擴充的名字與房裡的人都看不到
       const kept = (reason: string) => found.error === "extension_unusable" && found.extensions?.some((x) => x.reason === reason);

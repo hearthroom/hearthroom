@@ -249,9 +249,11 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     const person = await personOf(c, member, id.toString());
     const join = { text: await textRules(c), join: { spectator: b.spectator === true, resume: b.resume as number | undefined } };
     if (!card.ok) {
-      if (card.reason === "unsupported") throw refuse("NOT_ALLOWED", { reason: "room_card_not_supported" });
       // 進不去的房間不說是卡片的問題，跟沒有這間一樣
-      if (card.reason !== "gone") throw refuse(await room.preview(member.id) ? "NOT_ALLOWED" : "ROOM_UNAVAILABLE");
+      if (card.reason !== "gone") {
+        if (!(await room.preview(member.id))) throw refuse("ROOM_UNAVAILABLE");
+        throw refuse("NOT_ALLOWED", card.reason === "unsupported" ? { reason: "room_card_not_supported" } : undefined);
+      }
       // 這一間結束了，原本的成員可能還有開好的下一間：由房間回答。沒有這個版本，進不去任何房間
       const asked = await room.enter(code, "", person, join);
       if (!asked.ok && asked.ended) await markRoomEndedForRecentRooms(c.env.DB, code, Date.now()).catch(() => undefined);

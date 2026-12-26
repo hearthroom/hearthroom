@@ -1851,9 +1851,9 @@ export async function checkRoomJoinCardEligibility(
   if ((isAdult(decision.card) || isUnlisted) && !viewer.allowAdult) {
     return { ok: false, status: 403, error: "adult_content" };
   }
-  if (accessMode !== "author_only" && env.ROOM_SNAPSHOTS) {
-    const snap = await readRoomSnapshot(env, room.snapshot_hash).catch(() => null);
-    if (snap && !declaresRoomSupport(snap.roleDetail)) {
+  if (accessMode !== "author_only") {
+    const snap = await readRoomSnapshot(env, room.snapshot_hash);
+    if (!declaresRoomSupport(snap.roleDetail)) {
       return { ok: false, status: 403, error: "room_card_not_supported" };
     }
   }
@@ -1913,15 +1913,16 @@ const declaresHostPay = (roleDetail: Record<string, unknown>): boolean => {
   return Array.isArray(modes) && modes.includes("host");
 };
 
-/** 卡片是否明確宣告支援多人房間：roomFunding.modes 非空，或只宣告 personal 皆算。 */
+/**
+ * 卡片是否明確宣告支援多人房間：
+ * - 優先認計費端公開角色詳情的頂層布林 `roomSupported`（與登入者、開關、測試名單無關）；
+ *   只要 `roomSupported` 為布林即為唯一依據（即使殘留 `roomFunding.modes`，`false` 仍擋）。
+ * - 僅在 `roomSupported` 缺席（舊伺服器）時，退回檢查 `roomFunding.modes` 非空字串陣列（不看 `personal`）。
+ */
 export function declaresRoomSupport(roleDetail: Record<string, unknown>): boolean {
-  const rf = roleDetail.roomFunding as { modes?: unknown; personal?: unknown } | null | undefined;
-  if (!rf || typeof rf !== "object") return false;
-  const hasModes = Array.isArray(rf.modes) && rf.modes.some((m) => typeof m === "string" && m.trim().length > 0);
-  const hasPersonal = rf.personal === true
-    || (typeof rf.personal === "string" && rf.personal.trim().length > 0)
-    || (Array.isArray(rf.personal) && rf.personal.some((p) => typeof p === "string" && p.trim().length > 0));
-  return hasModes || hasPersonal;
+  if (typeof roleDetail.roomSupported === "boolean") return roleDetail.roomSupported;
+  const modes = (roleDetail.roomFunding as { modes?: unknown } | null | undefined)?.modes;
+  return Array.isArray(modes) && modes.some((m) => typeof m === "string" && m.trim().length > 0);
 }
 
 /**
@@ -1958,7 +1959,12 @@ async function readRoomSnapshot(env: Env, snapshotHash: string): Promise<RoomCar
     .bind(snapshotHash)
     .first<{ r2_key: string }>();
   if (!snapRow?.r2_key) throw new HttpError(503, "room_snapshot_unavailable");
-  const obj = await env.ROOM_SNAPSHOTS.get(snapRow.r2_key);
+  let obj: R2ObjectBody | null;
+  try {
+    obj = await env.ROOM_SNAPSHOTS.get(snapRow.r2_key);
+  } catch {
+    throw new HttpError(503, "room_snapshot_unavailable");
+  }
   if (!obj) throw new HttpError(503, "room_snapshot_unavailable");
   try {
     const parsed = (await obj.json()) as Partial<RoomCardSnapshotPayload> & { schema?: number };
