@@ -3,7 +3,7 @@ import { normalizeRoomCode, normalizeRoomMemberId } from "./member-blocks";
 import { operationOf } from "./moderation";
 import { bumpOp } from "./ops-metrics";
 import { readRoomAlertThresholds } from "./room-alerts";
-import { parseRoomReportShortCode, roomReportShortCode } from "./room-report-code";
+import { generateRoomReportShortCode, normalizeRoomReportShortCode } from "./room-report-code";
 import { HttpError, pickLocale, type Localized } from "./types";
 
 /**
@@ -106,7 +106,7 @@ export interface RoomReportBridge {
 export interface SubmitRoomReportResult {
   id: string;
   groupId: string;
-  shortCode: string;
+  shortCode: string | null;
   reason: RoomReportReason;
   createdAt: number;
   status: "received";
@@ -120,7 +120,7 @@ export interface SubmitRoomReportResult {
 export interface MyRoomReportItem {
   id: string;
   groupId: string;
-  shortCode: string;
+  shortCode: string | null;
   cardName: string | null;
   reason: RoomReportReason;
   createdAt: number;
@@ -339,6 +339,7 @@ async function isGameRateLimitExhausted(
 type PriorOpRow = {
   id: string;
   group_id: string;
+  short_code: string | null;
   room_code: string;
   target_room_member_id: string;
   anchor_seq: number | null;
@@ -350,9 +351,10 @@ type PriorOpRow = {
 
 async function findPriorOp(db: D1Database, reporterId: string, operationId: string): Promise<PriorOpRow | null> {
   return (await db.prepare(`
-    SELECT id, group_id, room_code, target_room_member_id, anchor_seq, reason, note, created_at, closed_at
-    FROM room_reports
-    WHERE reporter_member_id = ? AND operation_id = ?
+    SELECT r.id, r.group_id, g.short_code, r.room_code, r.target_room_member_id, r.anchor_seq, r.reason, r.note, r.created_at, r.closed_at
+    FROM room_reports r
+    LEFT JOIN room_report_groups g ON g.id = r.group_id
+    WHERE r.reporter_member_id = ? AND r.operation_id = ?
   `).bind(reporterId, operationId).first<PriorOpRow>()) ?? null;
 }
 
@@ -376,7 +378,7 @@ function replayResultOrConflict(
   return {
     id: priorOp.id,
     groupId: priorOp.group_id,
-    shortCode: roomReportShortCode(priorOp.group_id),
+    shortCode: priorOp.short_code ?? null,
     reason: priorOp.reason,
     createdAt: priorOp.created_at,
     status: "received",
@@ -386,19 +388,20 @@ function replayResultOrConflict(
   };
 }
 
-/** Allocates a fresh UUID whose 40-bit short-code prefix does not collide with any existing group. */
-async function allocateUniqueGroupId(db: D1Database): Promise<string> {
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const candidate = crypto.randomUUID();
-    const parsed = parseRoomReportShortCode(roomReportShortCode(candidate));
-    if (!parsed) return candidate;
+/** Allocates a fresh random short code not currently stored in `room_report_groups`. */
+async function allocateUniqueShortCode(
+  db: D1Database,
+  codeGenerator: () => string = generateRoomReportShortCode,
+): Promise<string> {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const candidate = normalizeRoomReportShortCode(codeGenerator()) ?? generateRoomReportShortCode();
     const exists = await db
-      .prepare("SELECT 1 FROM room_report_groups WHERE id >= ?1 AND id < ?2 LIMIT 1")
-      .bind(parsed.uuidPrefix, parsed.upperBound)
+      .prepare("SELECT 1 FROM room_report_groups WHERE short_code = ?")
+      .bind(candidate)
       .first();
     if (!exists) return candidate;
   }
-  return crypto.randomUUID();
+  return generateRoomReportShortCode();
 }
 
 /**
@@ -673,6 +676,8 @@ export async function submitRoomReport(
     operationId: unknown;
     replaceReportId?: unknown;
     roomBridge: RoomReportBridge | null | undefined;
+    /** Optional short-code generator override for deterministic collision tests. */
+    codeGenerator?: () => string;
     now: number;
   },
 ): Promise<SubmitRoomReportResult> {
@@ -866,11 +871,12 @@ export async function submitRoomReport(
     const messagesJson = sanitized.payload;
 
     const openGroup = await db.prepare(`
-      SELECT id, due_at, count
+      SELECT id, short_code, due_at, count
       FROM room_report_groups
       WHERE room_code = ? AND target_member_id = ? AND closed_at IS NULL
     `).bind(roomCode, evidence.targetAccountKey).first<{
       id: string;
+      short_code: string | null;
       due_at: number;
       count: number;
     }>();
@@ -879,13 +885,15 @@ export async function submitRoomReport(
     // stored evidence hash (another reporter's dismissed case NEVER swallows this reporter's report).
     if (!openGroup && replaceReportId === null) {
       const priorClosed = await db.prepare(`
-        SELECT id, group_id, reason, created_at
-        FROM room_reports
-        WHERE room_code = ? AND target_member_id = ? AND reporter_member_id = ? AND evidence_hash = ? AND closed_at IS NOT NULL
+        SELECT r.id, r.group_id, g.short_code, r.reason, r.created_at
+        FROM room_reports r
+        JOIN room_report_groups g ON g.id = r.group_id
+        WHERE r.room_code = ? AND r.target_member_id = ? AND r.reporter_member_id = ? AND r.evidence_hash = ? AND r.closed_at IS NOT NULL
         LIMIT 1
       `).bind(roomCode, evidence.targetAccountKey, input.reporterId, evidenceHash).first<{
         id: string;
         group_id: string;
+        short_code: string | null;
         reason: RoomReportReason;
         created_at: number;
       }>();
@@ -895,7 +903,7 @@ export async function submitRoomReport(
         return {
           id: priorClosed.id,
           groupId: priorClosed.group_id,
-          shortCode: roomReportShortCode(priorClosed.group_id),
+          shortCode: priorClosed.short_code ?? null,
           reason: priorClosed.reason,
           createdAt: priorClosed.created_at,
           status: "received",
@@ -1046,7 +1054,7 @@ export async function submitRoomReport(
       return {
         id: replaceReportId,
         groupId: openGroup.id,
-        shortCode: roomReportShortCode(openGroup.id),
+        shortCode: openGroup.short_code ?? null,
         reason,
         createdAt: input.now,
         status: "received",
@@ -1086,7 +1094,12 @@ export async function submitRoomReport(
     }
 
     const dueAt = input.now + NORMAL_SLA_MS;
-    const fallbackGroupId = openGroup ? openGroup.id : await allocateUniqueGroupId(db);
+    const codeGenerator = input.codeGenerator ?? generateRoomReportShortCode;
+    // Always prepare a fresh candidate UUID + unique random short_code (never reuse `openGroup.id`!),
+    // so if a reviewer closes `openGroup` between read and `db.batch()`, `INSERT OR IGNORE` creates
+    // a fresh open group and the player's report succeeds instead of failing with 503.
+    let fallbackGroupId = crypto.randomUUID();
+    let fallbackShortCode = await allocateUniqueShortCode(db, codeGenerator);
     const reportId = crypto.randomUUID();
     const auditId = crypto.randomUUID();
     const reporterCode = await reporterCodeOf(input.reporterId);
@@ -1101,187 +1114,202 @@ export async function submitRoomReport(
 
     const resolvedGroupSql = "(SELECT id FROM room_report_groups WHERE room_code = ?2 AND target_member_id = ?3 AND closed_at IS NULL)";
     const REPORT_COMMITTED = "EXISTS (SELECT 1 FROM room_reports r WHERE r.id = ?)";
-    const writes: D1PreparedStatement[] = [
-      needsShortRateLimit
-        ? db.prepare(`
-            INSERT OR IGNORE INTO room_report_groups (
-              id, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
-              created_at, due_at, count, revision
+    const buildWrites = (candidateGroupId: string, candidateShortCode: string): D1PreparedStatement[] => {
+      const batch: D1PreparedStatement[] = [
+        needsShortRateLimit
+          ? db.prepare(`
+              INSERT OR IGNORE INTO room_report_groups (
+                id, short_code, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
+                created_at, due_at, count, revision
+              )
+              SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, 0
+              WHERE NOT EXISTS (
+                SELECT 1 FROM game_action_limits
+                WHERE operation = 'room_report_10m' AND subject = ?13 AND bucket = ?14 AND count >= ?15
+              )
+            `).bind(
+              candidateGroupId,
+              candidateShortCode,
+              roomCode,
+              evidence.targetAccountKey,
+              targetClass,
+              evidence.cardId,
+              snapshotCardName,
+              evidence.cardVersion.slice(0, 128),
+              evidence.restricted ? 1 : 0,
+              evidence.roomEndedAt,
+              input.now,
+              dueAt,
+              input.reporterId,
+              shortBucket,
+              ROOM_REPORT_SHORT_WINDOW_LIMIT,
             )
-            SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 0
-            WHERE NOT EXISTS (
-              SELECT 1 FROM game_action_limits
-              WHERE operation = 'room_report_10m' AND subject = ?12 AND bucket = ?13 AND count >= ?14
+          : db.prepare(`
+              INSERT OR IGNORE INTO room_report_groups (
+                id, short_code, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
+                created_at, due_at, count, revision
+              ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 0, 0)
+            `).bind(
+              candidateGroupId,
+              candidateShortCode,
+              roomCode,
+              evidence.targetAccountKey,
+              targetClass,
+              evidence.cardId,
+              snapshotCardName,
+              evidence.cardVersion.slice(0, 128),
+              evidence.restricted ? 1 : 0,
+              evidence.roomEndedAt,
+              input.now,
+              dueAt,
+            ),
+        needsShortRateLimit
+          ? db.prepare(`
+              INSERT INTO room_reports (
+                id, group_id, room_code, reporter_member_id, reporter_code,
+                target_member_id, target_room_member_id, anchor_seq, evidence_hash, reason, note,
+                operation_id, created_at, due_at
+              )
+              SELECT
+                ?1, ${resolvedGroupSql}, ?2, ?4, ?5,
+                ?3, ?6, ?7, ?8, ?9, ?10,
+                ?11, ?12, ?13
+              WHERE NOT EXISTS (
+                SELECT 1 FROM game_action_limits
+                WHERE operation = 'room_report_10m' AND subject = ?4 AND bucket = ?14 AND count >= ?15
+              )
+            `).bind(
+              reportId,
+              roomCode,
+              evidence.targetAccountKey,
+              input.reporterId,
+              reporterCode,
+              resolvedBridgeTargetId,
+              anchorSeq,
+              evidenceHash,
+              reason,
+              note,
+              operationId,
+              input.now,
+              dueAt,
+              shortBucket,
+              ROOM_REPORT_SHORT_WINDOW_LIMIT,
             )
-          `).bind(
-            fallbackGroupId,
-            roomCode,
-            evidence.targetAccountKey,
-            targetClass,
-            evidence.cardId,
-            snapshotCardName,
-            evidence.cardVersion.slice(0, 128),
-            evidence.restricted ? 1 : 0,
-            evidence.roomEndedAt,
-            input.now,
-            dueAt,
-            input.reporterId,
-            shortBucket,
-            ROOM_REPORT_SHORT_WINDOW_LIMIT,
-          )
-        : db.prepare(`
-            INSERT OR IGNORE INTO room_report_groups (
-              id, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
-              created_at, due_at, count, revision
-            ) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0, 0)
-          `).bind(
-            fallbackGroupId,
-            roomCode,
-            evidence.targetAccountKey,
-            targetClass,
-            evidence.cardId,
-            snapshotCardName,
-            evidence.cardVersion.slice(0, 128),
-            evidence.restricted ? 1 : 0,
-            evidence.roomEndedAt,
-            input.now,
-            dueAt,
-          ),
-      needsShortRateLimit
-        ? db.prepare(`
-            INSERT INTO room_reports (
-              id, group_id, room_code, reporter_member_id, reporter_code,
-              target_member_id, target_room_member_id, anchor_seq, evidence_hash, reason, note,
-              operation_id, created_at, due_at
-            )
-            SELECT
-              ?1, ${resolvedGroupSql}, ?2, ?4, ?5,
-              ?3, ?6, ?7, ?8, ?9, ?10,
-              ?11, ?12, ?13
-            WHERE NOT EXISTS (
-              SELECT 1 FROM game_action_limits
-              WHERE operation = 'room_report_10m' AND subject = ?4 AND bucket = ?14 AND count >= ?15
-            )
-          `).bind(
-            reportId,
-            roomCode,
-            evidence.targetAccountKey,
-            input.reporterId,
-            reporterCode,
-            resolvedBridgeTargetId,
-            anchorSeq,
-            evidenceHash,
-            reason,
-            note,
-            operationId,
-            input.now,
-            dueAt,
-            shortBucket,
-            ROOM_REPORT_SHORT_WINDOW_LIMIT,
-          )
-        : db.prepare(`
-            INSERT INTO room_reports (
-              id, group_id, room_code, reporter_member_id, reporter_code,
-              target_member_id, target_room_member_id, anchor_seq, evidence_hash, reason, note,
-              operation_id, created_at, due_at
-            ) VALUES (
-              ?1, ${resolvedGroupSql}, ?2, ?4, ?5,
-              ?3, ?6, ?7, ?8, ?9, ?10,
-              ?11, ?12, ?13
-            )
-          `).bind(
-            reportId,
-            roomCode,
-            evidence.targetAccountKey,
-            input.reporterId,
-            reporterCode,
-            resolvedBridgeTargetId,
-            anchorSeq,
-            evidenceHash,
-            reason,
-            note,
-            operationId,
-            input.now,
-            dueAt,
-          ),
-      db.prepare(`
-        INSERT INTO room_report_evidence (report_id, group_id, messages_json, created_at, expires_at)
-        SELECT ?1, ${resolvedGroupSql}, ?4, ?5, ?6
-        WHERE EXISTS (SELECT 1 FROM room_reports r WHERE r.id = ?1)
-      `).bind(reportId, roomCode, evidence.targetAccountKey, messagesJson, input.now, expiresAt),
-      db.prepare(`
-        UPDATE room_report_groups
-        SET count = count + 1,
-            revision = revision + 1,
-            due_at = MIN(due_at, ?3),
-            room_ended_at = COALESCE(room_ended_at, ?4),
-            restricted = MAX(restricted, ?5),
-            card_name = CASE WHEN card_name <> '' THEN card_name ELSE ?6 END
-        WHERE room_code = ?1 AND target_member_id = ?2 AND closed_at IS NULL
-          AND ${REPORT_COMMITTED}
-      `).bind(roomCode, evidence.targetAccountKey, dueAt, evidence.roomEndedAt, evidence.restricted ? 1 : 0, snapshotCardName, reportId),
-      db.prepare(`
-        INSERT OR IGNORE INTO room_report_group_participants (group_id, member_id)
-        SELECT g.id, mr.member_id
-        FROM room_report_groups g
-        JOIN member_recent_rooms mr ON mr.room_code = g.room_code
-        WHERE g.room_code = ?1 AND g.target_member_id = ?2 AND g.closed_at IS NULL
-          AND ${REPORT_COMMITTED}
-      `).bind(roomCode, evidence.targetAccountKey, reportId),
-      db.prepare(`
-        INSERT OR IGNORE INTO room_report_group_participants (group_id, member_id)
-        SELECT g.id, j.value
-        FROM room_report_groups g
-        CROSS JOIN json_each(?3) j
-        WHERE g.room_code = ?1 AND g.target_member_id = ?2 AND g.closed_at IS NULL
-          AND ${REPORT_COMMITTED}
-      `).bind(roomCode, evidence.targetAccountKey, JSON.stringify(participantKeys), reportId),
-      db.prepare(`
-        INSERT INTO audit_log ${auditColumns}
-        SELECT ?1, 'room_report', g.id, ?4, 'human', ?5, '', '{}', ?6, ?7, ?8
-        FROM room_report_groups g
-        WHERE g.room_code = ?2 AND g.target_member_id = ?3 AND g.closed_at IS NULL
-          AND ${REPORT_COMMITTED}
-      `).bind(
-        auditId,
-        roomCode,
-        evidence.targetAccountKey,
-        input.reporterId,
-        isAppend ? "evidence_appended" : "received",
-        JSON.stringify({ reportId, reason }),
-        operationId,
-        input.now,
-        reportId,
-      ),
-    ];
-
-    if (needsShortRateLimit) {
-      writes.push(
+          : db.prepare(`
+              INSERT INTO room_reports (
+                id, group_id, room_code, reporter_member_id, reporter_code,
+                target_member_id, target_room_member_id, anchor_seq, evidence_hash, reason, note,
+                operation_id, created_at, due_at
+              ) VALUES (
+                ?1, ${resolvedGroupSql}, ?2, ?4, ?5,
+                ?3, ?6, ?7, ?8, ?9, ?10,
+                ?11, ?12, ?13
+              )
+            `).bind(
+              reportId,
+              roomCode,
+              evidence.targetAccountKey,
+              input.reporterId,
+              reporterCode,
+              resolvedBridgeTargetId,
+              anchorSeq,
+              evidenceHash,
+              reason,
+              note,
+              operationId,
+              input.now,
+              dueAt,
+            ),
         db.prepare(`
-          INSERT INTO game_action_limits(operation, subject, bucket, count)
-          SELECT 'room_report_10m', ?1, ?2, 1 WHERE ${REPORT_COMMITTED}
-          ON CONFLICT(operation, subject) DO UPDATE SET
-            bucket = excluded.bucket,
-            count = CASE WHEN game_action_limits.bucket = excluded.bucket THEN game_action_limits.count + 1 ELSE 1 END
-        `).bind(input.reporterId, shortBucket, reportId),
-      );
-    }
+          INSERT INTO room_report_evidence (report_id, group_id, messages_json, created_at, expires_at)
+          SELECT ?1, ${resolvedGroupSql}, ?4, ?5, ?6
+          WHERE EXISTS (SELECT 1 FROM room_reports r WHERE r.id = ?1)
+        `).bind(reportId, roomCode, evidence.targetAccountKey, messagesJson, input.now, expiresAt),
+        db.prepare(`
+          UPDATE room_report_groups
+          SET count = count + 1,
+              revision = revision + 1,
+              due_at = MIN(due_at, ?3),
+              room_ended_at = COALESCE(room_ended_at, ?4),
+              restricted = MAX(restricted, ?5),
+              card_name = CASE WHEN card_name <> '' THEN card_name ELSE ?6 END
+          WHERE room_code = ?1 AND target_member_id = ?2 AND closed_at IS NULL
+            AND ${REPORT_COMMITTED}
+        `).bind(roomCode, evidence.targetAccountKey, dueAt, evidence.roomEndedAt, evidence.restricted ? 1 : 0, snapshotCardName, reportId),
+        db.prepare(`
+          INSERT OR IGNORE INTO room_report_group_participants (group_id, member_id)
+          SELECT g.id, mr.member_id
+          FROM room_report_groups g
+          JOIN member_recent_rooms mr ON mr.room_code = g.room_code
+          WHERE g.room_code = ?1 AND g.target_member_id = ?2 AND g.closed_at IS NULL
+            AND ${REPORT_COMMITTED}
+        `).bind(roomCode, evidence.targetAccountKey, reportId),
+        db.prepare(`
+          INSERT OR IGNORE INTO room_report_group_participants (group_id, member_id)
+          SELECT g.id, j.value
+          FROM room_report_groups g
+          CROSS JOIN json_each(?3) j
+          WHERE g.room_code = ?1 AND g.target_member_id = ?2 AND g.closed_at IS NULL
+            AND ${REPORT_COMMITTED}
+        `).bind(roomCode, evidence.targetAccountKey, JSON.stringify(participantKeys), reportId),
+        db.prepare(`
+          INSERT INTO audit_log ${auditColumns}
+          SELECT ?1, 'room_report', g.id, ?4, 'human', ?5, '', '{}', ?6, ?7, ?8
+          FROM room_report_groups g
+          WHERE g.room_code = ?2 AND g.target_member_id = ?3 AND g.closed_at IS NULL
+            AND ${REPORT_COMMITTED}
+        `).bind(
+          auditId,
+          roomCode,
+          evidence.targetAccountKey,
+          input.reporterId,
+          isAppend ? "evidence_appended" : "received",
+          JSON.stringify({ reportId, reason }),
+          operationId,
+          input.now,
+          reportId,
+        ),
+      ];
+      if (needsShortRateLimit) {
+        batch.push(
+          db.prepare(`
+            INSERT INTO game_action_limits(operation, subject, bucket, count)
+            SELECT 'room_report_10m', ?1, ?2, 1 WHERE ${REPORT_COMMITTED}
+            ON CONFLICT(operation, subject) DO UPDATE SET
+              bucket = excluded.bucket,
+              count = CASE WHEN game_action_limits.bucket = excluded.bucket THEN game_action_limits.count + 1 ELSE 1 END
+          `).bind(input.reporterId, shortBucket, reportId),
+        );
+      }
+      return batch;
+    };
 
-    // Short retry (1 retry) on transient D1 errors; if persistence still fails,
-    // keep DO retention lock intact (`shouldReleaseLock = false`), record ops_metrics error, and return 503.
+    // Short retry (1 retry) on transient D1 errors + up to 5 regenerations if a concurrent writer
+    // claimed the exact same `short_code` between pre-check and `INSERT OR IGNORE`; if persistence
+    // still fails, keep DO retention lock intact (`shouldReleaseLock = false`) and return 503.
     let submitRes: D1Result[] = [];
-    for (let attempt = 0; attempt < 2; attempt++) {
+    let transientRetries = 0;
+    let codeCollisionRetries = 0;
+    for (;;) {
       try {
-        submitRes = await db.batch(writes);
+        submitRes = await db.batch(buildWrites(fallbackGroupId, fallbackShortCode));
         break;
       } catch (err) {
-        if (/UNIQUE constraint/.test(String(err))) {
+        const msg = String(err);
+        if (/UNIQUE constraint/.test(msg)) {
           shouldReleaseLock = true;
           const racedOp = await findPriorOp(db, input.reporterId, operationId);
           if (racedOp) return replayResultOrConflict(racedOp, expectedOp);
           throw new HttpError(409, "room_report_operation_conflict");
         }
-        if (attempt === 0) {
+        if (/NOT NULL constraint/.test(msg) && codeCollisionRetries < 5) {
+          codeCollisionRetries++;
+          fallbackGroupId = crypto.randomUUID();
+          fallbackShortCode = await allocateUniqueShortCode(db, codeGenerator);
+          continue;
+        }
+        if (transientRetries === 0) {
+          transientRetries++;
           const maybeCommitted = await findPriorOp(db, input.reporterId, operationId).catch(() => null);
           if (maybeCommitted) {
             shouldReleaseLock = true;
@@ -1303,15 +1331,21 @@ export async function submitRoomReport(
     }
 
     shouldReleaseLock = true;
-    const saved = await db.prepare("SELECT group_id FROM room_reports WHERE id = ?").bind(reportId).first<{ group_id: string }>();
+    const saved = await db.prepare(`
+      SELECT r.group_id, g.short_code
+      FROM room_reports r
+      JOIN room_report_groups g ON g.id = r.group_id
+      WHERE r.id = ?
+    `).bind(reportId).first<{ group_id: string; short_code: string | null }>();
     const finalGroupId = saved?.group_id ?? fallbackGroupId;
+    const finalShortCode = saved ? saved.short_code : null;
 
     await bumpOp(db, "room_reports", isAppend ? "append" : "submit", "success").catch(() => undefined);
 
     return {
       id: reportId,
       groupId: finalGroupId,
-      shortCode: roomReportShortCode(finalGroupId),
+      shortCode: finalShortCode,
       reason,
       createdAt: input.now,
       status: "received",
@@ -1321,6 +1355,47 @@ export async function submitRoomReport(
   } finally {
     await releaseLock();
   }
+}
+
+/**
+ * Idempotently backfills random unique `short_code` values onto legacy `room_report_groups` rows
+ * whose `short_code IS NULL`. Uses the partial index `room_report_groups_missing_short_code`
+ * (reads 0 rows once complete) and retries on UNIQUE collisions. Safe to re-run repeatedly.
+ */
+export async function backfillRoomReportShortCodes(
+  db: D1Database,
+  opts: { batchSize?: number; codeGenerator?: () => string } = {},
+): Promise<{ updated: number; remaining: number }> {
+  const bounded = Math.max(1, Math.min(200, Math.floor(opts.batchSize ?? 100)));
+  const codeGenerator = opts.codeGenerator ?? generateRoomReportShortCode;
+  const { results } = await db
+    .prepare("SELECT id FROM room_report_groups WHERE short_code IS NULL ORDER BY id ASC LIMIT ?")
+    .bind(bounded)
+    .all<{ id: string }>();
+  if (results.length === 0) return { updated: 0, remaining: 0 };
+
+  let updated = 0;
+  for (const row of results) {
+    for (let attempt = 0; attempt < 8; attempt++) {
+      const candidate = normalizeRoomReportShortCode(codeGenerator()) ?? generateRoomReportShortCode();
+      try {
+        const res = await db
+          .prepare("UPDATE room_report_groups SET short_code = ?1 WHERE id = ?2 AND short_code IS NULL")
+          .bind(candidate, row.id)
+          .run();
+        if (res.meta.changes) updated++;
+        break;
+      } catch (err) {
+        if (/UNIQUE constraint/.test(String(err)) && attempt < 7) continue;
+        throw err;
+      }
+    }
+  }
+
+  const remRow = await db
+    .prepare("SELECT COUNT(*) AS n FROM room_report_groups WHERE short_code IS NULL")
+    .first<{ n: number }>();
+  return { updated, remaining: remRow?.n ?? 0 };
 }
 
 /** Lists a member's own submitted room reports (receipt status + cardName only, never exposes evidence or others' details). */
@@ -1333,7 +1408,7 @@ export async function myRoomReports(
   const pageSize = Math.max(1, Math.min(PAGE_MAX, Math.floor(opts.limit ?? PAGE_DEFAULT)));
   const locale = opts.locale ?? "zh-Hant";
   const { results } = await db.prepare(`
-    SELECT r.id, r.group_id, g.card_name, c.names AS card_names, r.reason, r.created_at, g.closed_at, g.result
+    SELECT r.id, r.group_id, g.short_code, g.card_name, c.names AS card_names, r.reason, r.created_at, g.closed_at, g.result
     FROM room_reports r
     JOIN room_report_groups g ON g.id = r.group_id
     LEFT JOIN cards c ON c.id = g.card_id
@@ -1343,6 +1418,7 @@ export async function myRoomReports(
   `).bind(reporterId, pageSize + 1, offset).all<{
     id: string;
     group_id: string;
+    short_code: string | null;
     card_name: string;
     card_names: string | null;
     reason: RoomReportReason;
@@ -1364,7 +1440,7 @@ export async function myRoomReports(
       return {
         id: r.id,
         groupId: r.group_id,
-        shortCode: roomReportShortCode(r.group_id),
+        shortCode: r.short_code ?? null,
         cardName,
         reason: r.reason,
         createdAt: r.created_at,

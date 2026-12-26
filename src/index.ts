@@ -12,7 +12,7 @@ import { createMemberBlockRoutes } from "./member-block-routes";
 import { createRoomReportRoutes } from "./room-report-routes";
 import { roomModerationRoutes } from "./room-moderation-routes";
 import { roomAvatar } from "./room-avatar";
-import { purgeExpiredRoomReportData } from "./room-reports";
+import { backfillRoomReportShortCodes, purgeExpiredRoomReportData } from "./room-reports";
 import { markCardReportsOverdue } from "./card-reports";
 import { CHAT_BODY_MISSING, chatBodyObservation } from "../shared/chat-body-observation";
 import { nextRankOutageExpiry, rankOutageExposureKey, type RankOutageExposure } from './rank-outage-exposure';
@@ -4496,6 +4496,8 @@ export default {
         .catch(async () => { console.warn('Review snapshot retention purge unavailable'); await bumpOp(cronEnv.DB, 'review_retention', 'purge', 'error'); }));
       run(purgeExpiredRoomReportData(cronEnv.DB, event.scheduledTime)
         .catch(async () => { console.warn('Room report retention purge unavailable'); await bumpOp(cronEnv.DB, 'room_reports', 'purge', 'error'); }));
+      run(backfillRoomReportShortCodes(cronEnv.DB)
+        .catch(() => console.warn('Room report short code backfill unavailable')));
       // 進行中的房間：卡片被撤回就收房、停權的帳號移出、文字規則改了就送
       run(reviewActiveRooms(cronEnv, event.scheduledTime).catch(() => { console.warn('Active room review unavailable'); }));
       run(deliverRoomReportDeadlineAlerts(cronEnv.DB, cronEnv.CARD_REPORT_DISCORD_WEBHOOK, event.scheduledTime, fetch, cronEnv.COMMUNITY_SITE_URL)

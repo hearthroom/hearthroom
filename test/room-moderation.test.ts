@@ -6,6 +6,7 @@ import {
   roomMutedUntil,
 } from "../src/room-moderation";
 import {
+  backfillRoomReportShortCodes,
   purgeExpiredRoomReportData,
   recordMemberRoomParticipation,
   submitRoomReport,
@@ -718,9 +719,47 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
         ["m1"],
       ],
       [
-        "shortCodeLookup",
-        "EXPLAIN QUERY PLAN SELECT * FROM room_report_groups g WHERE g.id >= ?1 AND g.id < ?2 LIMIT 2",
-        ["a3f9c021-4b", "a3f9c021-4b\uffff"],
+        "shortCodeExactLookup",
+        "EXPLAIN QUERY PLAN SELECT * FROM room_report_groups g WHERE g.short_code = ?",
+        ["RR-ABCD-EFGH"],
+      ],
+      [
+        "shortCodeQueueOpen",
+        `EXPLAIN QUERY PLAN
+         SELECT g.id, tm.handle, am.handle
+         FROM room_report_groups g
+         LEFT JOIN members tm ON tm.id = g.target_member_id
+         LEFT JOIN members am ON am.id = g.assigned_to
+         WHERE g.closed_at IS NULL
+           AND g.target_member_id <> ?1
+           AND g.target_account_class = 'normal'
+           AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
+           AND g.short_code = ?2
+         ORDER BY g.id ASC
+         LIMIT 31 OFFSET 0`,
+        ["rev1", "RR-ABCD-EFGH"],
+      ],
+      [
+        "shortCodeQueueAllCount",
+        `EXPLAIN QUERY PLAN
+         SELECT COUNT(*) AS n
+         FROM room_report_groups g
+         WHERE g.target_member_id <> ?1
+           AND g.target_account_class = 'normal'
+           AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
+           AND g.short_code = ?2`,
+        ["rev1", "RR-ABCD-EFGH"],
+      ],
+      [
+        "backfillMissingShortCode",
+        "EXPLAIN QUERY PLAN SELECT id FROM room_report_groups WHERE short_code IS NULL ORDER BY id ASC LIMIT 50",
+        [],
       ],
     ] as const;
 
@@ -872,14 +911,26 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     expect((await call(`/v1/moderation/room-reports/${repQa.shortCode}`, { token: "rev1" })).status).toBe(404);
     expect(await (await call(`/v1/moderation/room-reports?tab=all&q=${repQa.shortCode}`, { token: "rev1" })).json()).toEqual({ items: [], total: 0, hasNext: false });
 
-    // 5. Claim & close via shortCode succeed while rooms gate is OFF, write canonical UUID into audit_log,
-    // and decrement open queue `total` from 2 -> 1; closed case remains findable via tab=all&q=shortCode!
-    const claimRes = await call(`/v1/moderation/room-reports/${rowNormal.shortCode}/claim`, {
+    // 5. Mutations (claim & close) MUST require canonical full UUID (reject shortCode with 404),
+    // and accept uppercase full UUID consistently with queue search (P3); closing while rooms gate is OFF
+    // decrements open queue `total` from 2 -> 1 and closed case remains findable via tab=all&q=shortCode!
+    expect((await call(`/v1/moderation/room-reports/${rowNormal.shortCode}/claim`, {
+      method: "POST", token: "rev1", body: { revision: 1, operationId: crypto.randomUUID() },
+    })).status).toBe(404);
+    expect((await call(`/v1/moderation/room-reports/${rowNormal.shortCode}/close`, {
+      method: "POST", token: "rev1",
+      body: { result: "dismissed", disposition: "none", internalNote: "Attempt close by shortCode", revision: 1, operationId: crypto.randomUUID() },
+    })).status).toBe(404);
+
+    // Uppercase full UUID works on detail, claim, and close.
+    const upperId = repNormal.groupId.toUpperCase();
+    expect((await call(`/v1/moderation/room-reports/${upperId}`, { token: "rev1" })).status).toBe(200);
+    const claimRes = await call(`/v1/moderation/room-reports/${upperId}/claim`, {
       method: "POST", token: "rev1", body: { revision: 1, operationId: crypto.randomUUID() },
     });
     expect(claimRes.status).toBe(200);
     expect(await claimRes.json()).toMatchObject({ id: repNormal.groupId, shortCode: rowNormal.shortCode, revision: 2, claimed: true });
-    const closeRes = await call(`/v1/moderation/room-reports/${rowNormal.shortCode}/close`, {
+    const closeRes = await call(`/v1/moderation/room-reports/${upperId}/close`, {
       method: "POST", token: "rev1",
       body: { result: "dismissed", disposition: "none", internalNote: "No violation", revision: 2, operationId: crypto.randomUUID() },
     });
@@ -904,22 +955,164 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     expect(await (await call("/v1/moderation/room-reports?tab=all&q=not-a-valid-code", { token: "rev1" })).json()).toEqual({ items: [], total: 0, hasNext: false });
     expect((await call(`/v1/moderation/room-reports?tab=open&q=${"x".repeat(101)}`, { token: "rev1" })).status).toBe(400);
 
-    // 6. Synthetic 40-bit prefix collision handling: 2 visible rows -> 409 room_report_code_ambiguous;
-    // when one of the two colliding rows is recused, caller gets the other visible row with zero oracle!
-    const basePrefix = repNormal.groupId.slice(0, 11); // xxxxxxxx-xx
-    const collidingId = `${basePrefix}ff-4fff-8fff-ffffffffffff`;
-    await env.DB.prepare(`
-      INSERT INTO room_report_groups (
-        id, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
-        created_at, due_at, count, revision
-      ) VALUES (?, 'ROOMCOLLID', ?, 'normal', NULL, 'Wolf', 'v1', 0, NULL, ?, ?, 1, 1)
-    `).bind(collidingId, bobId, Date.now(), Date.now() + 86_400_000).run();
-    const ambigRes = await call(`/v1/moderation/room-reports/${rowNormal.shortCode}`, { token: "rev1" });
-    expect(ambigRes.status).toBe(409);
-    expect(await ambigRes.text()).toContain("room_report_code_ambiguous");
-    // rev2 is recused from ROOMCODE01 (repNormal), NOT from ROOMCOLLID -> sees ONLY collidingId (zero oracle on repNormal!)
-    const rev2NonAmbig = await call(`/v1/moderation/room-reports/${rowNormal.shortCode}`, { token: "rev2" });
-    expect(rev2NonAmbig.status).toBe(200);
-    expect((await rev2NonAmbig.json() as { id: string }).id).toBe(collidingId);
+    // 6. Stored short_code DB uniqueness, creation-time collision regeneration, idempotent backfill, and close-race safety!
+    const storedRow = await env.DB.prepare("SELECT short_code FROM room_report_groups WHERE id = ?")
+      .bind(repNormal.groupId).first<{ short_code: string | null }>();
+    expect(storedRow?.short_code).toBe(rowNormal.shortCode);
+
+    // Direct duplicate short_code violates UNIQUE index.
+    await expect(
+      env.DB.prepare(`
+        INSERT INTO room_report_groups (
+          id, short_code, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
+          created_at, due_at, count, revision
+        ) VALUES (?, ?, 'ROOMDUP001', ?, 'normal', NULL, 'Wolf', 'v1', 0, NULL, ?, ?, 1, 1)
+      `).bind(crypto.randomUUID(), rowNormal.shortCode, bobId, Date.now(), Date.now() + 86_400_000).run(),
+    ).rejects.toThrow(/UNIQUE/);
+
+    // Creation-time collision retry (both pre-check AND race-time batch collision after pre-check!):
+    const carolId = await makeMember(71003);
+    const collidingCodes = [rowNormal.shortCode, "RR-ZZZZ-9999"];
+    let genIdx = 0;
+    const repAfterCollision = await submitRoomReport(env.DB, {
+      roomCode: "ROOMCOLL99",
+      reporterId: carolId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      codeGenerator: () => collidingCodes[genIdx++] ?? "RR-YYYY-8888",
+      now: Date.now() + 3000,
+    });
+    expect(repAfterCollision.shortCode).toBe("RR-ZZZZ-9999");
+
+    // Race-time collision: another writer steals "RR-RACE-7777" AFTER pre-check and BEFORE db.batch() ->
+    // batch catches NOT NULL constraint on group_id, regenerates to "RR-RACE-8888", and succeeds!
+    let stoleCodeDuringRace = false;
+    const codeRaceCodes = ["RR-RACE-7777", "RR-RACE-8888"];
+    let codeRaceIdx = 0;
+    const codeRacingDb = new Proxy(env.DB, {
+      get(target, prop, receiver) {
+        if (prop === "batch") {
+          return async (stmts: D1PreparedStatement[]) => {
+            if (!stoleCodeDuringRace) {
+              stoleCodeDuringRace = true;
+              await env.DB.prepare(`
+                INSERT INTO room_report_groups (
+                  id, short_code, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
+                  created_at, due_at, count, revision
+                ) VALUES (?, 'RR-RACE-7777', 'ROOMSTOLEN', ?, 'normal', NULL, 'Wolf', 'v1', 0, NULL, ?, ?, 1, 1)
+              `).bind(crypto.randomUUID(), bobId, Date.now(), Date.now() + 86_400_000).run();
+            }
+            return target.batch(stmts);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const repAfterRaceCollision = await submitRoomReport(codeRacingDb, {
+      roomCode: "ROOMCOLL98",
+      reporterId: carolId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "spam",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      codeGenerator: () => codeRaceCodes[codeRaceIdx++] ?? "RR-RACE-9999",
+      now: Date.now() + 3500,
+    });
+    expect(stoleCodeDuringRace).toBe(true);
+    expect(repAfterRaceCollision.shortCode).toBe("RR-RACE-8888");
+
+    // Idempotent backfill for legacy rows with short_code = NULL (handles collision and is safe to re-run).
+    const legacyId1 = crypto.randomUUID();
+    const legacyId2 = crypto.randomUUID();
+    await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO room_report_groups (
+          id, short_code, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
+          created_at, due_at, count, revision
+        ) VALUES (?, NULL, 'ROOMLEG001', ?, 'normal', NULL, 'Wolf', 'v1', 0, NULL, ?, ?, 1, 1)
+      `).bind(legacyId1, bobId, Date.now(), Date.now() + 86_400_000),
+      env.DB.prepare(`
+        INSERT INTO room_report_groups (
+          id, short_code, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
+          created_at, due_at, count, revision
+        ) VALUES (?, NULL, 'ROOMLEG002', ?, 'normal', NULL, 'Wolf', 'v1', 0, NULL, ?, ?, 1, 1)
+      `).bind(legacyId2, bobId, Date.now(), Date.now() + 86_400_000),
+    ]);
+    const bfCodes = [rowNormal.shortCode, "RR-LEGA-2222", "RR-LEGB-3333"];
+    let bfIdx = 0;
+    const bf1 = await backfillRoomReportShortCodes(env.DB, {
+      batchSize: 10,
+      codeGenerator: () => bfCodes[bfIdx++] ?? "RR-LEGC-4444",
+    });
+    expect(bf1).toEqual({ updated: 2, remaining: 0 });
+    const leg1After = await env.DB.prepare("SELECT short_code FROM room_report_groups WHERE id = ?").bind(legacyId1).first<{ short_code: string }>();
+    const leg2After = await env.DB.prepare("SELECT short_code FROM room_report_groups WHERE id = ?").bind(legacyId2).first<{ short_code: string }>();
+    expect(new Set([leg1After?.short_code, leg2After?.short_code])).toEqual(new Set(["RR-LEGA-2222", "RR-LEGB-3333"]));
+    // Re-running backfill is a pure no-op and never overwrites existing short codes.
+    const bf2 = await backfillRoomReportShortCodes(env.DB, { batchSize: 10 });
+    expect(bf2).toEqual({ updated: 0, remaining: 0 });
+    expect((await env.DB.prepare("SELECT short_code FROM room_report_groups WHERE id = ?").bind(legacyId1).first<{ short_code: string }>())?.short_code).toBe(leg1After?.short_code);
+
+    // P1 close-race: second reporter reads openGroup G1, reviewer closes G1 via real close route BEFORE reporter's batch runs ->
+    // new report MUST succeed into a fresh open group G2 (distinct UUID + distinct shortCode), never 503!
+    const raceFirst = await submitRoomReport(env.DB, {
+      roomCode: "ROOMRACE01",
+      reporterId: aliceId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      now: Date.now() + 4000,
+    });
+    let closedDuringRace = false;
+    const racingDb = new Proxy(env.DB, {
+      get(target, prop, receiver) {
+        if (prop === "batch") {
+          return async (stmts: D1PreparedStatement[]) => {
+            if (!closedDuringRace) {
+              closedDuringRace = true;
+              const raceClose = await call(`/v1/moderation/room-reports/${raceFirst.groupId}/close`, {
+                method: "POST",
+                token: "rev1",
+                body: { result: "dismissed", disposition: "none", internalNote: "Closed mid-flight", revision: 1, operationId: crypto.randomUUID() },
+              });
+              expect(raceClose.status).toBe(200);
+            }
+            return target.batch(stmts);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const raceSecond = await submitRoomReport(racingDb, {
+      roomCode: "ROOMRACE01",
+      reporterId: carolId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "spam",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      now: Date.now() + 5000,
+    });
+    expect(closedDuringRace).toBe(true);
+    expect(raceSecond.stored).toBe(true);
+    expect(raceSecond.groupId).not.toBe(raceFirst.groupId);
+    expect(raceSecond.shortCode).toMatch(SHORT_CODE_RE);
+    expect(raceSecond.shortCode).not.toBe(raceFirst.shortCode);
+    const oldRaceGroup = await env.DB.prepare("SELECT closed_at, short_code FROM room_report_groups WHERE id = ?")
+      .bind(raceFirst.groupId).first<{ closed_at: number | null; short_code: string | null }>();
+    const newRaceGroup = await env.DB.prepare("SELECT closed_at, short_code, count FROM room_report_groups WHERE id = ?")
+      .bind(raceSecond.groupId).first<{ closed_at: number | null; short_code: string | null; count: number }>();
+    expect(oldRaceGroup?.closed_at).toBeTypeOf("number");
+    expect(newRaceGroup?.closed_at).toBeNull();
+    expect(newRaceGroup?.count).toBe(1);
+    expect(newRaceGroup?.short_code).toBe(raceSecond.shortCode);
   });
 });
