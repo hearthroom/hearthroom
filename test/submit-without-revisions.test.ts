@@ -111,6 +111,28 @@ describe.each([true, false])("a submission without revisions (sealed in the back
   });
 });
 
+// 先前上架、沒有權限紀錄的卡：作者不改內容再送一次就會補上，這是它們唯一的補救方法
+describe("a listed card without an access record", () => {
+  beforeEach(async () => {
+    flags.WORK_SHARING_ENABLED = flags.ASYNC_SEAL_ENABLED = "false";
+    await approve((await submit(plain())).json.versionId);
+    flags.WORK_SHARING_ENABLED = flags.ASYNC_SEAL_ENABLED = "true";
+    expect([await count("managed_work_access"), await listed()]).toEqual([0, 1]);
+  });
+
+  it.each([["without revisions", false], ["with revisions", true]])("can be submitted again unchanged, %s, and has its public access at once", async (_name, named) => {
+    const res = await submit({ ...plain(), ...(named ? await revisions() : {}) });
+    expect([res.status, res.json.submissionStatus]).toEqual([200, "pending"]);
+    expect(await policy()).toMatchObject({ access: "public", restriction: "none", sync_state: "complete", approved: 1 });
+    expect(await listed()).toBe(1);
+    expect((await approve(res.json.versionId)).status).toBe(200);
+    expect(await policy()).toMatchObject({ access: "public", sync_state: "complete" });
+    expect((await setAccess("private")).status).toBe(200);
+    expect((await setAccess("public")).status).toBe(200);
+    expect(await listed()).toBe(1);
+  });
+});
+
 describe("what a submission without revisions may not do", () => {
   it("keeps a private card private until a reviewer approves it", async () => {
     expect((await submit(plain())).status).toBe(201);
