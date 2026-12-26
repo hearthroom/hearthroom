@@ -623,7 +623,7 @@ describe("AI 積分", () => {
     await shut(true);
     expect(byId("pay-submit")).toBeNull();
     panels.value.open("members"); await flush();
-    expect(byId("room-payment")!.textContent).toContain("AI 暫時不能用");
+    expect(byId("room-payment")!.textContent).toContain("目前無法使用 AI");
     await click("room-payment");
     expect(byId("pay-submit")).toBeNull();
     await shut(false);
@@ -802,7 +802,7 @@ describe("AI 積分", () => {
     await shut(true);
     expect(byId(`room-pay-${reason}`)).toBeNull();
     panels.value.open("payment"); await flush();
-    expect(byId("payment-paused")!.textContent).toBe("AI 暫時不能用");
+    expect(byId("payment-paused")!.textContent).toBe("目前無法使用 AI");
     expect(byId("payment-topup")).toBeNull();
     expect(byId("payment-stop")).not.toBeNull();
     expect(byId("payment-limit")!.tagName).not.toBe("BUTTON");
@@ -818,7 +818,7 @@ describe("AI 積分", () => {
     replies["POST /room-funding/start"] = () => ({ status: 403, body: { error: "room_funding_unavailable" } });
     await click("pay-submit");
     expect(byId("pay-submit")).toBeNull();
-    expect(document.querySelector(".toast")!.textContent).toContain("AI 暫時不能用");
+    expect(document.querySelector(".toast")!.textContent).toContain("目前無法使用 AI");
   });
 
   it("正在改上限時站方關掉：回到支付面板，不留一張按了沒用的", async () => {
@@ -832,7 +832,7 @@ describe("AI 積分", () => {
 
   describe("本人提問（軍師）", () => {
     const tell = async (panels: any, notice: unknown) => { panels.value.asked(notice); await flush(); };
-    const SAID = "提問的積分由你支付";
+    const SAID = "個人提問的積分由你支付";
 
     it("別人在支付時也說清楚由自己支付；同一間房只說一次，重新整理後不再說，換一間會再說", async () => {
       const { panels } = await start(others(1));

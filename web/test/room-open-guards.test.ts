@@ -1,6 +1,6 @@
 /**
  * 聯機開放前雙守門（前端介面＋五語文案）：
- * 1. RoomInvitePage 收到 kind:"unsupported"：直接說明「這張卡還不支援多人」，沒有加入／旁觀按鈕、不帶進單人對話；
+ * 1. RoomInvitePage 收到 kind:"unsupported"：直接說明「這張卡不支援多人房間」，沒有加入／旁觀按鈕、不帶進單人對話；
  * 2. PlayPage 帶 ?room=<code> 遇 GET /v1/rooms/:code/card 回 403 room_card_not_supported：導回 /r/<code>，絕不掛單人舞台；
  * 3. 房主開房遇 blockedExtensions（隱藏／退回擴充）：RoomPanels 彈層點名該擴充並請他先關掉；
  * 4. 五語文案齊全且佔位符一致。
@@ -84,14 +84,15 @@ afterEach(() => {
 });
 
 describe("聯機開放前雙守門（前端＋五語）", () => {
-  it("RoomInvitePage 收到 kind:'unsupported'：說明這張卡還不支援多人，無加入／旁觀按鈕", async () => {
+  it("RoomInvitePage 收到 kind:'unsupported'：說明這張卡不支援多人房間，無加入／旁觀按鈕", async () => {
     const source = {
       load: async (): Promise<RoomInvite> => ({ kind: "unsupported" } as RoomInvite),
       enter: vi.fn(async () => {}),
     };
     await mountComponent(RoomInvitePage, { code: CODE, source });
     const bodyText = document.body.textContent ?? "";
-    expect(bodyText).toContain("這張卡還不支援多人");
+    expect(bodyText).toContain("這張卡不支援多人房間");
+    expect(bodyText).toContain("可以請朋友改用支援多人房間的卡開房間。");
     expect(document.querySelector('[data-testid="room-join"]')).toBeNull();
     expect(document.querySelector('[data-testid="room-watch"]')).toBeNull();
   });
@@ -164,7 +165,7 @@ describe("聯機開放前雙守門（前端＋五語）", () => {
     await flush();
 
     const text = document.body.textContent ?? "";
-    expect(text).toContain("「隱藏人物包」");
+    expect(text).toContain("「隱藏人物包」無法在多人房間使用");
     expect(document.querySelector('[data-testid="blocked-extensions-ok"]')).not.toBeNull();
   });
 
