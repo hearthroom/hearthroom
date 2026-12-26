@@ -15,6 +15,8 @@ const props = defineProps<{
   mine: NonNullable<FundingState["mine"]>; busy: boolean; /** AI 現在不能用的說明；這時補積分、改上限都沒有用，只留停止。 */ off?: string; aboutHref: string;
   /** 分攤才有。names：現在實際在付的人。alone：只剩自己。going：AI 沒停，別人照付。 */
   split?: { names: string; alone: boolean; going: boolean };
+  /** 剛從一人全付退回分攤 */
+  restored?: boolean;
   /** 這間房現在能用的支付方式 */
   modes: FundingMode[];
 }>();
@@ -35,7 +37,7 @@ const canLimit = computed(() => !props.off && (!props.split || (!stopping.value 
 
 <template>
   <!-- 橫條收起後，原因和能做的事仍在這裡 -->
-  <p v-if="stopping" class="muted" data-testid="payment-stopping">{{ $t("rooms.pay.stopping") }}</p>
+  <p v-if="stopping" class="muted" data-testid="payment-stopping">{{ $t(restored ? "rooms.pay.restored" : "rooms.pay.stopping") }}</p>
   <p v-if="why" class="muted" data-testid="payment-paused">{{ off || $t(why) }}</p>
   <p v-else-if="split?.alone && !stopping" class="muted" data-testid="payment-alone">{{ $t("rooms.pay.onlyYou") }}</p>
   <dl class="room-sum" data-testid="payment-sum">
@@ -58,5 +60,6 @@ const canLimit = computed(() => !props.off && (!props.split || (!stopping.value 
 </template>
 
 <style scoped>
+p { text-wrap: pretty; }
 .payment__more { display: grid; margin: 0 calc(-1 * var(--s-2)); padding-top: var(--s-2); border-top: 1px solid var(--line); }
 </style>

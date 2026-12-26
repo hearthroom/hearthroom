@@ -1009,9 +1009,10 @@ describe("AI 積分", () => {
       // 又停止：回到分攤、付到局末，不說「已停止支付」
       replies["POST /room-funding/stop"] = () => ({ body: stopping(3, {}, { ai: { status: "needs_payer" }, funding: null }) });
       await click("payment-stop");
-      expect(text()).toContain("已停止由你一人支付，這一局結束前仍會照分攤繼續支付。");
+      // 面板開著：寫在面板裡，不用會被蓋住的提示
+      expect(byId("payment-stopping")!.textContent).toBe("已停止由你一人支付，這一局結束前仍會照分攤繼續支付。");
+      expect(document.querySelector(".room-toast")).toBeNull();
       expect(text()).not.toContain("已停止支付");
-      expect(byId("payment-stopping")).not.toBeNull();
       expect(byId("room-pay-dropped")).toBeNull();
     });
 

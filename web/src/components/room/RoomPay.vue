@@ -160,7 +160,8 @@ function arrow(e: KeyboardEvent) {
 .pay__page { grid-area: 1 / 1; min-width: 0; }
 .pay__page--off { visibility: hidden; }
 .pay__modes { display: flex; }
-.pay__modes .seg__item { flex: 1; min-width: 0; }
+.pay__modes .seg__item { flex: 1; min-width: 0; height: var(--h-md); }
+@media (max-width: 480px) { .pay__modes .seg__item { height: var(--h-lg); font-size: 14px; } }
 /* 這三句關係到他會付多少，字色和正文一樣，不用次要的灰 */
 .pay__rules { display: grid; gap: 6px; margin: 0; padding-inline-start: 18px; font-size: 14px; }
 .pay__rules li::marker { color: var(--text-3); }

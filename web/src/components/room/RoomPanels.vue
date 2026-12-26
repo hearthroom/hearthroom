@@ -270,15 +270,18 @@ function paid(now: FundingState) {
   funding.apply(now);
 }
 
+/** 面板開著時提示會被蓋在後面，改由面板自己說。 */
+const restored = ref(false);
+watch(() => view.value?.name, () => { restored.value = false; });
 let endedToast: typeof toast.value = null;
 function toldFunding(event: FundingEvent) {
   if (event.kind === "started") {
     const name = nameOf(event.payer.memberId);
-    if (event.payer.isSelf) toast.value = { message: t("rooms.pay.startedMine") };
+    if (event.payer.isSelf) { if (view.value?.name !== "payment") toast.value = { message: t("rooms.pay.startedMine") }; }
     else if (name) toast.value = { message: t("rooms.pay.started", { name }) };
     return;
   }
-  if (event.kind === "splitRestored") { toast.value = { message: t("rooms.pay.restored") }; return; }
+  if (event.kind === "splitRestored") { if (view.value?.name === "payment") restored.value = true; else toast.value = { message: t("rooms.pay.restored") }; return; }
   // 結束的提示還開著就換數字；已經收掉就不再跳一次，明細裡看得到最新的
   if (event.kind === "recounted") { if (toast.value && toast.value === endedToast) endedToast.message = t("rooms.pay.ended", { n: whole(event.spent) }); return; }
   const { roomId, reason, spent } = event;
@@ -470,7 +473,7 @@ const title = computed(() => {
           @close="back" @done="paid" @gone="(off) => { closeAll(); if (off) toast = { message: $t('rooms.pay.off') }; funding.refresh(); }"
         />
         <RoomPayment
-          v-else-if="view.name === 'payment' && money?.mine" :mine="money.mine" :busy="busy" :off="offNote" :about-href="aboutUrl" :modes="modes"
+          v-else-if="view.name === 'payment' && money?.mine" :mine="money.mine" :busy="busy" :off="offNote" :about-href="aboutUrl" :modes="modes" :restored="restored"
           :split="stake === 'split' ? { names: split?.text ?? '', alone: !!split?.alone, going } : undefined" @stop="stopPaying" @limit="setLimit(stack)" @pay="payFromShare"
         />
         <RoomSpending v-else-if="view.name === 'spending'" :key="view.roomId" :room-id="view.roomId" :total="view.total" />
