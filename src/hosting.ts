@@ -15,6 +15,7 @@ import {managedWork,enrollWorkAccess,policyOperationId,workPolicyGateway,type Wo
 import {readOwnerVisibility,type WorkVisibility} from './work-sharing';
 import {fenceManagedEdit} from './work-fence';
 import {recoverCompletedFence} from './work-reconcile';
+import {refreshWorkAccess} from './work-refresh';
 import {prepareManagedPublication} from './work-publication';
 import {firstRegistrationStatement} from './quota';
 import { isTransferHeld } from './draft-transfer-gate';
@@ -42,7 +43,7 @@ export interface PublicationConsent {policyRevision:string;approvalRevision:stri
 interface VersionRow {
  state:string;
  update_kind:'minor'|'major'; update_note:string; visibility_consent:string|null;
- provider:ProviderId; version_id:string; work_id:string; member_id:string; source_role_id:string; rating_answers:string|null;
+ provider:ProviderId; version_id:string; work_id:string; member_id:string; operation_id:string; source_role_id:string; rating_answers:string|null;
  hosted_revision_id:string|null; card_id:string|null; submission_id:string|null;
 }
 /** Each provider trusts Hearthroom with its own secret. Providers never exchange keys. */
@@ -146,6 +147,25 @@ function currentAnswers(stored:string|null):{ratingAnswers?:RatingAnswers}{
  try{return {ratingAnswers:evaluateRating(JSON.parse(stored)).answers};}catch{return {};}
 }
 
+// The author never chose the revisions the site filled in, so an attempt that is
+// certain not to have been submitted must not pin its operation id: the command
+// line tool keeps one id until the card's content changes. Retire that attempt
+// and free the id; the retry then starts over from the current state.
+async function releaseFilledSubmission(env:Env,version:VersionRow):Promise<boolean>{
+ const db=env.DB,consent:PublicationConsent|null=version.visibility_consent?JSON.parse(version.visibility_consent) as PublicationConsent:null;
+ if(!consent?.filled)return false;
+ // Clears a refused first bind, and only after the issuer confirms it holds no receipt for it.
+ if(consent.providerEpoch===0)await refreshWorkAccess(env,1,[],[version.work_id]);
+ const released=await db.prepare(`UPDATE hosting_versions SET state='superseded',operation_id='released:'||version_id
+  WHERE version_id=? AND operation_id=? AND visibility_consent=? AND submission_id IS NULL AND hosted_revision_id IS NULL
+  AND (state='superseded' OR (state='failed' AND EXISTS(SELECT 1 FROM managed_work_access p WHERE p.work_id=hosting_versions.work_id
+   AND p.sync_state='complete' AND p.epoch<>json_extract(hosting_versions.visibility_consent,'$.providerEpoch'))))
+  AND NOT EXISTS(SELECT 1 FROM hosting_seal_jobs j WHERE j.version_id=hosting_versions.version_id AND j.state='queued')
+  AND NOT EXISTS(SELECT 1 FROM work_publication_permits g WHERE g.version_id=hosting_versions.version_id AND g.state<>'cancelled')`)
+  .bind(version.version_id,version.operation_id,version.visibility_consent).run();
+ return released.meta.changes>0;
+}
+
 // Persist the issuer's operation before contacting the host: a lost HTTP reply can
 // resume the same seal without reading a later draft or creating another version.
 export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:string;account:number;role:UpstreamRole;token:string;/** 作者問卷計分後的結果（限制級＝成人內容） */rating:RatingResult;/** 原作（已解析）；沒給＝沒有。同一個 operation 重試時以第一次送的為準。 */fandom?:ResolvedFandom;operationId:string;now:number;updateKind?:unknown;updateNote?:unknown;packId?:string|null;deviceHash?:string|null;expectedVisibility?:{policyRevision:string;approvalRevision:string}}):Promise<Receipt>{
@@ -170,9 +190,16 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
   if(candidate.provider!==provider||candidate.source_role_id!==input.role.roleId||(candidate.rating_answers!==null&&candidate.rating_answers!==answers))throw new HttpError(409,'hosting_operation_conflict');
   return saved;
  };
+ // 沒帶版本號的送審（含目前的指令工具）照當下的狀態補上，之後跟帶了的走同一條路；不補的話，過審的卡會沒有公開權限紀錄。
+ const fill=!input.expectedVisibility&&provider===DEFAULT_PROVIDER&&env.WORK_SHARING_ENABLED==='true';
+ if(fill&&version&&!version.submission_id){
+  checkVersion({...version,state:'preparing'});
+  if(await releaseFilledSubmission(env,version))version=null;
+ }
  let consent=checkVersion(version);
  if(version?.submission_id){
-  if(consent){const previous=await db.prepare('SELECT status FROM review_submissions WHERE id=?').bind(version.submission_id).first<{status:string}>();if(!previous||previous.status==='superseded')throw new HttpError(409,'visibility_operation_conflict');}
+  // 站台補的版本不是作者指定的：送出後作者改了公開狀態，重試照樣回收據，工具才會放掉這個 id
+  if(consent&&!consent.filled){const previous=await db.prepare('SELECT status FROM review_submissions WHERE id=?').bind(version.submission_id).first<{status:string}>();if(!previous||previous.status==='superseded')throw new HttpError(409,'visibility_operation_conflict');}
   if(version.card_id)await projectCurrentWorkshopState(env,provider,version.card_id,input.role.roleId,input.token);
   return receiptOf(version);
  }
@@ -200,8 +227,6 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
   await db.prepare('UPDATE hosting_versions SET rating_answers=?,rating=? WHERE version_id=? AND rating_answers IS NULL').bind(answers,input.rating.rating,version.version_id).run();
  }
  const existing=await getCard(db,input.role.roleId,provider);
- // 沒帶版本號的送審（舊版工具）照當下的狀態補上，之後跟帶了的走同一條路；不補的話，過審的卡會沒有公開權限紀錄。
- const fill=!input.expectedVisibility&&provider===DEFAULT_PROVIDER&&env.WORK_SHARING_ENABLED==='true';
  if(!version&&(input.expectedVisibility||fill)){
   const view=await readOwnerVisibility(env,input.role.roleId,input.token,existing,true);
   const expected=input.expectedVisibility??{policyRevision:view.workVisibility.policyRevision,approvalRevision:view.workVisibility.approvalRevision};
@@ -210,7 +235,6 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
   const action=view.workVisibility.access==='public'?'submit_update':'submit_review';
   if(!view.workVisibility.actions.includes(action))throw new HttpError(409,'visibility_restricted',submissionRefusal(view.workVisibility));
   consent={...expected,providerRevision:view.provider.policyRevision,providerEpoch:view.provider.epoch,initialAccess:view.workVisibility.access,...(fill?{filled:true}:{})};
-  await bumpOp(db,'submission_revisions','submit',fill?'filled':'named');
  }
  if(existing&&await pendingSubmissionOf(db,existing.id)){
   const retry=await existingOperation();if(retry?.submission_id){checkVersion(retry);return receiptOf(retry);}
@@ -238,6 +262,7 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
   try{
    await db.prepare('INSERT INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,rating,rating_answers,created_at,visibility_consent,update_kind,update_note) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)')
     .bind(crypto.randomUUID(),work.id,input.memberId,input.operationId,input.role.roleId,provider,input.rating.rating,answers,input.now,consent?JSON.stringify(consent):null,intent.updateKind,intent.updateNote).run();
+   if(consent)await bumpOp(db,'submission_revisions','submit',fill?'filled':'named');
   }catch(error){
    if(!await existingOperation()){
     const occupied=await db.prepare("SELECT 1 FROM hosting_versions WHERE work_id=? AND state IN ('preparing','cancelling')").bind(work.id).first();

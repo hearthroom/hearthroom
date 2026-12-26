@@ -173,7 +173,7 @@ const METRICS = {
     help:'Publication readback, submission recovery (including seal timeouts), and author-initiated cancellation outcomes.',
     label:'operation', operations:['read','submit','cancel'], outcomes:['complete','pending','conflict','error','seal_timeout'],
   },
-  submission_revisions: {name:'hearthroom_submission_revisions_total',help:'New card submissions by who supplied the visibility revisions: named by the client, or filled in by the site for clients that omit them.',label:'operation',operations:['submit'],outcomes:['named','filled']},
+  submission_revisions: {name:'hearthroom_submission_revisions_total',help:'Card submissions recorded, by who supplied the visibility revisions: named by the client, or filled in by the site for clients that omit them.',label:'operation',operations:['submit'],outcomes:['named','filled']},
   review_play: {name:'hearthroom_review_play_checks_total',help:'Fresh issuer review playback authorization checks.',label:'operation',operations:['admission'],outcomes:['allow','denied','unavailable']},
   room_review: {name:'hearthroom_room_review_total',help:'Scheduled review of active rooms: rooms told to close, suspended accounts removed, text rules delivered.',label:'operation',operations:['cards','accounts','text'],outcomes:['acted','error']},
   room_card_version: {name:'hearthroom_room_card_version_total',help:'Room card version capture, deduplicated snapshot reuse, member proxy reads, and snapshot cleanup outcomes.',label:'operation',operations:['capture','read','release','sweep'],outcomes:['created','reused','too_large','allowed','denied','unavailable','deleted','retained','error']},

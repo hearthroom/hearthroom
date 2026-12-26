@@ -5,6 +5,7 @@ import { drainSealJobs } from "../src/hosting-seal-queue";
 import worker from "../src/index";
 import { HttpError } from "../src/types";
 import { workPolicyGateway } from "../src/work-policy";
+import { refreshWorkAccess } from "../src/work-refresh";
 import { approveFixtureResponse } from "./hosted-fixture";
 import { bearer, identities, makeMember, ratingBody, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite } from "./helpers";
 import { legacyPolicyFixture, restoreLegacyPolicyFixture } from "./work-policy-fixture";
@@ -191,6 +192,73 @@ describe("what a submission without revisions may not do", () => {
 });
 
 describe("retrying", () => {
+  const refuseFirstBind = () => {
+    const change = workPolicyGateway.change;
+    let refused = false;
+    vi.spyOn(workPolicyGateway, "change").mockImplementation(async (e, p, source, command, token) => {
+      if (command.action === "bind" && !refused) { refused = true; throw new HttpError(409, "visibility_operation_conflict"); }
+      return change(e, p, source, command, token);
+    });
+  };
+
+  // 指令工具送審失敗後會一直沿用同一個 id，直到卡片內容變了
+  it.each([["right away", false], ["after maintenance cleared the refused attempt", true]])("starts over under the same id when the first bind was refused, %s", async (_name, maintained) => {
+    refuseFirstBind();
+    const body = plain();
+    expect((await submit(body)).status).toBe(409);
+    if (maintained) {
+      expect(await refreshWorkAccess(env, 1)).toEqual({ complete: 1, pending: 0 });
+      expect(await env.DB.prepare("SELECT state FROM hosting_versions").first("state")).toBe("superseded");
+    }
+    expect((await submit(body)).status).toBe(201);
+    expect((await submit(body)).status).toBe(200);
+    expect(await count("review_submissions")).toBe(1);
+    expect(await policy()).toMatchObject({ access: "private", sync_state: "complete" });
+  });
+
+  it("starts over when the author changed access after an attempt that never reached review", async () => {
+    flags.ASYNC_SEAL_ENABLED = "false";
+    const body = plain();
+    vi.spyOn(hostGateway, "seal").mockRejectedValueOnce(new Error("Fixture seal failed"));
+    expect((await submit(body)).status).toBe(503);
+    expect((await setAccess("unlisted")).status).toBe(200);
+    const again = await submit(body);
+    expect([again.status, again.json.submissionStatus]).toEqual([200, "pending"]);
+    expect(await stored()).toMatchObject({ filled: true, initialAccess: "unlisted" });
+    expect(await count("review_submissions")).toBe(1);
+  });
+
+  it("answers a lost reply with the superseded submission after its author changed access", async () => {
+    const body = plain();
+    expect((await submit(body)).status).toBe(201);
+    expect((await setAccess("unlisted")).status).toBe(200);
+    const again = await submit(body);
+    expect([again.status, again.json.submissionStatus]).toEqual([200, "superseded"]);
+  });
+
+  it("keeps a refused id for the submission it was first used for", async () => {
+    refuseFirstBind();
+    const body = plain();
+    expect((await submit(body)).status).toBe(409);
+    expect((await submit({ ...body, ...ratingBody(true) })).json.error).toBe("hosting_operation_conflict");
+    expect(await count("hosting_versions")).toBe(1);
+  });
+
+  it("does not start over for a client that named its revisions", async () => {
+    refuseFirstBind();
+    const refused = { ...plain(), ...await revisions() };
+    expect((await submit(refused)).status).toBe(409);
+    expect((await submit(refused)).status).toBe(409);
+    expect(await count("hosting_versions")).toBe(1);
+  });
+
+  it("still refuses a superseded submission that named its revisions", async () => {
+    const body = { ...plain(), ...await revisions() };
+    expect((await submit(body)).status).toBe(201);
+    expect((await setAccess("unlisted")).status).toBe(200);
+    expect((await submit(body)).json.error).toBe("visibility_operation_conflict");
+  });
+
   it("resumes a submission without revisions on the state it first read", async () => {
     const body = plain();
     vi.spyOn(hostGateway, "sealManaged").mockRejectedValueOnce(new Error("Fixture reply lost"));
