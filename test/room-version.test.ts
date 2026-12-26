@@ -12,7 +12,7 @@ import {
   releaseRoomCardVersion,
   roomAiOpening,
   roomApiProxyBase,
-  roomDeclaresHostPay,
+  roomDeclaresAi,
   ROOM_SNAPSHOT_MAX_BYTES,
   setRoomMembershipGateway,
   sweepExpiredRoomCardVersions,
@@ -557,6 +557,19 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect(await res.text()).not.toContain("added later");
   }, T);
 
+  it("純本人提問的卡開局與補開都依鎖定版，不要求房主支付", async () => {
+    const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard();
+    const detail = state.details.get(v1RoleId)!;
+    detail.roomFunding = { personal: ["advisor"] };
+    installProviderMock(sourceRoleId, workId, state);
+    const e = makeEnv(), now = Date.now();
+    const roomId = "rid_personal";
+    const made = await captureRoomCardVersion(e, { roomId, cardRef: String(card.id), viewerAllowAdult: true, expectedVersion: v1RoleId, now });
+    expect(made).toMatchObject({ hostPay: false, personal: true });
+    detail.roomFunding = { modes: ["host"] };
+    expect(await roomAiOpening(e, (await readActiveRoomCardVersion(env.DB, roomId, now))!)).toMatchObject({ hostPay: false, personal: true });
+  }, T);
+
   it("keeps an open room on v1 after author publishes v2; latecomer & reload stay v1; next room gets v2", async () => {
     const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard();
     installProviderMock(sourceRoleId, workId, state);
@@ -616,7 +629,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect((bobCard.roleDetail as Record<string, unknown>).roleDetailDesc).toBeUndefined();
     // 房間共同 AI 的宣告跟著鎖住的那一版走：存快照時、房裡的人讀卡片時、補開局時都在；新的一版沒有就沒有
     expect((bobCard.roleDetail as Record<string, unknown>).roomFunding).toEqual({ modes: ["host"] });
-    expect([r1.hostPay, await roomDeclaresHostPay(e, (await readActiveRoomCardVersion(env.DB, "rid_room_0001", now))!)]).toEqual([true, true]);
+    expect([r1.hostPay, await roomDeclaresAi(e, (await readActiveRoomCardVersion(env.DB, "rid_room_0001", now))!)]).toEqual([true, true]);
 
     const bobAssetRes = await callWorker(`/arkolink-api/rooms/RM23AAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "bob", env: e });
     expect(bobAssetRes.status).toBe(200);

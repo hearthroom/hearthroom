@@ -50,6 +50,21 @@ it("沒設定、沒宣告、還不支援的版本：都不叫計費伺服器，�
   expect([sent, steps]).toEqual([[], []]);
 });
 
+it("純本人提問也能補開，總開關關閉時不接觸計費", async () => {
+  await listed();
+  const e = configured({ ROOM_SNAPSHOTS: snapshot({ personal: ["advisor"] }) });
+  await roomAiGate("off");
+  expect(await openRoomAi(e, ROOM, room, "en")).toBe(false);
+  expect([sent, steps]).toEqual([[], []]);
+  await roomAiGate("on");
+  for (const personal of [[], [""], "advisor", [false]]) {
+    expect(await openRoomAi(configured({ ROOM_SNAPSHOTS: snapshot({ personal }) }), ROOM, room, "en")).toBe(false);
+  }
+  reply = () => Response.json({ revision: 1, ai: { status: "off" }, funding: null });
+  expect(await openRoomAi(e, ROOM, room, "en")).toBe(true);
+  expect(steps).toEqual(["roster", "opened off"]);
+});
+
 it("補開：從鎖住的快照看有沒有宣告；計費伺服器拒絕或連不到都只是沒開成", async () => {
   await listed();
   const again = configured({ ROOM_SNAPSHOTS: snapshot({ modes: ["host"] }) });

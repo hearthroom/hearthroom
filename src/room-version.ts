@@ -198,6 +198,7 @@ export interface RoomCardSnapshotPayload {
 
 export interface RoomAiOpeningInfo {
   hostPay: boolean;
+  personal?: true;
   workId: string | null;
   versionId: string;
   expectedRevisionHash: string | null;
@@ -222,6 +223,7 @@ export interface CapturedRoomCardVersion {
   extensions: RoomExtensionSummary[];
   /** 這一版卡片宣告了房間共同 AI 可以由房裡的一個人支付。 */
   hostPay: boolean;
+  personal?: true;
 }
 
 export interface CaptureRoomCardInput {
@@ -1460,7 +1462,7 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
     byteSize: bytes.byteLength,
     expiresAt,
     reused,
-    hostPay: declaresHostPay(bundle.roleDetail),
+    ...roomAiDeclaration(bundle.roleDetail),
     pinnedExtensions: bundle.extensions,
     extensions: bundle.extensions.map((ext) => ({ id: ext.workshopId, name: ext.name })),
   };
@@ -1894,13 +1896,16 @@ export async function listActiveRoomIdsByCard(
   return rows.results.map((r) => r.room_id);
 }
 
-const declaresHostPay = (roleDetail: Record<string, unknown>): boolean => {
-  const modes = (roleDetail.roomFunding as { modes?: unknown } | null | undefined)?.modes;
-  return Array.isArray(modes) && modes.includes("host");
+const roomAiDeclaration = (roleDetail: Record<string, unknown>) => {
+  const { modes, personal } = (roleDetail.roomFunding as { modes?: unknown; personal?: unknown } | null) ?? {};
+  return {
+    hostPay: Array.isArray(modes) && modes.includes("host"),
+    ...(Array.isArray(personal) && personal.some(id => typeof id === "string" && id.trim()) ? { personal: true as const } : {}),
+  };
 };
 
 /**
- * 房間共同 AI 開局所需資訊，全部取自房間鎖住的那一版（快照＋pinned_role_id），不讀卡片現在的狀態。
+ * 房間 AI 開局所需資訊，全部取自房間鎖住的那一版（快照＋pinned_role_id），不讀卡片現在的狀態。
  * 沒有納管紀錄時 workId 為 null。
  */
 export async function roomAiOpening(
@@ -1914,7 +1919,7 @@ export async function roomAiOpening(
     ? snapshot.workId
     : null;
   return {
-    hostPay: declaresHostPay(snapshot.roleDetail),
+    ...roomAiDeclaration(snapshot.roleDetail),
     workId,
     versionId: room.pinned_role_id,
     expectedRevisionHash,
@@ -1922,10 +1927,13 @@ export async function roomAiOpening(
 }
 
 /** 看房間鎖住的那一版，不看卡片現在的。 */
-export const roomDeclaresHostPay = async (
+export const roomDeclaresAi = async (
   env: Env,
   room: Pick<RoomCardVersionRow, "pinned_role_id" | "snapshot_hash">,
-): Promise<boolean> => (await roomAiOpening(env, room)).hostPay;
+): Promise<boolean> => {
+  const { hostPay, personal } = await roomAiOpening(env, room);
+  return hostPay || !!personal;
+};
 
 async function readRoomSnapshot(env: Env, snapshotHash: string): Promise<RoomCardSnapshotPayload> {
   if (!env.ROOM_SNAPSHOTS) throw new HttpError(503, "room_snapshot_unavailable");

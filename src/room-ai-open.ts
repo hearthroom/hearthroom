@@ -1,12 +1,12 @@
 /**
- * 房間共同 AI 的開局：建好房間後告訴計費伺服器這間房用哪張卡的哪一版、房主是誰。
- * 格式見 docs studio/tasks/2026-12-25-mp-billing/room-service-api.md「開局」。沒開成不影響房間，那間先當作沒有共同 AI。
+ * 房間 AI 的開局：建好房間後告訴計費伺服器這間房用哪張卡的哪一版、房主是誰。
+ * 格式見 docs studio/tasks/2026-12-25-mp-billing/room-service-api.md「開局」。沒開成不影響房間，那間先當作沒有房間 AI。
  */
 import { SIGNATURE, signBody } from "../shared/harbor-signature";
 import { everyoneHas, gateMode, ROOM_AI_GATE_TTL_MS } from "./feature-gates";
 import { bumpOp } from "./ops-metrics";
 import type { RoomStub } from "./room-entry";
-import { readActiveRoomCardVersion, roomDeclaresHostPay } from "./room-version";
+import { readActiveRoomCardVersion, roomDeclaresAi } from "./room-version";
 import type { Env } from "./types";
 
 const OPEN_MS = 5_000;
@@ -31,7 +31,7 @@ export async function openRoomAi(env: Env, roomId: string, room: Pick<RoomStub, 
     }
     const row = await readActiveRoomCardVersion(env.DB, roomId);
     if (!row) return false;
-    if (!(declared ?? await roomDeclaresHostPay(env, row))) { outcome = "denied"; return false; }
+    if (!(declared ?? await roomDeclaresAi(env, row))) { outcome = "denied"; return false; }
     // 目前只開過審、有上架紀錄的版本（契約 6.3）。不公開與作者自己測試的卡等 6.4 版定欄位，改這裡
     const listed = await env.DB.prepare("SELECT work_id FROM hosting_versions WHERE card_id = ? AND provider = ? AND hosted_revision_id = ? ORDER BY created_at DESC LIMIT 1")
       .bind(row.card_id, row.provider, row.pinned_role_id).first<{ work_id: string }>();

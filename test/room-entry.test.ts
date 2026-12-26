@@ -13,7 +13,7 @@ const card = { id: 7, name: "測試卡", coverUrl: null };
 const fine: RoomCardCheck = { ok: true, card, version: "v1", extensions: [] };
 
 /** 假的房間服務與卡片：記下被叫了什麼，回什麼由測試決定。 */
-function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?: () => Promise<never>; captured?: typeof card; hostPay?: boolean } = {}) {
+function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?: () => Promise<never>; captured?: typeof card; hostPay?: boolean; personal?: boolean } = {}) {
   const calls: Array<[string, ...unknown[]]> = [];
   const note = <A extends unknown[], R>(name: string, fn: (...a: A) => R) => (...a: A) => { calls.push([name, ...a]); return fn(...a); };
   const room: RoomStub = {
@@ -30,7 +30,7 @@ function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; capture?
     rooms: () => ({ idFromName: (code) => ({ toString: () => `id-of-${code}` }), idFromString: (id) => ({ toString: () => id }), get: () => stub }),
     newCode: () => NEXT,
     cards: {
-      capture: note("capture", async () => (over.capture ? over.capture() : { version: "v2", card: over.captured ?? card, hostPay: over.hostPay })),
+      capture: note("capture", async () => (over.capture ? over.capture() : { version: "v2", card: over.captured ?? card, hostPay: over.hostPay, personal: over.personal })),
       check: note("check", async () => over.check ?? fine),
       release: note("release", async () => {}),
       openAi: note("openAi", async () => true),
@@ -94,6 +94,9 @@ describe("房間的主站入口", () => {
     const make = { card: "7", options: {} };
     expect(await asked({ hostPay: true }, "", make)).toEqual([[`id-of-${NEXT}`, true]]);
     expect(await asked({ hostPay: true }, `/${CODE}/next`, {})).toEqual([[`id-of-${NEXT}`, true]]);
+    for (const path of ["", `/${CODE}/next`]) {
+      expect(await asked({ personal: true, hostPay: false }, path, path ? {} : make)).toEqual([[`id-of-${NEXT}`, true]]);
+    }
     expect(await asked({ hostPay: false }, "", make)).toEqual([]);
     expect(await asked({ hostPay: true, room: { enter: async () => ({ ok: false, code: "INVALID_ARGS" }) } }, "", make)).toEqual([]);
     expect(await asked({ hostPay: true, room: { next: async (_p, _o, opening) => ({ ok: true, code: opening ? CODE : null }) } }, `/${CODE}/next`, {})).toEqual([]);
