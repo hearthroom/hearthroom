@@ -5,6 +5,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createPlayRoom, fetchRoomCard, roomCodeOf, type LoadedPage, type PlayRoomPage, type RoomFrame, type RoomRequest, type RoomSink, type RoomSocketDeps, type Readdress } from "../src/lib/play-room";
 
+import { setPlayModScope } from "../src/lib/play-mod-window";
+
 const CODE = "K7WM2QHX4T", NEXT = "ABCDEFGHJK";
 type Reply = { status?: number; body: unknown };
 let replies: Record<string, Reply> = {};
@@ -247,6 +249,15 @@ describe("AI 積分", () => {
 });
 
 describe("開房", () => {
+  it("從當前對話開房帶上舞台的擴充範圍，沒有對話就維持原請求", async () => {
+    const id = "12345678-1234-4000-8000-000000000001";
+    setPlayModScope(id);
+    try {
+      await rig().open(create);
+      expect(asked[0].body.page).toEqual({ roleId: "role", workshopHash: "h", assetVersion: 3, conversationId: id });
+    } finally { setPlayModScope(""); }
+  });
+
   it("按下去就開，不先問；帶這一頁載的內容，成功後只換網址不重載", async () => {
     const { room, open, page, tell, port } = rig();
     await open(create);

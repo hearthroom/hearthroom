@@ -109,6 +109,9 @@ interface MockProviderState {
   openings: Map<string, string>;
   workshopAllowNew: boolean;
   workshops: Map<string, MockWorkshopSpec>;
+  defaults?: string[];
+  offForNew?: string[];
+  current?: { id: string; enabled: string[]; trial?: boolean; mismatch?: boolean };
   /** 每個帳號 token 各自啟用的擴充順序（如 "Bearer alice" -> [ws1, ws2, ...]） */
   selectionsByAuth: Map<string, string[]>;
   /** 驗證用：模擬上游誤回房主個人欄位時，快照白名單仍須濾掉 */
@@ -225,14 +228,14 @@ function installProviderMock(sourceRoleId: string, workId: string, state: MockPr
         return new Response(JSON.stringify({ error: "internal" }), { status: 500, headers: { "Content-Type": "application/json" } });
       }
       const auth = req.headers.get("Authorization") ?? "";
-      const activeIds = state.selectionsByAuth.get(auth) ?? [];
+      const activeIds = [...(state.defaults ?? []), ...(state.selectionsByAuth.get(auth) ?? []), ...(state.offForNew ?? [])];
       const items = activeIds
         .map((id) => state.workshops.get(id))
         .filter((w): w is MockWorkshopSpec => Boolean(w))
         .map((w) => ({
           workshopId: w.workshopId,
           kind: "dlc",
-          enabled: true,
+          enabled: !state.offForNew?.includes(w.workshopId),
           name: w.name,
           coverUrl: "",
           kinds: w.kinds,
@@ -240,7 +243,7 @@ function installProviderMock(sourceRoleId: string, workId: string, state: MockPr
           availability: w.moderationState === "approved" ? "open" : "removed",
           version: w.version,
         }));
-      return new Response(JSON.stringify({ revision: 1, items, defaultItems: [] }), {
+      return new Response(JSON.stringify({ revision: 1, items: items.slice(state.defaults?.length ?? 0), defaultItems: items.slice(0, state.defaults?.length ?? 0) }), {
         status: 200,
         headers: { "Content-Type": "application/json" },
       });
@@ -291,12 +294,25 @@ function installProviderMock(sourceRoleId: string, workId: string, state: MockPr
       return new Response(JSON.stringify(detail), { status: 200, headers: { "Content-Type": "application/json" } });
     }
 
+    const current = state.current;
+    const scoped = current && url.searchParams.get("conversationId") === current.id && req.headers.get("Authorization") === "Bearer alice";
+    if (url.pathname === "/open/v1/workshop/conversation") {
+      if (!scoped) return new Response(null, { status: 404 });
+      return Response.json({
+        manifestHash: current.mismatch ? "changed" : current.enabled.length ? "active" : "",
+        trial: current.trial, workshopClosed: false,
+        items: [...new Set([...(state.defaults ?? []), ...current.enabled])].map(workshopId => ({
+          workshopId, status: current.enabled.includes(workshopId) ? "resident" : "disabled",
+        })),
+      });
+    }
+
     if (url.pathname === "/open/v1/role/author-asset/serve") {
       const rid = url.searchParams.get("roleId") ?? "";
       const baseAsset = state.baseAssets.get(rid);
       if (!baseAsset) return new Response(JSON.stringify({ error: "not_found" }), { status: 404 });
       const auth = req.headers.get("Authorization") ?? "";
-      const activeIds = (state.selectionsByAuth.get(auth) ?? [])
+      const activeIds = (scoped ? current.enabled : state.selectionsByAuth.get(auth) ?? [])
         .map((id) => state.workshops.get(id))
         .filter((w): w is MockWorkshopSpec => Boolean(w && w.moderationState === "approved"));
       const baseRules = Array.isArray(baseAsset.rules) ? [...baseAsset.rules] : [];
@@ -311,7 +327,7 @@ function installProviderMock(sourceRoleId: string, workId: string, state: MockPr
         typeof baseAsset.mountTrigger === "string" ? baseAsset.mountTrigger : "",
         ...activeIds.map((w) => w.mountSnippet),
       ].filter(Boolean).join("|");
-      const workshopHash = activeIds.length
+      const workshopHash = scoped ? (activeIds.length ? "active" : "") : activeIds.length
         ? `wshash:${activeIds.map((w) => `${w.workshopId}@${w.releaseId}`).join("+")}`
         : "";
       const body: Record<string, unknown> = {
@@ -668,6 +684,69 @@ describe("multiplayer room card version & host extension snapshot", () => {
     const nextAssetRes = await callWorker(`/arkolink-api/rooms/RM23BBBB33/open/v1/role/author-asset/serve?roleId=${v2RoleId}`, { token: "alice", env: e });
     expect(nextAssetRes.status).toBe(200);
     expect(await nextAssetRes.json()).toMatchObject({ mountTrigger: "v2-script", version: 2 });
+  }, T);
+
+  it("無擴充卡即使已經有對話，仍直接鎖公開版，不讀對話擴充", async () => {
+    const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard();
+    const { calls } = installProviderMock(sourceRoleId, workId, state);
+    const plain = await captureRoomCardVersion(makeEnv(), {
+      roomId: "rid_plain_01", cardRef: String(card.id), hostAuthorization: "Bearer alice",
+      viewerAllowAdult: true, conversationId: crypto.randomUUID(), expectedWorkshopHash: "",
+    });
+    expect(plain.versionToken).toBe(v1RoleId);
+    expect(calls.some(call => new URL(call.url).searchParams.has("conversationId"))).toBe(false);
+  }, T);
+
+  it("對話自動加入八包，朋友讀到相同畫面，停用一包只影響新房且不外傳對話", async () => {
+    const { card, sourceRoleId, workId, state, v1RoleId } = await seedManagedCard();
+    const packs = Array.from({ length: 8 }, (_, i): MockWorkshopSpec => ({
+      workshopId: crypto.randomUUID(), releaseId: crypto.randomUUID(), version: 1,
+      name: `包${i}`, rating: "G", kinds: ["display"], contentHash: `content-${i}`,
+      moderationState: "approved", ownerState: "visible", ruleReplace: "x".repeat(48000),
+      mountSnippet: `layer${i}`, openingWelcome: "", openingAlternates: [],
+    }));
+    for (const pack of packs) state.workshops.set(pack.workshopId, pack);
+    await seedWorkshopsInDb(Number(card.id), workId, sourceRoleId, packs);
+    state.defaults = packs.map(p => p.workshopId);
+    const id = crypto.randomUUID();
+    state.current = { id, enabled: state.defaults };
+    installProviderMock(sourceRoleId, workId, state);
+    const e = makeEnv();
+    const input = { roomId: "rid_defaults_001", cardRef: String(card.id), hostAuthorization: "Bearer alice",
+      viewerAllowAdult: true, viewerCountryRegion: "TW", conversationId: id, expectedWorkshopHash: "active" };
+    const eight = await captureRoomCardVersion(e, input);
+    expect(eight.pinnedExtensions).toHaveLength(8);
+    roomSeats.set("EXT8AAAA22", { roomId: input.roomId, version: eight.versionToken, members: new Set([aliceId, bobId]) });
+    state.current.enabled = state.defaults.slice(1);
+    const seven = await captureRoomCardVersion(e, { ...input, roomId: "rid_defaults_002" });
+    expect(seven.pinnedExtensions.map(p => p.workshopId)).toEqual(state.current.enabled);
+    const asset = `/arkolink-api/rooms/EXT8AAAA22/open/v1/role/author-asset/serve?roleId=${v1RoleId}`;
+    const friend = await callWorker(asset, { token: "bob", env: e });
+    expect(friend.status).toBe(200);
+    expect(await friend.json()).toMatchObject({ workshopHash: "active", mountTrigger: "v1-script|layer0|layer1|layer2|layer3|layer4|layer5|layer6|layer7" });
+    expect((await callWorker(asset, { token: "stranger", env: e })).status).not.toBe(200);
+    for (const stored of mockR2.store.values()) expect(new TextDecoder().decode(stored.body)).not.toContain(id);
+    const reject = (over = {}) => expect(captureRoomCardVersion(e, { ...input, roomId: "rid_defaults_bad", ...over })).rejects.toMatchObject({ status: 409 });
+    await reject({ expectedWorkshopHash: "old" });
+    await reject({ conversationId: crypto.randomUUID() });
+    state.current.mismatch = true;
+    await reject();
+    state.current.mismatch = false;
+    state.current.trial = true;
+    await reject();
+    state.current.trial = false;
+    state.current.enabled = [crypto.randomUUID()];
+    await reject();
+
+    // 在此對話開啟，但新對話保持關閉的個人安裝。其餘預設包均已停用。
+    state.offForNew = state.defaults.slice(0, 1);
+    state.defaults = [];
+    state.current.enabled = state.offForNew;
+    const one = await captureRoomCardVersion(e, { ...input, roomId: "rid_defaults_003" });
+    expect(one.pinnedExtensions.map(p => p.workshopId)).toEqual(state.offForNew);
+    const plain = await captureRoomCardVersion(e, { ...input, roomId: "rid_defaults_004", conversationId: undefined, expectedWorkshopHash: "" });
+    expect(plain.pinnedExtensions).toHaveLength(0);
+    expect(plain.versionToken).toBe(v1RoleId);
   }, T);
 
   it("snapshots host's 5 enabled extensions; friends with 0 or different extensions receive byte-identical hashes and keep single-player settings untouched", async () => {

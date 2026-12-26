@@ -53,7 +53,7 @@ export interface RoomNamespace { idFromName(code: string): { toString(): string 
 export interface RoomViewer { allowAdult: boolean; countryRegion: string | null; authorization: string }
 export interface RoomExtensionView { id: string; name: string; usable?: boolean; reason?: string }
 /** 頁面載的是哪一版卡片；跟現在的不同就不開房，請他重新整理。 */
-export interface RoomPageVersion { version?: string; roleId?: string; workshopHash?: string; assetVersion?: number }
+export interface RoomPageVersion { conversationId?: string; version?: string; roleId?: string; workshopHash?: string; assetVersion?: number }
 export interface RoomCard { id: number; name: string; coverUrl: string | null }
 export type RoomCardCheck =
   | { ok: true; card: RoomCard; /** 原稿的角色編號；還沒登記的草稿沒有卡號，網頁認得的是它。 */ sourceRoleId?: string; version: string; extensions: RoomExtensionView[] }
@@ -138,7 +138,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
   const pageOf = (raw: unknown): RoomPageVersion => {
     if (!record(raw)) return {};
     const text = (v: unknown) => (typeof v === "string" && v.length <= 128 ? v : undefined);
-    return { version: text(raw.version), roleId: text(raw.roleId), workshopHash: text(raw.workshopHash), assetVersion: Number.isSafeInteger(raw.assetVersion) ? raw.assetVersion as number : undefined };
+    return { conversationId: text(raw.conversationId), version: text(raw.version), roleId: text(raw.roleId), workshopHash: text(raw.workshopHash), assetVersion: Number.isSafeInteger(raw.assetVersion) ? raw.assetVersion as number : undefined };
   };
   /** 每次有人進來都順便帶最新的文字規則；讀不到就讓房間用手上的。 */
   const textRules = async (c: Ctx) => (await loadRoomTextRulesSnapshotSafe(c.env.DB)).snapshot;

@@ -5,6 +5,7 @@
  * 自己開的房間由主站比對過，留在原頁；加入別人的、或換到版本不同的下一間，就整頁重新載入那一版。
  * 房間裡只有卡片內容向房間要（contentBase），玩家自己的聊天與設定照舊。
  */
+import { playModWindow } from "./play-mod-window";
 import { shallowRef } from "vue";
 import { ROOM_CODE_RE, roomApiProxyBase } from "../../../shared/room-proxy";
 import { ApiError } from "./api";
@@ -278,7 +279,12 @@ export function createPlayRoom(gate: RoomGate) {
       async enter(request, resume): Promise<RoomPass> {
         if ("create" in request) {
           const now = loaded();
-          lastPass = await call<RoomPass>("/rooms", { card: at.number, options: request.create, page: { roleId, ...now, ...(version ? { version } : {}) } });
+          // 只傳舞台目前的對話範圍，啟用清單由主站向 Provider 核對。
+          const conversationId = !at.room && !version && playModWindow.conversationId;
+          lastPass = await call<RoomPass>("/rooms", {
+            card: at.number, options: request.create,
+            page: { roleId, ...now, ...(version ? { version } : {}), ...(conversationId ? { conversationId } : {}) },
+          });
           // 主站比對過這一頁載的就是目前這一版；說不準裝了哪些擴充的就重新載入
           if (now.workshopHash !== undefined) version = lastPass.version;
           return lastPass;

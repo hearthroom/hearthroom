@@ -250,6 +250,8 @@ export interface CaptureRoomCardInput {
    * 當下套好擴充的畫面資產與啟用擴充清單，不收頁面自報的擴充清單，也不存入快照。
    */
   hostAuthorization?: string;
+  /** 只用於建立快照前向 Provider 讀取房主當前對話的擴充，不存入房間。 */
+  conversationId?: string;
   /** 房主頁面當下載入的版本代號；與目前版本不同就回 409 VERSION_MISMATCH（請重新整理）。 */
   expectedVersion?: string;
   /** 房主頁面當下載入的 roleId；與目前核准版不同就回 409 VERSION_MISMATCH。 */
@@ -435,7 +437,7 @@ interface RawSelectionItem {
   version: number;
 }
 
-function extractActiveSelectionItems(parsed: unknown): RawSelectionItem[] {
+function extractSelectionCandidates(parsed: unknown, fromConversation: boolean): RawSelectionItem[] {
   if (!parsed || typeof parsed !== "object") return [];
   const view = parsed as { items?: unknown[]; defaultItems?: unknown[] };
   const seen = new Set<string>();
@@ -463,7 +465,8 @@ function extractActiveSelectionItems(parsed: unknown): RawSelectionItem[] {
     for (const item of view.defaultItems) push(item, false);
   }
   if (Array.isArray(view.items)) {
-    for (const item of view.items) push(item, true);
+    // 僅在目前對話加入的包，卡片層的「新對話啟用」為 false。
+    for (const item of view.items) push(item, !fromConversation);
   }
   return out;
 }
@@ -845,6 +848,7 @@ async function fetchRoomCardBundle(
   workId: string | null,
   hostAuthorization?: string,
   viewerExternalId?: number,
+  conversationId?: string,
 ): Promise<{
   card: CardRow;
   roleDetail: Record<string, unknown>;
@@ -968,11 +972,12 @@ async function fetchRoomCardBundle(
     throw new HttpError(503, "room_snapshot_unavailable");
   }
 
+  const scoped = conversationId && hostAuthorization && accessMode !== "author_only";
   let activeSelection: RawSelectionItem[] = [];
   if (selectionRes) {
     if (selectionRes.ok) {
       try {
-        activeSelection = extractActiveSelectionItems(JSON.parse(await readBoundedText(selectionRes, ROOM_SNAPSHOT_MAX_BYTES)));
+        activeSelection = extractSelectionCandidates(JSON.parse(await readBoundedText(selectionRes, ROOM_SNAPSHOT_MAX_BYTES)), Boolean(scoped));
       } catch (err) {
         await dlcRes?.body?.cancel().catch(() => {});
         if (err instanceof HttpError) throw err;
@@ -1011,6 +1016,44 @@ async function fetchRoomCardBundle(
       await bumpOp(env.DB, "room_card_version", "dlc_list", "error");
       throw new HttpError(503, "room_snapshot_unavailable");
     }
+  }
+
+  // 新對話會自動加入預設包，也可以在該對話停用。卡片層的 serve 只套用個人安裝。
+  // 取與舞台同一份已解析的對話資產，房間仍只允許這張卡目前可用的擴充。
+  if (scoped && activeSelection.length) {
+    const mismatch = () => new HttpError(409, "VERSION_MISMATCH");
+    if (!UUID_RE.test(conversationId) || conversationId === ZERO_UUID) throw mismatch();
+    const read = async (url: string, cardAssetCredential = false) => {
+      const response = await fetch(url, {
+        headers: serverUpstreamHeaders(env, url, { authorization: hostAuthorization, cardAssetCredential }),
+        redirect: "manual", signal: AbortSignal.timeout(15_000),
+      });
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => {});
+        if (response.status === 403 || response.status === 404) throw mismatch();
+        throw new HttpError(503, "room_snapshot_unavailable");
+      }
+      const data = JSON.parse(await readBoundedText(response, ROOM_SNAPSHOT_MAX_BYTES));
+      if (!data || typeof data !== "object" || Array.isArray(data)) throw new HttpError(503, "room_snapshot_unavailable");
+      return data as Record<string, unknown>;
+    };
+    const [view, asset] = await Promise.all([
+      read(`${base}/open/v1/workshop/conversation?conversationId=${conversationId}`),
+      read(`${assetUrl}&conversationId=${conversationId}`, true),
+    ]);
+    if (view.trial || view.workshopClosed || !Array.isArray(view.items)
+        || typeof view.manifestHash !== "string" || view.manifestHash !== asset.workshopHash) throw mismatch();
+    const allowed = new Map(activeSelection.map(item => [item.workshopId, item]));
+    activeSelection = [];
+    for (const item of view.items) {
+      if (item?.status === "disabled" || item?.status === "removed") continue;
+      const selected = allowed.get(item?.workshopId);
+      if (!selected || (item.status !== "resident" && item.status !== "triggered")) throw mismatch();
+      allowed.delete(selected.workshopId);
+      activeSelection.push(selected);
+    }
+    authorAsset = sanitizeAuthorAsset(asset);
+    dlcItems = dlcItems.map(item => ({ ...item, enabled: true }));
   }
 
   // 沒有納管 work_id 的卡片（純草稿與未納管舊卡）不得附掛擴充（複審 #5 與驗收 #10）
@@ -1308,6 +1351,7 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
       workId,
       input.hostAuthorization,
       input.viewerExternalId,
+      input.conversationId,
     );
   } catch (err) {
     if (err instanceof HttpError && err.status === 413) {

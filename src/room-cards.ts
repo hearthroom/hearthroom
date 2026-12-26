@@ -42,6 +42,7 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
         const made = await captureRoomCardVersion(c.env, {
           roomId, ...which, keepDays, viewerAllowAdult: viewer.allowAdult, viewerCountryRegion: viewer.countryRegion, hostAuthorization: viewer.authorization || undefined,
           viewerMemberId: member?.id, viewerExternalId: member?.externalId, viewerProvider: member?.provider,
+          conversationId: page.conversationId,
           expectedVersion: page.version, expectedRoleId: page.roleId, expectedWorkshopHash: page.workshopHash, expectedAssetVersion: page.assetVersion,
         });
         return { version: made.versionToken, card: shown(c, made.card), hostPay: made.hostPay, roomSupported: made.roomSupported };
