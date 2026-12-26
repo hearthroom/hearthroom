@@ -796,6 +796,40 @@ describe("AI 積分", () => {
     expect(byId("room-pay-dropped")).toBeNull();
   });
 
+  it.each(["credits", "limit"])("站方關掉房間的 AI：暫停中（%s）的支付者不再被叫去補，只說 AI 不能用，仍可停止；開回來再說原因", async (reason) => {
+    const { panels, shut } = await start(paused(reason, { creditLimit: 300 }));
+    expect(byId(`room-pay-${reason}`)).not.toBeNull();
+    await shut(true);
+    expect(byId(`room-pay-${reason}`)).toBeNull();
+    panels.value.open("payment"); await flush();
+    expect(byId("payment-paused")!.textContent).toBe("AI 暫時不能用");
+    expect(byId("payment-topup")).toBeNull();
+    expect(byId("payment-stop")).not.toBeNull();
+    expect(byId("payment-limit")!.tagName).not.toBe("BUTTON");
+    expect(byId("payment-limit")!.textContent).toContain("300 積分");
+    await shut(false);
+    expect(byId("payment-limit")!.tagName).toBe("BUTTON");
+    expect(byId(`room-pay-${reason}`)).not.toBeNull();
+  });
+
+  it("剛關掉、通知還沒到時按由我支付：面板收起來，說 AI 不能用", async () => {
+    const { panels } = await start(none);
+    panels.value.open("payment"); await flush();
+    replies["POST /room-funding/start"] = () => ({ status: 403, body: { error: "room_funding_unavailable" } });
+    await click("pay-submit");
+    expect(byId("pay-submit")).toBeNull();
+    expect(document.querySelector(".toast")!.textContent).toContain("AI 暫時不能用");
+  });
+
+  it("正在改上限時站方關掉：回到支付面板，不留一張按了沒用的", async () => {
+    const { panels, shut } = await start(mineNow());
+    panels.value.open("payment"); await flush();
+    await click("payment-limit");
+    await shut(true);
+    expect(byId("pay-limit")).toBeNull();
+    expect(byId("payment-stop")).not.toBeNull();
+  });
+
   describe("本人提問（軍師）", () => {
     const tell = async (panels: any, notice: unknown) => { panels.value.asked(notice); await flush(); };
     const SAID = "提問的積分由你支付";

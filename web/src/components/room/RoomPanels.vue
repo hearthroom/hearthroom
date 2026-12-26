@@ -196,11 +196,14 @@ const funding = useRoomFunding({
 const money = computed(() => { const now = funding.state.value; return now && state.value?.aiOff ? { ...now, ai: { status: "off" as const } } : now; });
 const nameOf = (id: string) => state.value?.members.find((m) => m.id === id)?.name ?? "";
 const payer = computed(() => money.value?.funding?.payers[0] ?? null);
+/** 站方或這張卡現在不能用 AI：誰補積分、改上限都沒有用。 */
+const offNote = computed(() => {
+  const now = money.value;
+  return !now ? "" : !now.available || now.ai.status === "off" ? t("rooms.pay.off") : now.ai.status === "card_unavailable" ? t("rooms.pay.cardOff") : "";
+});
 const payNote = computed(() => {
   const now = money.value;
-  if (!now) return "";
-  if (!now.available || now.ai.status === "off") return t("rooms.pay.off");
-  if (now.ai.status === "card_unavailable") return t("rooms.pay.cardOff");
+  if (!now || offNote.value) return offNote.value;
   if (now.ai.status === "payer_short") return t("rooms.pay.paused");
   if (!payer.value) return t("rooms.pay.nobody");
   return payer.value.isSelf ? t("rooms.pay.byYou") : t("rooms.pay.by", { name: nameOf(payer.value.memberId) });
@@ -221,7 +224,7 @@ const offerHidden = ref(false);
 // 自己收起過，這間房就不再問他，之後從成員面板付；沒收起過的人，下一次暫停還是看得到
 watch(() => state.value?.funding?.roomId, () => { offerHidden.value = false; });
 /** 自己支付、但暫停了：積分不夠或上限不夠。收起只收這一次，換了上限還是不夠會再說；原因在「AI 積分」面板也看得到。 */
-const pause = computed(() => { const m = money.value?.mine; return payer.value?.isSelf && m?.status === "paused" && m.pauseReason ? `${m.pauseReason} ${m.paymentId}` : ""; });
+const pause = computed(() => { const m = money.value?.mine; return !offNote.value && payer.value?.isSelf && m?.status === "paused" && m.pauseReason ? `${m.pauseReason} ${m.paymentId}` : ""; });
 const pauseHidden = ref("");
 watch(pause, (now) => { if (!now) pauseHidden.value = ""; });
 /** 一次只出一條；房間要結束時都不出。 */
@@ -230,6 +233,8 @@ const payBar = computed(() => !state.value || closing.value !== null || paused.v
   : offer.value && !offerHidden.value ? "dropped" as const : null);
 // 開始、暫停和停止都會動到積分：右上角跟著更新
 watch(() => { const m = money.value?.mine; return m ? `${m.paymentId} ${m.status}` : ""; }, (now) => { if (now) void session.refreshWallet?.(); });
+// 正在改上限時不能用了：回到上一張
+watch(offNote, (now) => { if (now && view.value?.name === "pay" && view.value.limit !== undefined) void (stack.value.length > 1 ? back() : show([{ name: "payment" }])); });
 // 自己的支付停了，或這時已經有別人在付：開著的面板不留著
 watch([payer, canPay], ([now, can]) => {
   if (stack.value.some((v) => v.name === "payment" || (v.name === "pay" && v.limit !== undefined)) ? !now?.isSelf : view.value?.name === "pay" && !can) void closeAll();
@@ -414,9 +419,9 @@ const title = computed(() => {
         <!-- 改完上限回到上一張，看得到新的上限 -->
         <RoomPay
           v-else-if="view.name === 'pay'" :key="view.roomId" v-model:title="payTitle" :room-id="view.roomId" :limit="view.limit" :about-href="aboutUrl"
-          @close="back" @done="(now) => { stack[stack.length - 2]?.name === 'payment' ? back() : closeAll(); funding.apply(now); }" @gone="closeAll(); funding.refresh()"
+          @close="back" @done="(now) => { stack[stack.length - 2]?.name === 'payment' ? back() : closeAll(); funding.apply(now); }" @gone="(off) => { closeAll(); if (off) toast = { message: $t('rooms.pay.off') }; funding.refresh(); }"
         />
-        <RoomPayment v-else-if="view.name === 'payment' && money?.mine" :mine="money.mine" :busy="busy" @stop="stopPaying" @limit="setLimit(stack)" :about-href="aboutUrl" />
+        <RoomPayment v-else-if="view.name === 'payment' && money?.mine" :mine="money.mine" :busy="busy" :off="offNote" @stop="stopPaying" @limit="setLimit(stack)" :about-href="aboutUrl" />
         <RoomSpending v-else-if="view.name === 'spending'" :key="view.roomId" :room-id="view.roomId" :total="view.total" />
 
         <RoomReport

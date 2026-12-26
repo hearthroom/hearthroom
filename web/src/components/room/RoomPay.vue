@@ -12,8 +12,8 @@ import { topUpUrl } from "@/lib/topup";
 
 const props = defineProps<{ roomId: string; /** 「積分說明」的網址 */ aboutHref: string; /** 有就是改上限（null 是目前沒設），沒有就是開始支付 */ limit?: number | null }>();
 const title = defineModel<string>("title", { required: true });
-/** done：伺服器收下了。gone：不能由這個人支付（別人先付了、房間沒了），面板收起來重讀狀態。 */
-const emit = defineEmits<{ close: []; done: [state: FundingState]; gone: [] }>();
+/** done：伺服器收下了。gone：不能由這個人支付（別人先付了、房間沒了），面板收起來重讀狀態；off 是這裡現在不能用 AI。 */
+const emit = defineEmits<{ close: []; done: [state: FundingState]; gone: [off: boolean] }>();
 const { t } = useI18n();
 const session = useSession();
 
@@ -54,7 +54,7 @@ async function submit() {
     if (gone) return;
     const code = fundingCode(err);
     if (err instanceof FundingError && err.status >= 400 && err.status < 500) key = "";
-    if (FUNDING_GONE.has(code) || code === "room_funding_taken") emit("gone");
+    if (FUNDING_GONE.has(code) || code === "room_funding_taken") emit("gone", FUNDING_GONE.has(code));
     else message.value = code === "insufficient_credits" ? "short" : code === "room_funding_terms_changed" ? "terms" : "failed";
   } finally { sending.value = false; }
 }
