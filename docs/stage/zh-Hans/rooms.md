@@ -63,7 +63,7 @@ if (!('rooms' in caps && caps.rooms)) {
 
 ## 现成组件与示范卡 {#components}
 
-组件上架后，在卡片目录执行需要的安装指令。
+在卡片目录执行需要的安装指令。
 
 - [multiplayer-seats](https://github.com/hearthroom/components-community/tree/main/components/multiplayer-seats) 分配座位，让玩家切换入座与旁观。
   ```sh
@@ -85,7 +85,7 @@ if (!('rooms' in caps && caps.rooms)) {
   hearthroom component add community/multiplayer-lobby
   ```
 
-- [〈多一副碗筷〉](https://github.com/hearthroom/components-community/tree/main/cards/extra-bowl) 示范如何让大家和共同 AI 一起聊天。
+- [〈多一副碗筷〉](https://sukisuki.ai/cards/108717) 示范如何让大家和共同 AI 一起聊天。
 - [《狼人杀大乱斗》](https://github.com/hearthroom/components-community/tree/main/cards/wolf6) 示范座位、回合和玩家私下向军师提问。连线版即将上架。
 
 ## 开房、邀请与成员 {#members}

@@ -63,7 +63,7 @@ if (!('rooms' in caps && caps.rooms)) {
 
 ## Ready-made components and sample cards {#components}
 
-Once the components are published, run the commands you need in your card directory.
+Run the commands you need in your card directory.
 
 - [multiplayer-seats](https://github.com/hearthroom/components-community/tree/main/components/multiplayer-seats) Assign seats and let players switch between playing and watching.
   ```sh
@@ -85,7 +85,7 @@ Once the components are published, run the commands you need in your card direct
   hearthroom component add community/multiplayer-lobby
   ```
 
-- [多一副碗筷 (An Extra Place at the Table)](https://github.com/hearthroom/components-community/tree/main/cards/extra-bowl) shows how players can chat with a shared AI.
+- [多一副碗筷 (An Extra Place at the Table)](https://sukisuki.ai/cards/108717) shows how players can chat with a shared AI.
 - [狼人殺大亂鬥 (Werewolf)](https://github.com/hearthroom/components-community/tree/main/cards/wolf6) shows seats, turns and private questions to an advisor. The multiplayer edition is coming soon.
 
 ## Create a room and invite players {#members}
