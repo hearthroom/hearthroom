@@ -6,7 +6,7 @@ import type { ProviderId } from "./providers";
 import { openRoomAi } from "./room-ai-open";
 import type { RoomCard, RoomCards, RoomNamespace } from "./room-entry";
 import {
-  captureRoomCardVersion, checkRoomJoinCardEligibility, readActiveRoomCardVersion, releaseRoomCardVersion, roomAccessModeOf, setRoomMembershipGateway, touchRoomCardVersion, type RoomCardAccessMode,
+  captureRoomCardVersion, checkRoomJoinCardEligibility, readActiveRoomCardVersion, releaseRoomCardVersion, setRoomMembershipGateway, touchRoomCardVersion, type CaptureRoomCardInput,
 } from "./room-version";
 import { HttpError, pickLocale, type Env } from "./types";
 
@@ -30,12 +30,12 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
   };
   return {
     async capture(c, { roomId, card, viewer, page, keepDays }) {
-      let which: { cardRef: string; provider?: ProviderId; previousAccessMode?: RoomCardAccessMode };
+      let which: Pick<CaptureRoomCardInput, "cardRef" | "provider" | "previousRoom">;
       if ("ref" in card) which = { cardRef: card.ref };
       else {
         const now = await readActiveRoomCardVersion(c.env.DB, card.sameAs);
         if (!now) throw new HttpError(404, "ROOM_UNAVAILABLE");
-        which = { cardRef: now.source_role_id, provider: now.provider as ProviderId, previousAccessMode: roomAccessModeOf(now) };
+        which = { cardRef: now.source_role_id, provider: now.provider as ProviderId, previousRoom: now };
       }
       const member = await callerMember(c);
       try {

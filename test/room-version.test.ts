@@ -674,6 +674,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
       roomId: "rid_room_0003",
       cardRef: String(card.id),
       viewerAllowAdult: true,
+      previousRoom: (await readActiveRoomCardVersion(env.DB, "rid_room_0001", now))!,
       expectedVersion: v2RoleId,
       now: now + 2000,
     });
@@ -697,7 +698,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect(calls.some(call => new URL(call.url).searchParams.has("conversationId"))).toBe(false);
   }, T);
 
-  it("對話自動加入八包，朋友讀到相同畫面，停用一包只影響新房且不外傳對話", async () => {
+  async function defaultPacks() {
     const { card, sourceRoleId, workId, state, v1RoleId } = await seedManagedCard();
     const packs = Array.from({ length: 8 }, (_, i): MockWorkshopSpec => ({
       workshopId: crypto.randomUUID(), releaseId: crypto.randomUUID(), version: 1,
@@ -707,13 +708,81 @@ describe("multiplayer room card version & host extension snapshot", () => {
     }));
     for (const pack of packs) state.workshops.set(pack.workshopId, pack);
     await seedWorkshopsInDb(Number(card.id), workId, sourceRoleId, packs);
-    state.defaults = packs.map(p => p.workshopId);
+    const defaults = packs.map(p => p.workshopId);
     const id = crypto.randomUUID();
-    state.current = { id, enabled: state.defaults };
-    installProviderMock(sourceRoleId, workId, state);
+    const current: NonNullable<MockProviderState["current"]> = { id, enabled: defaults };
+    const ready = { ...state, current, defaults };
+    installProviderMock(sourceRoleId, workId, ready);
     const e = makeEnv();
     const input = { roomId: "rid_defaults_001", cardRef: String(card.id), hostAuthorization: "Bearer alice",
       viewerAllowAdult: true, viewerCountryRegion: "TW", conversationId: id, expectedWorkshopHash: "active" };
+    return { e, input, state: ready, packs, card, workId, v1RoleId, id };
+  }
+
+  it("再來一局沿用上一間的實際組合，少一包、換版或卡片更新都不開殘缺房", async () => {
+    const { e, input, state, packs, v1RoleId, card, workId } = await defaultPacks();
+    state.current.enabled = state.defaults.slice(1);
+    const original = await captureRoomCardVersion(e, input);
+    state.current.enabled = state.defaults;
+    const rooms = {
+      idFromName: (code: string) => code === "EXT7AAAA22" ? input.roomId : "next_" + code,
+      get: () => ({
+        next: async (_p: unknown, _o: unknown, opening: { code: string } | null) => ({ ok: true, code: opening?.code ?? null }),
+      }),
+    };
+    const next = () => callWorker("/v1/rooms/EXT7AAAA22/next", { token: "alice", method: "POST", body: "{}",
+      env: { ...e, ROOMS: rooms, ROOMS_ORIGIN: "wss://rooms.test" } as unknown as Env });
+    const made = await next();
+    expect(made.status).toBe(200);
+    const { code } = await made.json() as { code: string };
+    const row = (await readActiveRoomCardVersion(env.DB, "next_" + code))!;
+    roomSeats.set(code, { roomId: row.room_id, version: row.version_token, members: new Set([aliceId, bobId]) });
+    const asset = await callWorker(`/arkolink-api/rooms/${code}/open/v1/role/author-asset/serve?roleId=${v1RoleId}`, { token: "bob", env: e });
+    expect(asset.status).toBe(200);
+    expect(await asset.json()).toMatchObject({ workshopHash: "active", mountTrigger: "v1-script|layer1|layer2|layer3|layer4|layer5|layer6|layer7" });
+    expect(row.version_token).toBe(original.versionToken);
+    const mismatch = async () => {
+      const res = await next();
+      expect(res.status).toBe(409);
+      expect(await res.json()).toMatchObject({ error: "VERSION_MISMATCH" });
+    };
+    const old = packs[2];
+    state.workshops.delete(old.workshopId);
+    await mismatch();
+    state.workshops.set(old.workshopId, { ...old, releaseId: crypto.randomUUID() });
+    await mismatch();
+    state.workshops.set(old.workshopId, { ...old, ownerState: "hidden" });
+    await mismatch();
+    state.workshops.set(old.workshopId, old);
+    const updated = crypto.randomUUID();
+    state.epoch = 2;
+    state.approvedRoleId = updated;
+    state.approvedSet.add(updated);
+    state.details.set(updated, { characterRoleId: updated, roomFunding: { modes: ["host"] } });
+    state.baseAssets.set(updated, { version: 2, mountTrigger: "v2-script" });
+    await env.DB.batch([
+      env.DB.prepare("UPDATE managed_work_access SET approved_role_id = ?, epoch = 2 WHERE work_id = ?").bind(updated, workId),
+      env.DB.prepare("UPDATE cards SET approved_hosted_role_id = ? WHERE id = ?").bind(updated, card.id),
+    ]);
+    await mismatch();
+  }, T);
+
+  it("再來一局保留全數停用，不把新房主的個人安裝套入房間", async () => {
+    const { e, input, state, v1RoleId } = await defaultPacks();
+    state.current.enabled = [];
+    await captureRoomCardVersion(e, { ...input, expectedWorkshopHash: "" });
+    state.selectionsByAuth.set("Bearer bob", state.defaults);
+    const previousRoom = (await readActiveRoomCardVersion(env.DB, input.roomId))!;
+    const next = await captureRoomCardVersion(e, {
+      previousRoom, roomId: "rid_disabled_next", cardRef: input.cardRef, hostAuthorization: "Bearer bob", viewerAllowAdult: true,
+    });
+    expect(next.pinnedExtensions).toEqual([]);
+    expect(next.versionToken).toBe(v1RoleId);
+    expect(next.workshopHash).toBe("");
+  }, T);
+
+  it("對話自動加入八包，朋友讀到相同畫面，停用一包只影響新房且不外傳對話", async () => {
+    const { e, input, state, v1RoleId, id } = await defaultPacks();
     const eight = await captureRoomCardVersion(e, input);
     expect(eight.pinnedExtensions).toHaveLength(8);
     roomSeats.set("EXT8AAAA22", { roomId: input.roomId, version: eight.versionToken, members: new Set([aliceId, bobId]) });
@@ -1994,6 +2063,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
       revisionHash: "rev-priv-src",
       roomFunding: { modes: ["host"] },
     });
+    managed.state.baseAssets.set(managed.sourceRoleId, { version: 1, mountTrigger: "private-script" });
     managed.state.privateDetailAuth = new Map([[managed.sourceRoleId, "Bearer author"]]);
     managed.state.workshops.set(extSpec.workshopId, extSpec);
     managed.state.selectionsByAuth.set("Bearer author", [extSpec.workshopId]);
@@ -2036,7 +2106,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
         viewerMemberId: authorId,
         viewerExternalId: 11,
         hostAuthorization: "Bearer author",
-        previousAccessMode: "public",
+        previousRoom: pubRow,
         now: now + 6_000,
       }),
     ).rejects.toMatchObject({ status: 403, message: "card_private_unavailable" });
@@ -2055,13 +2125,22 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect(privWithExt.accessMode).toBe("author_only");
     expect(privWithExt.pinnedExtensions.map((x) => x.workshopId)).toEqual(["ws-ext-1"]);
 
+    const previousRoom = (await readActiveRoomCardVersion(env.DB, "rid_priv_with_ext1", now + 6_500))!;
+    const authorNext = () => captureRoomCardVersion(e, {
+      previousRoom, roomId: "rid_priv_next1", cardRef: String(managed.card.id), viewerAllowAdult: true,
+      viewerMemberId: authorId, viewerExternalId: 11, hostAuthorization: "Bearer author", now: now + 7_000,
+    });
+    managed.state.selectionsByAuth.set("Bearer author", []);
+    await expect(authorNext()).rejects.toMatchObject({ status: 409, message: "VERSION_MISMATCH" });
+    managed.state.selectionsByAuth.set("Bearer author", [extSpec.workshopId]);
+    await expect(authorNext()).resolves.toMatchObject({ versionToken: privWithExt.versionToken });
+
     // Mid-room takedown (sourceLive=false) while card is author-set-private stops BOTH the existing public-turned-private room AND the author_only room!
     managed.state.sourceLive = false;
     expect(await evaluateRoomCardPolicy(e, pubRow, "member_read")).toEqual({
       allowed: false, status: 410, reason: "card_version_unavailable",
     });
-    const privRow = (await readActiveRoomCardVersion(env.DB, "rid_priv_with_ext1", now + 6_500))!;
-    expect(await evaluateRoomCardPolicy(e, privRow, "member_read")).toEqual({
+    expect(await evaluateRoomCardPolicy(e, previousRoom, "member_read")).toEqual({
       allowed: false, status: 410, reason: "card_version_unavailable",
     });
     told.length = 0;

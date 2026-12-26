@@ -243,8 +243,8 @@ export interface CaptureRoomCardInput {
   viewerExternalId?: number;
   /** 呼叫者供應商代號。 */
   viewerProvider?: ProviderId;
-  /** `next()` 從前一間開下一間時傳入前一間的模式，禁止公開／不公開房靜默降級成 author_only。 */
-  previousAccessMode?: RoomCardAccessMode;
+  /** 僅供 next() 使用，從房間服務已核對的前一間房取得，不接受頁面指定。 */
+  previousRoom?: Pick<RoomCardVersionRow, "is_unlisted" | "snapshot_hash" | "extensions_json">;
   /**
    * 房主的已驗證登入憑證（例如 "Bearer <token>"）：主站直接用房主身分向 Provider 讀取
    * 當下套好擴充的畫面資產與啟用擴充清單，不收頁面自報的擴充清單，也不存入快照。
@@ -849,6 +849,7 @@ async function fetchRoomCardBundle(
   hostAuthorization?: string,
   viewerExternalId?: number,
   conversationId?: string,
+  previousRoom?: CaptureRoomCardInput["previousRoom"],
 ): Promise<{
   card: CardRow;
   roleDetail: Record<string, unknown>;
@@ -973,11 +974,12 @@ async function fetchRoomCardBundle(
   }
 
   const scoped = conversationId && hostAuthorization && accessMode !== "author_only";
+  const useRoomSelection = previousRoom && accessMode !== "author_only";
   let activeSelection: RawSelectionItem[] = [];
   if (selectionRes) {
     if (selectionRes.ok) {
       try {
-        activeSelection = extractSelectionCandidates(JSON.parse(await readBoundedText(selectionRes, ROOM_SNAPSHOT_MAX_BYTES)), Boolean(scoped));
+        activeSelection = extractSelectionCandidates(JSON.parse(await readBoundedText(selectionRes, ROOM_SNAPSHOT_MAX_BYTES)), Boolean(scoped || useRoomSelection));
       } catch (err) {
         await dlcRes?.body?.cancel().catch(() => {});
         if (err instanceof HttpError) throw err;
@@ -1056,6 +1058,30 @@ async function fetchRoomCardBundle(
     dlcItems = dlcItems.map(item => ({ ...item, enabled: true }));
   }
 
+  // next() 沒有單人對話。保留上一局的啟用順序與停用選擇，不能拿房主現在的
+  // 新對話預設值代替。無擴充的卡仍照常載入最新核准版。
+  let previous: RoomCardSnapshotPayload | undefined;
+  if (previousRoom && (previousRoom.extensions_json !== "[]" || activeSelection.length)) {
+    const prior = await readRoomSnapshot(env, previousRoom.snapshot_hash);
+    const revision = roleDetail.revisionHash;
+    if (JSON.stringify(prior.extensions) !== previousRoom.extensions_json
+        || prior.provider !== provider || prior.cardId !== Number(effectiveCard.id) || prior.workId !== workId
+        || prior.sourceRoleId !== sourceRoleId || prior.pinnedRoleId !== pinnedRoleId || prior.accessMode !== accessMode
+        || (accessMode !== "public" && (!revision || revision !== prior.roleDetail.revisionHash))
+        || (accessMode === "author_only" && authorAsset.workshopHash !== prior.authorAsset.workshopHash)
+        || prior.authorAsset.version !== authorAsset.version
+        || (prior.extensions.length && !prior.authorAsset.workshopHash)) {
+      throw new HttpError(409, "VERSION_MISMATCH");
+    }
+    const eligible = new Map(activeSelection.map(item => [item.workshopId, item]));
+    activeSelection = prior.extensions.map(ext => {
+      const item = eligible.get(ext.workshopId);
+      if (!item) throw new HttpError(409, "VERSION_MISMATCH");
+      return item;
+    });
+    previous = prior;
+  }
+
   // 沒有納管 work_id 的卡片（純草稿與未納管舊卡）不得附掛擴充（複審 #5 與驗收 #10）
   if (!workId && activeSelection.length > 0) {
     throw new HttpError(410, "room_extension_safety_disabled", undefined, {
@@ -1070,7 +1096,25 @@ async function fetchRoomCardBundle(
     Number(effectiveCard.id),
     accessMode === "author_only" ? "" : pinnedRoleId,
     activeSelection,
-  );
+  ).catch(err => {
+    if (previous && err instanceof HttpError && err.message === "room_extension_safety_disabled") {
+      throw new HttpError(409, "VERSION_MISMATCH");
+    }
+    throw err;
+  });
+  if (previous) {
+    // 只有仍可供新玩家使用、且每個封存版都吻合，才能沿用整組已合成的畫面。
+    if (previous.extensions.some((old, i) => {
+      const current = extensions[i];
+      return !current || old.workshopId !== current.workshopId || old.releaseId !== current.releaseId
+        || old.version !== current.version || old.contentHash !== current.contentHash;
+    })) throw new HttpError(409, "VERSION_MISMATCH");
+    // 作者測試房沿用此次重新驗明作者身分後取得的資產。
+    if (useRoomSelection) {
+      authorAsset = sanitizeAuthorAsset(previous.authorAsset);
+      dlcItems = previous.workshopDlc.items;
+    }
+  }
   // 房間內 canChange:false，僅保留房主實際啟用並已通過分級與安全檢查的 DLC，避免把未啟用成人 DLC 中繼資料洩漏給無權限成員。
   const pinnedIdSet = new Set(extensions.map((ext) => ext.workshopId));
   dlcItems = dlcItems.filter((item) => pinnedIdSet.has(item.workshopId));
@@ -1323,7 +1367,7 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
     input.hostAuthorization,
   );
   // 公開／不公開房按「再來一局」時若卡片已被作者改私人，不得靜默降級成 author_only（否則房內朋友拿到無效房碼）
-  if (input.previousAccessMode && input.previousAccessMode !== "author_only" && accessMode === "author_only") {
+  if (input.previousRoom && roomAccessModeOf(input.previousRoom) !== "author_only" && accessMode === "author_only") {
     await bumpOp(env.DB, "room_card_version", "capture", "denied");
     throw new HttpError(403, "card_private_unavailable");
   }
@@ -1352,6 +1396,7 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
       input.hostAuthorization,
       input.viewerExternalId,
       input.conversationId,
+      input.previousRoom,
     );
   } catch (err) {
     if (err instanceof HttpError && err.status === 413) {
