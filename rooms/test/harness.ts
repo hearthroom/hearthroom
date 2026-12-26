@@ -88,7 +88,7 @@ const stops: Array<() => void> = [];
 /** 這條測試開過的房間。 */
 const used = new Set<string>();
 type Person = Omit<LocalPerson, "tap" | "reload" | "window"> & Pick<TestPerson, "tap"> & { reload(): Person; window(options?: LocalPersonOptions): Person };
-export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomHarness, "person"> & Pick<LocalRooms, "ai"> & { person(name: string, options?: LocalPersonOptions): Person; billing: ReturnType<typeof fakeBilling> | null; /** 平台頁面收到的支付通知；跟正式的一樣不往卡片送。 */ pays: Array<{ name: string } & PayFrame>;  /** 這個人連不連得到主站；房間服務不受影響。 */ site(name: string, up: boolean): void } {
+export function harness(evict = false, ai?: LocalRoomsOptions["ai"], keepDays = 0): Omit<RoomHarness, "person"> & Pick<LocalRooms, "ai"> & { person(name: string, options?: LocalPersonOptions): Person; billing: ReturnType<typeof fakeBilling> | null; /** 平台頁面收到的支付通知；跟正式的一樣不往卡片送。 */ pays: Array<{ name: string } & PayFrame>; /** 這個人連不連得到主站；房間服務不受影響。 */ site(name: string, up: boolean): void; /** 計數：主站 /dev/enter 被叫了幾次。 */ enterCalls: () => number } {
   const codes = new Set<string>();
   const current = new Map<string, string>();
   const mutes = new Map<string, string[]>();
@@ -108,8 +108,9 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
   if (billing) stops.push(() => billing.stop());
   const roomIdOf = (code: string) => rooms.idFromName(code).toString();
   /** 主站做的：建好房間馬上開局。 */
-  const openAi = async (code: string) => { if (!billing) return; const stub = stubOf(code); const asked = await stub.aiRoster(); if (asked) await stub.aiOpened(billing.open(asked.roster)); };
+  const openAi = async (code: string) => { if (!billing) return; const stub = stubOf(code); const asked = await stub.aiRoster(); if (asked) await stub.aiOpened(billing.open(asked.roster, asked.keepDays ?? 0)); };
   let people = 0;
+  let enterCount = 0;
 
   const person = (name: string, account: string, opts: LocalPersonOptions, num: number): Person => {
     keys.set(name, account);
@@ -127,7 +128,7 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
         if (!networkUp || !siteUp) throw roomError("NETWORK");
         waiting += 1;
         try {
-          const res = await SELF.fetch("http://rooms.test/dev/next", { method: "POST", body: JSON.stringify({ account, name, version: opts.version, mutes: mutes.get(account), code, options }) });
+          const res = await SELF.fetch("http://rooms.test/dev/next", { method: "POST", body: JSON.stringify({ account, name, version: opts.version, mutes: mutes.get(account), code, options, ...(keepDays > 0 ? { keepDays } : {}) }) });
           const body = await res.json<{ code: string; data?: Record<string, unknown> }>();
           if (res.status !== 200) throw roomError(body.code as never, undefined, body.data);
           const fresh = !codes.has(body.code);
@@ -142,7 +143,8 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
         waiting += 1;
         try {
           const target = "create" in request ? undefined : request.join.code ?? opts.invite ?? current.get(account) ?? "AAAAAAAAAA";
-          const res = await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify({ account, accountNumId: num, name, version: opts.version, resume, mutes: mutes.get(account), ..."create" in request ? { create: request.create } : { code: target, spectator: request.join.spectator } }) });
+          enterCount += 1;
+          const res = await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify({ account, accountNumId: num, name, version: opts.version, resume, mutes: mutes.get(account), ..."create" in request ? { create: request.create, ...(keepDays > 0 ? { keepDays } : {}) } : { code: target, spectator: request.join.spectator } }) });
           const body = await res.json<RoomTicket & { code: string; data?: Record<string, unknown> }>();
           if (res.status !== 200) throw roomError(body.code as never, undefined, body.data);
           codes.add(body.code); used.add(body.code); current.set(account, body.code); opts = { ...opts, invite: undefined };
@@ -201,6 +203,7 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
   };
   return {
     site: (name, up) => sites.get(name)!(up),
+    enterCalls: () => enterCount,
     person: (name, opts = {}) => { const num = 10_000 + ++people; names.set(num, name); return person(name, `account-${people}-${name}`, { ...opts }, num); },
     billing, pays,
     ai: {

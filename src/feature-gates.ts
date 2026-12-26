@@ -13,7 +13,7 @@ import { providerOf, requestIdentity } from "./members";
 import { siteSessionCookie } from "./session-read";
 import type { Env } from "./types";
 
-export const FEATURES = ["games", "events", "rooms", "room_ai"] as const;
+export const FEATURES = ["games", "events", "rooms", "room_ai", "room_save"] as const;
 export type Feature = (typeof FEATURES)[number];
 export type GateMode = { mode: "off" | "group" | "on"; group: string | null };
 

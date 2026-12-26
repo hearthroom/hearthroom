@@ -6,7 +6,7 @@
  */
 import { DurableObject } from "cloudflare:workers";
 import { ROOM_FRAME_MAX, roomCreateArgs, roomError, type ClientFrame, type ServerFrame } from "../../stage/src/common/room";
-import { RoomEngine, roomAccountOf, roomEvidence, type RoomEvidenceResult, type RoomEntry, type StoredMessage, type RoomOutput, type RoomPerson, type RoomPreview, type RoomMembership, type RoomSnapshot, type RoomTrace, type RoomWrite } from "../../stage/src/common/room-engine";
+import { ROOM_SESSION_MAX_MS, RoomEngine, roomAccountOf, roomEvidence, type RoomEvidenceResult, type RoomEntry, type StoredMessage, type RoomOutput, type RoomPerson, type RoomPreview, type RoomMembership, type RoomSnapshot, type RoomTrace, type RoomWrite } from "../../stage/src/common/room-engine";
 import type { RoomTextRulesSnapshot } from "../../stage/src/common/room-text";
 import { ROOM_CLOSE, ROOM_PROTOCOL, type ResumeFrame } from "../../stage/src/common/room-socket";
 import type { RoomAiOrder } from "../../stage/src/common/room-ai-rules";
@@ -36,9 +36,12 @@ export interface Env {
 }
 /** accountNumId：付費用的帳號編號，只在伺服器之間用；引擎不經手，不會出現在給頁面的任何東西裡。 */
 export type Entrant = RoomPerson & { accountNumId?: number };
-/** text：網站目前的文字規則。 */
-export type EnterRequest = { text?: RoomTextRulesSnapshot | null } & ({ /** 卡片給的原樣，這裡自己驗。 */ create: unknown; /** 先前幾間移出過的帳號鍵；從上一間開過來的才有。 */ barred?: string[]; /** 從哪一間開過來的（房間編號）。 */ from?: string } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } });
-export type EnterResult = { ok: true; ticket: string; page: number } | { ok: false; code: string; data?: Record<string, unknown> };
+/** text：網站目前的文字規則。keepDays 只能由主站依開關注入，絕不單憑卡片選項啟用。 */
+export type EnterRequest = { text?: RoomTextRulesSnapshot | null } & ({ /** 卡片給的原樣，這裡自己驗。 */ create: unknown; /** 主站核准的保留天數（1..90）；未設或 0 為一般房。 */ keepDays?: number; /** 先前幾間移出過的帳號鍵；從上一間開過來的才有。 */ barred?: string[]; /** 從哪一間開過來的（房間編號）。 */ from?: string } | { join: { spectator: boolean; /** 重連時帶上次拿到的 page。 */ resume?: number } });
+/** ended：僅當房間真的已結束／不存在時為 true，供主站安全標記結束與釋放快照（被移出或上鎖回 ROOM_UNAVAILABLE 時不設）。 */
+export type EnterResult =
+  | { ok: true; ticket: string; page: number; keepDays?: number; activeAccountKeys?: string[]; removedAccountKeys?: string[] }
+  | { ok: false; code: string; data?: Record<string, unknown>; ended?: true };
 /** code 是 null：可以開，但要主站帶新的邀請碼與版本再叫一次。 */
 export type NextResult = { ok: true; code: string | null } | { ok: false; code: string; data?: Record<string, unknown> };
 /** renewed：頁面說過收到新的續連憑證了。since：在那之前就先要的整間內容，從哪一則接著補；沒要過就沒有。 */
@@ -204,12 +207,17 @@ export class Room extends DurableObject<Env> {
       if ("create" in request) {
         if (this.engine || this.trace()) return { ok: false, code: "CONFLICT" };
         const options = roomCreateArgs(request.create);
+        const keepDays = typeof request.keepDays === "number" && Number.isSafeInteger(request.keepDays) && request.keepDays >= 1 && request.keepDays <= 90 ? request.keepDays : 0;
         this.tables();
-        const made = RoomEngine.create(code, version, who, options, id, newRoomCode, now, request.barred, request.from, request.text);
+        const made = RoomEngine.create(code, version, who, options, id, newRoomCode, now, request.barred, request.from, request.text, keepDays);
         this.engine = made.engine; memberId = made.memberId; out = made.out;
       } else {
         if (this.engine && request.text) await this.apply(this.engine.textRules(request.text, now));
-        if (!this.engine) throw await this.unavailable(who.accountKey);
+        if (!this.engine) {
+          const gone = await this.unavailable(who.accountKey);
+          const err = gone as unknown as { code: string; data?: Record<string, unknown> };
+          return { ok: false, code: err.code, ...(err.data ? { data: err.data } : {}), ended: true };
+        }
         const known = this.engine.memberOf(who.accountKey);
         if (known && this.blocked(known)) throw roomError("RATE_LIMITED");
         let admitted: ReturnType<RoomEngine["admit"]>;
@@ -225,7 +233,13 @@ export class Room extends DurableObject<Env> {
         this.exec("DELETE FROM tickets WHERE expires < ?1 OR (member = ?2 AND conn IS NOT NULL AND page < ?3)", now, memberId, page);
         this.exec("INSERT INTO tickets (ticket, member, page, expires) VALUES (?, ?, ?, ?)", ticket, memberId, page, now + TICKET_MS);
       });
-      return { ok: true, ticket, page };
+      const keys = this.engine.participantKeys();
+      return {
+        ok: true, ticket, page,
+        ...(this.engine.keepDays > 0 ? { keepDays: this.engine.keepDays } : {}),
+        activeAccountKeys: keys.active,
+        removedAccountKeys: keys.removed,
+      };
     } catch (e) {
       const err = e as { code?: string; data?: Record<string, unknown> };
       if (typeof err.code !== "string") throw e;
@@ -238,7 +252,7 @@ export class Room extends DurableObject<Env> {
    * 分兩步：opening 先給 null 問能不能開，要新開的主站才去存卡片，再帶新的邀請碼與版本來。已經開過的第一步就給。
    * 頁面自己送的不算數，所以開房一定經過主站。
    */
-  async next(person: RoomPerson, options: unknown, opening: { code: string; version: string } | null): Promise<NextResult> {
+  async next(person: RoomPerson, options: unknown, opening: { code: string; version: string; keepDays?: number } | null): Promise<NextResult> {
     await this.wake();
     let result: NextResult;
     try { result = { ok: true, code: await this.onward(tidy(person), options, opening) }; }
@@ -252,7 +266,7 @@ export class Room extends DurableObject<Env> {
     this.mark("next", result.ok ? "ok" : result.code);
     return result;
   }
-  private async onward(person: RoomPerson, options: unknown, opening: { code: string; version: string } | null): Promise<string | null> {
+  private async onward(person: RoomPerson, options: unknown, opening: { code: string; version: string; keepDays?: number } | null): Promise<string | null> {
     if (!this.engine) throw await this.unavailable(person.accountKey);
     const asked = this.engine.nextToCheck(person.accountKey, Date.now());
     // 期間擋住其他事件，跟開下一間一樣；問不到就當作進得去，讓進房那一步去判斷
@@ -260,7 +274,7 @@ export class Room extends DurableObject<Env> {
     const now = Date.now();
     const made = this.engine.next(person, opening, options ?? undefined, now, this.open);
     this.activeAt = now;
-    await this.commit(made.out);
+    await this.commit(made.out, undefined, opening?.keepDays ?? 0);
     if ("error" in made) throw roomError(made.error);
     return made.code;
   }
@@ -332,8 +346,8 @@ export class Room extends DurableObject<Env> {
     if (pay) try { ws.send(JSON.stringify({ t: "pay", roomId: this.ctx.id.toString(), revision: pay.revision } satisfies PayFrame)); } catch { /* 已經斷了 */ }
   }
   private get billed() { return !!(this.env.BILLING_URL && this.env.BILLING_SECRET); }
-  /** 主站開局要附的：名單，與房主的帳號編號。這間房不在、不知道房主是誰、或這裡沒接計費伺服器是 null。 */
-  async aiRoster(): Promise<{ host: number; roster: WireRoster } | null> {
+  /** 主站開局要附的：名單，與房主的帳號編號（保留房另附 keepDays）。這間房不在、不知道房主是誰、或這裡沒接計費伺服器是 null。 */
+  async aiRoster(): Promise<{ host: number; roster: WireRoster; keepDays?: number } | null> {
     await this.wake();
     const host = this.accounts.get(this.engine?.host ?? "");
     if (!this.engine || !this.billed || host === undefined) return null;
@@ -341,7 +355,11 @@ export class Room extends DurableObject<Env> {
     await this.apply(out);
     // 開局前就先告訴頁面：萬一沒開成，付款畫面才有辦法請主站補開
     this.paid({ revision: 0, mode: null, payers: [] });
-    return { host, roster: wireRoster(this.ctx.id.toString(), roster, this.accounts) };
+    return {
+      host,
+      roster: wireRoster(this.ctx.id.toString(), roster, this.accounts),
+      ...(this.engine.keepDays > 0 ? { keepDays: this.engine.keepDays } : {}),
+    };
   }
   /** 主站開局成功後，把計費伺服器的回應原樣交過來。 */
   async aiOpened(reply: Record<string, unknown>): Promise<boolean> { return this.funded(reply); }
@@ -521,11 +539,20 @@ export class Room extends DurableObject<Env> {
     if (current === null || current > due) await this.setAlarm(due);
   }
 
+  /** 該成員的單次進房最長有效截止時間：取房間 endsAt 與「上次經主站 /enter 起 24 小時」的較早者。 */
+  private sessionDeadline(memberId: string, now = Date.now()): number {
+    const enteredAt = this.engine!.enteredAtOf(memberId) ?? now;
+    return Math.min(this.engine!.endsAt, enteredAt + ROOM_SESSION_MAX_MS);
+  }
+
   async fetch(request: Request): Promise<Response> {
     const ticket = ticketOf(request);
-    if (!ticket || !this.engine || !this.exec("SELECT 1 FROM tickets WHERE ticket = ?", ticket).length) return new Response(null, { status: 404 });
-    // 要等的先做完：從查到憑證到存檔之間，不能讓別的事件插進來
-    const fresh = await signTicket(this.env.ROOM_TICKET_SECRET, /[^/]*$/.exec(new URL(request.url).pathname)![0], this.engine.endsAt);
+    if (!ticket || !this.engine) return new Response(null, { status: 404 });
+    const peek = this.exec<{ member: string }>("SELECT member FROM tickets WHERE ticket = ?", ticket)[0];
+    if (!peek) return new Response(null, { status: 404 });
+    // 要等的先做完：從查到憑證到存檔之間，不能讓別的事件插進來；續連票到期日鎖定在 enteredAt + 24h
+    const resumeDeadline = this.sessionDeadline(peek.member);
+    const fresh = await signTicket(this.env.ROOM_TICKET_SECRET, /[^/]*$/.exec(new URL(request.url).pathname)![0], resumeDeadline);
     await this.wake();
     // 等的時候房間可能剛好結束，資料表已經刪了
     if (!this.engine) return new Response(null, { status: 404 });
@@ -541,12 +568,13 @@ export class Room extends DurableObject<Env> {
     server.serializeAttachment({ conn, member: row.member, ready: false, at: now, renewed: false } satisfies Attachment);
     const out = this.engine!.attach(row.member, conn, row.page, now);
     const kept = !out.closes.some((c) => c.conn === conn);
+    const ticketExpires = this.sessionDeadline(row.member, now);
     // 剛用的這一張先留著，等頁面說收到新的才作廢：連上了卻在收到新的之前又斷，才不會兩張都沒有。
     // 但最多再半分鐘，而且說收到之前什麼都不給、也不處理（見 webSocketMessage）：故意不說的人，一張也換不到更多
     await this.apply(out, kept ? () => {
       this.exec("DELETE FROM tickets WHERE member = ? AND conn IS NOT NULL AND ticket <> ?", row.member, ticket);
       this.exec("UPDATE tickets SET expires = MIN(expires, ?) WHERE ticket = ?", now + TICKET_MS, ticket);
-      this.exec("INSERT INTO tickets (ticket, member, page, expires, conn) VALUES (?, ?, ?, ?, ?)", fresh, row.member, row.page, this.engine!.endsAt, conn);
+      this.exec("INSERT INTO tickets (ticket, member, page, expires, conn) VALUES (?, ?, ?, ?, ?)", fresh, row.member, row.page, ticketExpires, conn);
     } : undefined);
     if (kept) server.send(JSON.stringify({ t: "resume", ticket: fresh } satisfies ResumeFrame));
     return new Response(null, { status: 101, webSocket: client, headers: { "Sec-WebSocket-Protocol": ROOM_PROTOCOL } });
@@ -648,8 +676,15 @@ export class Room extends DurableObject<Env> {
       return;
     }
     await this.wake();
-    // 行動網路斷掉時常常收不到關閉通知：太久沒有 ping 的連線自己收掉
+    // 行動網路斷掉時常常收不到關閉通知：太久沒有 ping 的連線自己收掉；連滿 24 小時（自上次經主站 /enter 起算）也主動收線請頁面重走 /enter
     for (const [ws, at] of this.sockets()) {
+      const enteredAt = this.engine.enteredAtOf(at.member);
+      if (enteredAt !== null && now >= enteredAt + ROOM_SESSION_MAX_MS) {
+        this.exec("DELETE FROM tickets WHERE member = ? AND conn IS NOT NULL", at.member);
+        ws.close(1001);
+        await this.apply(this.engine.detach(at.conn, now));
+        continue;
+      }
       const heard = this.heardAt(ws, at);
       if (now - heard > SILENT_MS[this.engine.isHidden(at.member) ? "hidden" : "visible"]) { ws.close(1001); await this.apply(this.engine.detach(at.conn, now, heard)); }
     }
@@ -675,9 +710,9 @@ export class Room extends DurableObject<Env> {
    * 開下一間：先開好才記下來。期間擋住這一間的其他事件，送出的順序才不會亂。
    * 開不成就整件事不算，按的人看到網路錯誤可以再按；多開的空房間會自己過期。
    */
-  private async spawn({ code, version, person, options, barred, text }: NonNullable<RoomOutput["spawn"]>): Promise<void> {
+  private async spawn({ code, version, person, options, barred, text }: NonNullable<RoomOutput["spawn"]>, keepDays = 0): Promise<void> {
     const accountNumId = this.accounts.get(this.engine?.memberOf(person.accountKey) ?? "");
-    const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, { ...person, ...(accountNumId === undefined ? {} : { accountNumId }) }, { create: options, barred, from: this.ctx.id.toString(), text }).catch(() => null));
+    const made = await this.ctx.blockConcurrencyWhile(() => this.stub(code).enter(code, version, { ...person, ...(accountNumId === undefined ? {} : { accountNumId }) }, { create: options, ...(keepDays > 0 ? { keepDays } : {}), barred, from: this.ctx.id.toString(), text }).catch(() => null));
     if (!made?.ok) throw new Unsaved(null, true);
   }
 
@@ -693,8 +728,8 @@ export class Room extends DurableObject<Env> {
   }
 
   /** 先落盤、再送出、最後收線。寫入是同一個交易，做到一半不會留下半套；沒存成就丟 Unsaved，什麼都還沒送。 */
-  private async commit(out: RoomOutput, also?: () => void): Promise<void> {
-    if (out.spawn) await this.spawn(out.spawn);
+  private async commit(out: RoomOutput, also?: () => void, spawnKeepDays = 0): Promise<void> {
+    if (out.spawn) await this.spawn(out.spawn, spawnKeepDays);
     const { bar } = out;
     // 跟開下一間一樣：下一間沒移出成就整件事不算，按的人看到網路錯誤可以再按，不會以為移出了
     if (bar && !(await this.ctx.blockConcurrencyWhile(() => this.stub(bar.code).bar(bar.accountKey, bar.by).then(() => true, () => false)))) throw new Unsaved(null, true);
@@ -734,9 +769,14 @@ export class Room extends DurableObject<Env> {
     }
     for (const order of orders) this.background(order.act === "call" ? this.callAi(order) : this.stopAi(order));
     if (roster) this.background(this.report());
-    if (out.alarmAt === null) return;
     const now = Date.now();
-    const next = Math.min(out.alarmAt, this.engine?.connections().length ? now + (now - this.activeAt < SWEEP_MS.idle ? SWEEP_MS.active : this.engine.hasAi ? GATE_SWEEP_MS : SWEEP_MS.idle) : Infinity, this.site?.unsure && this.engine?.hasAi && this.engine.connections().length ? now + GATE_RETRY_MS : Infinity, roster ? now + ROSTER_RETRY_MS[0] : Infinity);
+    const conns = this.engine?.connections() ?? [];
+    const sessionDue = conns.length && this.engine
+      ? Math.min(...conns.map((c) => (this.engine!.enteredAtOf(c.member) ?? now) + ROOM_SESSION_MAX_MS))
+      : Infinity;
+    const baseDue = Math.min(out.alarmAt ?? Infinity, sessionDue);
+    if (!Number.isFinite(baseDue) && !conns.length && !roster) return;
+    const next = Math.min(baseDue, conns.length ? now + (now - this.activeAt < SWEEP_MS.idle ? SWEEP_MS.active : this.engine!.hasAi ? GATE_SWEEP_MS : SWEEP_MS.idle) : Infinity, this.site?.unsure && this.engine?.hasAi && conns.length ? now + GATE_RETRY_MS : Infinity, roster ? now + ROSTER_RETRY_MS[0] : Infinity);
     const current = await this.alarmTime();
     // 只往前調：設鬧鐘算一次寫入，每則訊息都設會白花錢；早醒一次只是多看一眼
     if (current === null || current > next || current < now) await this.setAlarm(next);

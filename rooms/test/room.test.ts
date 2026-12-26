@@ -12,7 +12,7 @@ import { signTicket } from "../src/ticket";
 
 it("沒開過的邀請碼：進不去，也不會留下任何資料", async () => {
   const stub = stubOf("BBBBBBBBBB");
-  expect(await stub.enter("BBBBBBBBBB", "1", { accountKey: "x", name: "x", avatarUrl: "" }, { join: { spectator: false } })).toEqual({ ok: false, code: "ROOM_UNAVAILABLE" });
+  expect(await stub.enter("BBBBBBBBBB", "1", { accountKey: "x", name: "x", avatarUrl: "" }, { join: { spectator: false } })).toEqual({ ok: false, code: "ROOM_UNAVAILABLE", ended: true });
   expect(await runInDurableObject(stub, (_o, state) => state.storage.sql.exec("SELECT name FROM sqlite_master WHERE name NOT LIKE '\\_cf%' ESCAPE '\\'").toArray())).toEqual([]);
 });
 
@@ -268,7 +268,7 @@ it("主站問他在不在房裡：只有現在在房裡的人有答案；房間�
   const [ka, kb] = ["account-1-A", "account-2-B"];
   const mine = await stubOf(code).membership(ka);
   // 主站拿邀請碼就算得出編號，也能憑編號叫到這間房；反過來推不出邀請碼
-  expect(mine).toEqual({ roomId: idOf(code), memberId: a.sdk.room.info()!.self, version: "1", from: null });
+  expect(mine).toEqual({ roomId: idOf(code), memberId: a.sdk.room.info()!.self, version: "1", from: null, sleeping: false, played: false });
   expect(await stubOf(code).membership(kb)).toEqual({ ...mine, memberId: b.sdk.room.info()!.self });
   expect([await stubOf(code).membership("stranger"), await stubOf("HHHHHHHHHH").membership(ka)]).toEqual([null, null]);
   const pass = await (await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify({ account: "c", name: "C", code }) })).json<RoomTicket>();
@@ -284,7 +284,7 @@ it("主站問他在不在房裡：只有現在在房裡的人有答案；房間�
   expect([await stubOf(code).membership(kb), await stubOf(code).membership(ka)]).toEqual([null, mine]);
   const next = await stubOf(code).next({ accountKey: ka, name: "A", avatarUrl: "" }, null, { code: newRoomCode(), version: "2" });
   const after = await stubOf((next as { code: string }).code).membership(ka);
-  expect(after).toEqual({ memberId: expect.any(String), roomId: idOf((next as { code: string }).code), version: "2", from: mine!.roomId });
+  expect(after).toEqual({ memberId: expect.any(String), roomId: idOf((next as { code: string }).code), version: "2", from: mine!.roomId, sleeping: false, played: false });
 });
 
 it("去下一間分兩步：先問，要新開的才由主站帶新的邀請碼與版本來開；已經開過的直接給，不用再存一次卡片", async () => {

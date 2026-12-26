@@ -8,10 +8,12 @@ import { ROOM_AI_REFUSALS, type RoomAiAnswer, type RoomAiFunding, type RoomAiOrd
 export interface BillingReply { status: number; body: Record<string, unknown> }
 export const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-export interface WireRoster { roomId: string; revision: number; leaderTerm: number; ended: boolean; members: Array<{ memberId: string; accountNumId: number; status: string }> }
-/** 引擎只認成員代號，帳號在這裡才換上。換不到的不寫：名單上沒有的人就當作不在，不能支付。 */
-export const wireRoster = (roomId: string, { revision, leaderTerm, ended, members }: RoomRoster, accounts: ReadonlyMap<string, number>): WireRoster => ({
+export interface WireRoster { roomId: string; revision: number; leaderTerm: number; ended: boolean; sleeping?: boolean; sleepCount?: number; members: Array<{ memberId: string; accountNumId: number; status: string }> }
+/** 引擎只認成員代號，帳號在這裡才換上。換不到的不寫：名單上沒有的人就當作不在，不能支付。一般房不帶 sleeping 與 sleepCount。 */
+export const wireRoster = (roomId: string, { revision, leaderTerm, ended, sleeping, sleepCount, members }: RoomRoster, accounts: ReadonlyMap<string, number>): WireRoster => ({
   roomId, revision, leaderTerm, ended,
+  ...(sleeping !== undefined ? { sleeping } : {}),
+  ...(sleepCount !== undefined ? { sleepCount } : {}),
   members: members.flatMap(({ memberId, status }) => { const accountNumId = accounts.get(memberId); return accountNumId === undefined ? [] : [{ memberId, accountNumId, status }]; }),
 });
 
