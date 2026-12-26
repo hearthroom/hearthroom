@@ -1,0 +1,18 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "title": {
+    "zh-Hant": "卡片有一次存檔沒成功時，之後不會再讀到更早的舊進度。",
+    "zh-Hans": "卡片有一次存档没成功时，之后不会再读到更早的旧进度。",
+    "en": "A failed save no longer makes a card read back older progress.",
+    "ja": "保存に一度失敗しても、カードが古い進行状況を読み込むことはなくなりました。",
+    "ko": "저장이 한 번 실패해도 카드가 예전 진행 상황을 불러오지 않아요."
+  },
+  "body": {
+    "zh-Hant": "現在讀到的是最後一次存成功的進度，作者不用改卡。",
+    "zh-Hans": "现在读到的是最后一次存成功的进度，作者不用改卡。",
+    "en": "Cards now read the progress that was last saved successfully, with no changes needed from authors.",
+    "ja": "読み込まれるのは最後に保存できた進行状況で、カードの修正は必要ありません。",
+    "ko": "이제 마지막으로 저장에 성공한 진행 상황을 읽으며, 카드는 수정하지 않아도 돼요."
+  }
+}
