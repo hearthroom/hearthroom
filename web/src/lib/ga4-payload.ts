@@ -27,6 +27,7 @@ function route(url: URL): { path: string; type: string } | null {
     [/^\/components\/.+$/, "/components/_", "components"],
     // 設定的各區算同一頁，報表上的頁面數不因改版變多
     [/^\/settings\/[^/]+$/, "/settings", "settings"],
+    [/^\/developers\/stage(?:\/[^/]+)?$/, "/developers/stage", "developers"],
   ];
   for (const [pattern, path, type] of masked) if (pattern.test(bare)) return { path: prefix + path, type };
   const fixed: Record<string, string> = {

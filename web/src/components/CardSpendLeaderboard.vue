@@ -22,8 +22,11 @@ const titleId='spend-board-'+crypto.randomUUID();
 let generation=0,opener:HTMLElement|null=null,overflow='',background:HTMLElement|null=null,previousInert=false;
 let sheetObserver:ResizeObserver|null=null;
 let again:ReturnType<typeof setTimeout>|undefined;
+// The board can arrive without the author's own figure when it took too long to read.
+const authorUnavailable=computed(()=>board.value?.selfState==='author'&&board.value.authorCredits===undefined);
 const mine=computed(()=>{
  if(!board.value)return t('spendBoard.'+(error.value?'shortError':'shortLoading'));
+ if(authorUnavailable.value)return t('spendBoard.authorUnavailable');
  const b=board.value;
  return b.self?t('spendBoard.myRank',{rank:b.self.rank}):t('spendBoard.'+({guest:'guest',author:'author',test:'test',ranked:'shortUnranked',unranked:'shortUnranked'}[b.selfState]));
 });
@@ -43,7 +46,7 @@ const updateLabel=computed(()=>boardTime.value?t('spendBoard.updated',{time:boar
 const amount=(credits:string)=>t('spendBoard.'+(credits==='1'?'pointsAmountOne':'pointsAmount'),{points:formatCredits(credits,locale.value)});
 const authorSpent=computed(()=>board.value?.authorCredits===undefined?null:t('spendBoard.authorSpent',{amount:amount(board.value.authorCredits)}));
 const summaryMine=computed(()=>authorSpent.value??mine.value);
-const compactMine=computed(()=>authorSpent.value??(board.value&&['author','test'].includes(board.value.selfState)?t('spendBoard.excluded'):mine.value));
+const compactMine=computed(()=>authorSpent.value??(board.value?.selfState==='test'?t('spendBoard.excluded'):mine.value));
 function fitMobileAvatars(){
  if(!mobileTop.value||!mobileTitle.value)return;
  const available=mobileTop.value.clientWidth-mobileTitle.value.getBoundingClientRect().width-8;
@@ -72,7 +75,8 @@ async function load(more=false,auto=false){
  try{
   const value=await fetchSpendBoard(id,await session.accessToken()??undefined,more?board.value?.nextOffset??0:0);
   if(current!==generation||id!==props.cardId)return;
-  board.value=more&&board.value?{...value,list:[...board.value.list,...value.list]}:value;
+  // A later page may come without the viewer's own figure; the one already shown still stands.
+  board.value=more&&board.value?{...value,list:[...board.value.list,...value.list],authorCredits:value.authorCredits??board.value.authorCredits,viewerCredits:value.viewerCredits??board.value.viewerCredits}:value;
  }catch(e){
   if(current!==generation)return;
   if(more)moreError.value=true;

@@ -29,7 +29,7 @@ export const GUIDES: GuideDef[] = [
   { id: "settings", match: is(/^\/settings(\/[^/]+)?$/), topics: 2 },
   { id: "resources", match: is(/^\/resources$/), topics: 1 },
   { id: "guide", match: is(/^\/guide$/), topics: 1 },
-  { id: "developers", match: is(/^\/developers$/), topics: 1 },
+  { id: "developers", match: is(/^\/developers(\/stage(\/[^/]+)?)?$/), topics: 1 },
   { id: "updates", match: is(/^\/updates$/), topics: 0 },
   { id: "download", match: is(/^\/download$/), topics: 1 },
   { id: "review", match: is(/^\/review/), topics: 2 },

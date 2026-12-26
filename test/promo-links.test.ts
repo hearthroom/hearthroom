@@ -115,6 +115,9 @@ it('all configured targets are safe local landings with attribution', () => {
       : ['bh-4889-naruto-20261224', 'blog-naruto-20261224'].includes(code) ? 'RFPEFEJN'
       : ['bh-23379-cyberpunk-20261224', 'blog-cyberpunk-20261224'].includes(code) ? 'J626GC8S'
       : ['bh-86364-echopawn-20261225', 'blog-echopawn-20261225'].includes(code) ? 'CRQR7R9U'
+      : ['bh-33651-terra-20261227', 'blog-terra-20261227'].includes(code) ? 'UVTEJ3N6'
+      : code === 'blog-farmland-20261227' ? 'HEZEBZNC'
+      : code === 'blog-kafka-20261223' ? 'R8P7JNNH'
       : ['bh-40823-misaka-20261222', 'blog-misaka-20261222', 'bh-42388-asuna-20261223', 'blog-asuna-20261223'].includes(code) ? 'PK8CX4Q6'
       : MALIANG_CODES.includes(code) ? '6M9ZV5FS' : '94A9H94Z';
     if (NOREF_CODES.includes(code)) expect(url.searchParams.has('ref')).toBe(false);
@@ -210,6 +213,10 @@ it.each([
   ['blog-cyberpunk-20261224', '/cards/107762', 'J626GC8S', 'blog', 'blog'],
   ['bh-86364-echopawn-20261225', '/cards/107758', 'CRQR7R9U', 'bahamut', 'forum'],
   ['blog-echopawn-20261225', '/cards/107758', 'CRQR7R9U', 'blog', 'blog'],
+  ['bh-33651-terra-20261227', '/cards/106897', 'UVTEJ3N6', 'bahamut', 'forum'],
+  ['blog-terra-20261227', '/cards/106897', 'UVTEJ3N6', 'blog', 'blog'],
+  ['blog-farmland-20261227', '/cards/103275', 'HEZEBZNC', 'blog', 'blog'],
+  ['blog-kafka-20261223', '/cards/103398', 'R8P7JNNH', 'blog', 'blog'],
   ['vc-howto-textgame-20261226', '/', '94A9H94Z', 'vocus', 'blog'],
   ['blog-howto-textgame-20261226', '/', '94A9H94Z', 'blog', 'blog'],
 ])('serves the approved promotion short link %s for GET and HEAD', async (code, path, ref, source, medium) => {

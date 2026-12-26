@@ -13,6 +13,8 @@ import community from '../../docs/community-openapi.json';
  * 文件接起來的 /llms-full.txt。這裡守的是「產出哪些路徑、每一份裝的是哪個語言的哪份文件」。
  */
 const docs = new Map(llmsDocs().map(d => [d.path, d]));
+/** 頁面上的站內連結，在離開網頁的 Markdown 裡是完整網址，而且指到 Markdown 版。 */
+const published = (md: string) => md.replace(/\]\((\/\S*developers\/stage\S*?)\)/g, '](https://sukisuki.ai$1.md)');
 
 describe('llms docs emitted at build', () => {
   it('emits one Markdown twin per documentation page and locale, following the URL prefix rule', () => {
@@ -20,10 +22,10 @@ describe('llms docs emitted at build', () => {
     for (const p of ['guide.md', 'developers.md', 'zh-Hans/guide.md', 'en/guide.md', 'ja/guide.md', 'ko/guide.md', 'zh-Hans/developers.md', 'en/developers.md', 'ja/developers.md', 'ko/developers.md']) {
       expect(docs.has(p), p).toBe(true);
     }
-    expect(docs.get('guide.md')!.content).toBe(guideZhHant);
-    expect(docs.get('en/guide.md')!.content).toBe(guideEn);
-    expect(docs.get('ja/developers.md')!.content.startsWith(developersJa)).toBe(true);
-    expect(docs.get('en/developers.md')!.content.startsWith(developersEn)).toBe(true);
+    expect(docs.get('guide.md')!.content).toBe(published(guideZhHant));
+    expect(docs.get('en/guide.md')!.content).toBe(published(guideEn));
+    expect(docs.get('ja/developers.md')!.content.startsWith(published(developersJa))).toBe(true);
+    expect(docs.get('en/developers.md')!.content.startsWith(published(developersEn))).toBe(true);
     // 開發者文件的孿生檔要告訴讀者 OpenAPI 原檔在哪（頁面上有展開的端點，Markdown 裡沒有）
     expect(docs.get('en/developers.md')!.content).toContain('/developers/community-openapi.json');
     expect(docs.get('en/developers.md')!.content).toContain('/developers/integration-openapi.json');
@@ -41,9 +43,20 @@ describe('llms docs emitted at build', () => {
     expect(full.content).not.toContain('Base URL | `https://hearthroom.club`');
     expect(full.contentType).toBe('text/plain; charset=utf-8');
     expect(full.content.startsWith(llms.trimEnd())).toBe(true);
-    expect(full.content).toContain(developersEn.trimEnd());
-    expect(full.content).toContain(guideEn.trimEnd());
-    expect(full.content.indexOf(developersEn.trimEnd())).toBeLessThan(full.content.indexOf(guideEn.trimEnd()));
+    const [developers, guide] = [published(developersEn).trimEnd(), published(guideEn).trimEnd()];
+    expect(full.content).toContain(developers);
+    expect(full.content).toContain(guide);
+    expect(full.content.indexOf(developers)).toBeLessThan(full.content.indexOf(guide));
+  });
+
+  it('every link to the Stage API in every edition opens a file that is served', () => {
+    let seen = 0;
+    for (const d of docs.values()) {
+      if (!d.path.endsWith('.md') && !d.path.endsWith('.txt')) continue;
+      expect(d.content.match(/\]\(\/\S*developers\/stage\S*?\)/g), d.path).toBeNull();
+      for (const [, path] of d.content.matchAll(/https:\/\/sukisuki\.ai\/((?:[a-zA-Z-]+\/)?developers\/stage[^\s)#]*\.md)/g)) { seen++; expect(docs.has(path!), `${d.path}: ${path}`).toBe(true); }
+    }
+    expect(seen).toBeGreaterThan(100);
   });
 
   it('declares a UTF-8 content type for every emitted file and for llms.txt itself', () => {
@@ -51,7 +64,11 @@ describe('llms docs emitted at build', () => {
     const headers = llmsHeaders();
     const rules = new Map([...headers.matchAll(/^(\/\S+)\n {2}Content-Type: (.+)$/gm)].map(m => [m[1]!, m[2]!]));
     expect(rules.get('/llms.txt')).toBe('text/plain; charset=utf-8');
-    for (const d of docs.values()) expect(rules.get(`/${d.path}`), d.path).toBe(d.contentType);
+    // 跟資源層同一種比對：* 對到任意一段，整條路徑都要符合
+    const typeOf = (path: string) => [...rules].filter(([rule]) => new RegExp(`^${rule.split('*').map(part => part.replace(/[.+?^${}()|[\]\\]/g, '\\$&')).join('.*')}$`).test(path)).map(([, type]) => type);
+    for (const d of docs.values()) expect(typeOf(`/${d.path}`), d.path).toEqual([d.contentType]);
+    // 同路徑的網頁不能被標成 Markdown
+    for (const page of ['/developers/stage', '/developers/stage/saves', '/en/developers/stage/saves']) expect(typeOf(page), page).toEqual([]);
     for (const type of rules.values()) expect(type).toMatch(/; charset=utf-8$/);
     expect(rules.size).toBeLessThanOrEqual(100); // 資源層 _headers 的規則上限
   });

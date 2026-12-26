@@ -3,7 +3,7 @@ import { bodyLimit } from "hono/body-limit";
 import { parse } from "semver";
 import { componentReadGate } from "./component-catalog-cache";
 import { COMPONENT_ID, isComponentKind, isGameEngine, type SourceManifest } from "./game-contract";
-import { githubRepository, githubSource } from "./game-github";
+import { githubRepository, githubSource, sourceBlockedSql } from "./game-github";
 import { readmeMediaBase } from "./game-readme-media";
 import { useGameRateLimit } from "./game-rate-limit";
 import { assertSourceNotBlocked, loadSourceSnapshot, localizeSource, readDefaultSource, readSourceComponent,
@@ -71,10 +71,8 @@ gameSourceRoutes.use(`${ROOT}/*`, async (c, next) => { for (const [name, value] 
 gameSourceRoutes.get(ROOT, async c => {
   const member = await requireMember(c);
   const lang = sourceLocale(c.req.query("lang"));
-  const rows = await c.env.DB.prepare(`SELECT ${storedColumns},EXISTS(SELECT 1 FROM game_relay_blocks b
-    WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha='') AS blocked,
-    (SELECT json_group_array(b.commit_sha) FROM game_relay_blocks b
-      WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha<>'') AS blocked_commits
+  const rows = await c.env.DB.prepare(`SELECT ${storedColumns},${sourceBlockedSql("s.owner", "s.repo", "''")} AS blocked,
+    (SELECT json_group_array(b.commit_sha) FROM (SELECT DISTINCT commit_sha FROM game_relay_blocks WHERE commit_sha<>'') b) AS blocked_commits
     FROM member_game_component_sources s WHERE s.member_id=? ORDER BY added_at,owner,repo LIMIT ?`)
     .bind(member.id, SOURCE_LIMIT).all<SourceRow & { blocked_commits: string }>();
   // CLI 安裝時直接向 GitHub 核對標籤、檔案與雜湊；站台只當索引，在這裡回答資料庫知道的事：
@@ -107,7 +105,7 @@ gameSourceRoutes.post(ROOT, bodyLimit({ maxSize: 2048 }), async c => {
     if (reserved.has(source.name)) throw new HttpError(409, "source_reserved");
     const write = await db.prepare(`INSERT OR IGNORE INTO member_game_component_sources(${storedColumns},member_id)
       SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE (SELECT COUNT(*) FROM member_game_component_sources WHERE member_id=?7)<?8
-      AND NOT EXISTS(SELECT 1 FROM game_relay_blocks WHERE owner=?1 AND repo=?2 AND commit_sha IN ('',?9))`)
+      AND NOT ${sourceBlockedSql("?1", "?2", "?9")}`)
       .bind(repository.owner, repository.repo, source.name, JSON.stringify(source.title), source.contact, now, member.id, SOURCE_LIMIT, snapshot.commit).run();
     const item = await sourceMembership(db, member.id, repository);
     if (item) {
@@ -232,8 +230,7 @@ gameSourceRoutes.get("/v1/component-sources/:kind", async c => {
   if (kind !== "official" && kind !== "community") throw new HttpError(404, "not_found");
   await componentReadGate(c, "source");
   const row = await c.env.DB.prepare(`SELECT src.owner,src.repo,src.commit_sha,src.title,src.contact,src.readmes
-    FROM game_platform_source_metadata src WHERE src.name=? AND NOT EXISTS(SELECT 1 FROM game_relay_blocks b
-      WHERE b.owner=src.owner AND b.repo=src.repo AND b.commit_sha IN ('',src.commit_sha))`).bind(kind)
+    FROM game_platform_source_metadata src WHERE src.name=? AND NOT ${sourceBlockedSql("src.owner", "src.repo", "src.commit_sha")}`).bind(kind)
     .first<{ owner: string; repo: string; title: string; contact: string; commit_sha: string; readmes: string }>();
   if (!row) throw new HttpError(404, "not_found");
   const lang = sourceLocale(c.req.query("lang"));
@@ -264,7 +261,7 @@ gameSourceRoutes.post("/v1/component-reports", bodyLimit({ maxSize: 4096 }), asy
     const visible = await c.env.DB.prepare(`SELECT 1 FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
       WHERE v.component_id=? AND v.version=? AND v.status='approved' AND (? OR v.rating<>'R')
       AND s.owner=? AND s.repo=? AND s.member_id IS NULL AND s.delisted_at IS NULL
-      AND NOT EXISTS(SELECT 1 FROM game_relay_blocks b WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha IN ('',v.commit_sha))`)
+      AND NOT ${sourceBlockedSql("s.owner", "s.repo", "v.commit_sha")}`)
       .bind(component, version, adult ? 1 : 0, repository.owner, repository.repo).first();
     if (!visible) throw new HttpError(404, "not_found");
   } else {

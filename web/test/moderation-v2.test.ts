@@ -78,7 +78,7 @@ it("loads the actual staff labels and placeholders in all five locales", async()
     for (const [language,label] of Object.entries({"zh-Hant":"駁回提案","zh-Hans":"驳回提案",en:"Reject",ja:"提案を却下",ko:"제안 반려"})) {
       await applyLocale(language);
       expect(i18n.global.t("moderationV2.reject")).toBe(label);
-      for (const key of ["reopen","reopenFrozen","frozenDecide","arbReopen","delistGuide"]) {
+      for (const key of ["reopen","reopenFrozen","frozenDecide","arbReopen","delistGuide","failed","failedEffect","failedReward","failedConflict"]) {
         expect(i18n.global.te("moderationV2."+key,language)).toBe(true);
       }
       const action=i18n.global.t("moderationV2.make_private");
@@ -140,4 +140,18 @@ it("never shows a snapshot when the report has no recorded edition",async()=>{
   await vi.waitFor(()=>expect(el.querySelector('[role=alert]')).toBeTruthy());
   expect(el.textContent).not.toContain("version one");
   expect(el.querySelector("[data-propose]")).toBeNull();
+});
+it("says a failed decision did not take effect, and why",async()=>{
+  for (const [code,key] of [["card_reward_public_locked","failedReward"],["work_access_conflict","failedConflict"],["failed",""]]) {
+    api.communityRequest.mockResolvedValueOnce({...proposal,status:"failed",canApprove:false,canReject:false,readOnlyReason:code});
+    mount({cardId:"42",proposal:{...proposal,status:"failed"}});
+    await vi.waitFor(()=>expect(el.querySelector("[data-failed]")).toBeTruthy());
+    const notice=el.querySelector("[data-failed]")!;
+    expect(notice.classList.contains("notice--error")).toBe(true);
+    expect(notice.getAttribute("role")).toBe("alert");
+    expect(notice.textContent).toContain(i18n.global.t("moderationV2.failedEffect"));
+    if (key) expect(notice.textContent).toContain(i18n.global.t("moderationV2."+key));
+    expect(notice.textContent).not.toContain("moderationV2.");
+    app.unmount();
+  }
 });

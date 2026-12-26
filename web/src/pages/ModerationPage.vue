@@ -473,7 +473,7 @@ onMounted(()=>{document.title=pageTitle(t('moderation.title'));void reviewer.ref
       @click="openProposal(item,$event.currentTarget)">
       <template #meta><time>{{dateTime(item.createdAt)}}</time></template>
       <span class="chip">{{ t(item.action==='delete'?'moderationV2.byDelete':'moderationV2.byPrivate',{name:reviewerName(item.createdBy)||t('moderationV2.unset')}) }}</span>
-      <span class="chip">{{ t('moderationV2.'+item.status) }}</span>
+      <span class="chip" :class="{danger:item.status==='failed'}">{{ t('moderationV2.'+item.status) }}</span>
     </ModerationTile>
    </template>
    <template v-else>

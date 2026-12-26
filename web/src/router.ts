@@ -141,6 +141,10 @@ const pages: RouteRecordRaw[] = [
   // 使用者設定：/settings 是列表（桌機右邊預設第一區），/settings/<區> 是各區。同一條記錄，換區不重新掛載頁面
   { path: "settings/:section?", component: () => import("./pages/SettingsPage.vue"), meta: { auth: true, settings: true } },
   { path: "developers", component: () => import("./pages/DevelopersPage.vue") },
+  // 舞台 API：總覽與各主題同一個元件，換主題不重新掛載（目錄與搜尋留在原處）
+  // readingNotice：整頁都是要讀和複製的程式碼，看板娘與安裝提示都不出來
+  { path: "developers/stage", component: () => import("./pages/StageDocsPage.vue"), meta: { petAway: true, readingNotice: true } },
+  { path: "developers/stage/:topic", component: () => import("./pages/StageDocsPage.vue"), meta: { petAway: true, readingNotice: true } },
   { path: "download", component: () => import("./pages/DownloadPage.vue") },
   { path: "guide", component: () => import("./pages/GuidePage.vue") },
   { path: "privacy", component: () => import("./pages/PrivacyPage.vue"), meta: { petAway: true, readingNotice: true } },
@@ -266,6 +270,8 @@ export function scrollFor(to: RouteLocationNormalized, from: RouteLocationNormal
   // 其他列表回來時重新讀：等它長回原來的高度再捲（lib/scroll-restore.ts）
   if (saved) return whenScrollable(saved);
   if (to.path === from.path && to.meta.keepScrollOnQuery) return false;
+  // 同一頁的目錄連結：瀏覽器或頁面自己捲到那一節，這裡再回頂端就把它拉走了
+  if (to.path === from.path && to.hash) return false;
   // 首頁只換類型（窄螢幕的類型浮層、寬螢幕的類型列）不動：浮層開著連點好幾個，每點一下都捲回頂端就得再滑下來（owner 2026-11-03）。
   // 換排序、換榜照舊回頂端；換類型時一併清掉的 offset／cursor 不算別的改動
   if (to.meta.board && to.path === from.path && onlyTagsChanged(to.query, from.query)) return false;

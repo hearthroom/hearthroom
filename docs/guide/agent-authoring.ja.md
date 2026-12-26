@@ -20,7 +20,7 @@ SillyTavern の PNG・JSON・CHARX と、魅魔島（MMD）の 3 点セットを
 
 画面が必要なときは、ツールキット付属のサンドボックスキット（モデルが書くステータスブロックをパネルに、選択肢ボタン、テーマ）を使い、`hearthroom card check` でフォルダを検査し、`hearthroom card preview` と `card render` で結果を確認します。ルールを何も書かなくても、返信末尾の [status]／[choices] ブロックはページ自身がパネルとボタンに描きます。独自の見た目、テーマ、ピン留めバーが欲しいときにキットを使います。
 
-チャットページが対応する SDK、イベント、マークアップは[公開サンドボックス仕様](https://github.com/hearthroom/hearthroom/blob/main/web/public/contracts/sandbox-contract.json)で確認できます。skills のプラットフォーム資料も参照し、カードの動作は Hearthroom CLI で確認してください。
+[ステージ API](/ja/developers/stage) には、カードのルール、スタイル、スクリプトがチャットページで使えるすべての機能が、エラー、制限、例とともに載っています（本文は英語）。エージェントは `hearthroom docs stage` で読み、カードの動作を Hearthroom CLI で確認します。
 
 ### 試しプレイで問題を見つける
 

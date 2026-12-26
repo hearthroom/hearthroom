@@ -1,11 +1,11 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-const api = vi.hoisted(() => ({entries:vi.fn(), bindings:vi.fn(), mine:vi.fn(), write:vi.fn(), unbind:vi.fn(), create:vi.fn()}));
-vi.mock('../src/lib/api', async original => ({...await original<typeof import('../src/lib/api')>(),fetchWorldbookEntries:api.entries,fetchRoleWorldbooks:api.bindings,fetchMyWorldbooks:api.mine,patchWorldbookDocument:api.write,unbindWorldbook:api.unbind,createWorldbook:api.create,findWorldbookByName:async()=>null}));
+const api = vi.hoisted(() => ({entries:vi.fn(), bindings:vi.fn(), mine:vi.fn(), findByName:vi.fn(), write:vi.fn(), unbind:vi.fn(), create:vi.fn()}));
+vi.mock('../src/lib/api', async original => ({...await original<typeof import('../src/lib/api')>(),fetchWorldbookEntries:api.entries,fetchRoleWorldbooks:api.bindings,fetchMyWorldbooks:api.mine,findWorldbookByName:api.findByName,patchWorldbookDocument:api.write,unbindWorldbook:api.unbind,createWorldbook:api.create}));
 import { useWorldbookDraft } from '../src/lib/worldbook-draft';
 const entry = {entryId:'entry',name:'Secret',content:'Reveal later.',keywords:['reveal'],secondaryKeywords:[],isEnabled:true,isConstant:false,semanticRecall:false};
 beforeEach(() => {
   vi.resetAllMocks();
-  api.entries.mockImplementation(async()=>structuredClone([entry]));api.bindings.mockResolvedValue([{worldbookId:'book',name:'Book'}]);api.mine.mockResolvedValue([]);
+  api.entries.mockImplementation(async()=>structuredClone([entry]));api.bindings.mockResolvedValue([{worldbookId:'book',name:'Book'}]);api.mine.mockResolvedValue([]);api.findByName.mockResolvedValue(null);
 });
 it('retains the last known entries and baseline on failure, forbids saves, and recovers on retry', async () => {
   const book=useWorldbookDraft({untitled:()=>'',fallbackName:()=>'',language:()=>'en'});
@@ -127,4 +127,167 @@ it('sends an empty content update for an already saved entry', async () => {
   expect(api.write).toHaveBeenCalledWith('book', expect.objectContaining({
     entries: [expect.objectContaining({ op: 'update', entryId: 'entry', content: '' })],
   }), 'tok');
+});
+
+const importedEntries = [{ name: 'Forest', content: 'Tall pines.', keywords: ['forest'], secondaryKeywords: [], isEnabled: true, isConstant: false }];
+
+it('importReplacing case 1: replaces an unbound same-name worldbook instead of creating a duplicate', async () => {
+  const book = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Card B', language: () => 'zh-Hant' });
+  api.findByName.mockResolvedValueOnce({ worldbookId: 'wb-free', name: 'Eldoria', description: '', entryCount: 1, usedByCards: 0 });
+
+  await book.importReplacing({ name: 'Eldoria', entries: importedEntries }, 'tok');
+
+  expect(book.id).toBe('wb-free');
+  expect(book.pending).toBe(false);
+  expect(book.name).toBe('Eldoria');
+  await book.save('tok', { bindRoleId: 'role-b' });
+  expect(api.create).not.toHaveBeenCalled();
+  expect(api.write).toHaveBeenCalledWith('wb-free', expect.objectContaining({
+    binding: { roleId: 'role-b' },
+    entries: [
+      expect.objectContaining({ op: 'delete', entryId: 'entry' }),
+      expect.objectContaining({ op: 'create', name: 'Forest' }),
+    ],
+  }), 'tok');
+});
+
+it('importReplacing case 1 (self-only): re-picks own exclusive book after release when usedByCards is 1', async () => {
+  const book = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Card A', language: () => 'zh-Hant' });
+  api.bindings.mockResolvedValueOnce([{ worldbookId: 'wb-own', name: 'Eldoria' }]);
+  await book.loadBound('tok', 'role-a');
+  book.release();
+  api.findByName.mockResolvedValueOnce({ worldbookId: 'wb-own', name: 'Eldoria', description: '', entryCount: 1, usedByCards: 1 });
+
+  await book.importReplacing({ name: 'Eldoria', entries: importedEntries }, 'tok');
+
+  expect(book.id).toBe('wb-own');
+  expect(book.pending).toBe(false);
+});
+
+it('importReplacing case 2: creates a new suffixed book when same-name book is bound to another card', async () => {
+  const book = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Card B', language: () => 'zh-Hant' });
+  api.findByName.mockResolvedValueOnce({ worldbookId: 'wb-card-a', name: 'Eldoria', description: '', entryCount: 1, usedByCards: 1 });
+  api.mine.mockResolvedValueOnce([
+    { worldbookId: 'wb-card-a', name: 'Eldoria', description: '', entryCount: 1, usedByCards: 1 },
+    { worldbookId: 'wb-card-c', name: 'Eldoria (2)', description: '', entryCount: 1, usedByCards: 1 },
+  ]);
+  api.create.mockResolvedValueOnce('wb-card-b');
+
+  await book.importReplacing({ name: 'Eldoria', entries: importedEntries }, 'tok');
+
+  expect(book.id).toBe('');
+  expect(book.pending).toBe(true);
+  expect(book.name).toBe('Eldoria (3)');
+  expect(api.entries).not.toHaveBeenCalled();
+
+  await book.save('tok', { bindRoleId: 'role-b' });
+  expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Eldoria (3)', language: 'zh-Hant' }), 'tok');
+  expect(api.write).toHaveBeenCalledWith('wb-card-b', expect.objectContaining({ binding: { roleId: 'role-b' } }), 'tok');
+  expect(api.write).not.toHaveBeenCalledWith('wb-card-a', expect.anything(), expect.anything());
+});
+
+it('importReplacing case 2 (shared self-book after release): creates a new book when usedByCards > 1', async () => {
+  const book = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Card A', language: () => 'zh-Hant' });
+  api.bindings.mockResolvedValueOnce([{ worldbookId: 'wb-shared', name: 'Eldoria' }]);
+  await book.loadBound('tok', 'role-a');
+  book.release();
+  api.entries.mockClear();
+  api.findByName.mockResolvedValueOnce({ worldbookId: 'wb-shared', name: 'Eldoria', description: '', entryCount: 1, usedByCards: 2 });
+
+  await book.importReplacing({ name: 'Eldoria', entries: importedEntries }, 'tok');
+
+  expect(book.id).toBe('');
+  expect(book.pending).toBe(true);
+  expect(book.name).toBe('Eldoria (2)');
+  expect(api.entries).not.toHaveBeenCalled();
+});
+
+it('importReplacing case 2 (long emoji name): clamps suffixed name to <= 60 UTF-16 units without splitting emoji', async () => {
+  const book = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Card B', language: () => 'zh-Hant' });
+  const longEmojiName = `${'A'.repeat(55)}🌟🌟`;
+  api.findByName.mockResolvedValueOnce({ worldbookId: 'wb-card-a', name: longEmojiName, description: '', entryCount: 1, usedByCards: 1 });
+
+  await book.importReplacing({ name: longEmojiName, entries: importedEntries }, 'tok');
+
+  expect(book.id).toBe('');
+  expect(book.pending).toBe(true);
+  expect(book.name.length).toBeLessThanOrEqual(60);
+  expect(book.name).toBe(`${'A'.repeat(55)} (2)`);
+  expect(book.name.isWellFormed()).toBe(true);
+});
+
+it('importReplacing case 3a: treats lookup failure as bound and creates a new book without overwriting', async () => {
+  const book = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Card B', language: () => 'zh-Hant' });
+  api.findByName.mockRejectedValueOnce(new Error('network error'));
+  api.create.mockResolvedValueOnce('wb-new');
+
+  await book.importReplacing({ name: 'Eldoria', entries: importedEntries }, 'tok');
+
+  expect(book.id).toBe('');
+  expect(book.pending).toBe(true);
+  expect(book.name).toBe('Eldoria (2)');
+  expect(api.entries).not.toHaveBeenCalled();
+
+  await book.save('tok', { bindRoleId: 'role-b' });
+  expect(api.create).toHaveBeenCalledWith(expect.objectContaining({ name: 'Eldoria (2)' }), 'tok');
+});
+
+it('importReplacing case 3b: treats missing usedByCards as bound and creates a new book without overwriting', async () => {
+  const book = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Card B', language: () => 'zh-Hant' });
+  api.findByName.mockResolvedValueOnce({ worldbookId: 'wb-legacy', name: 'Eldoria', description: '', entryCount: 1 });
+
+  await book.importReplacing({ name: 'Eldoria', entries: importedEntries }, 'tok');
+
+  expect(book.id).toBe('');
+  expect(book.pending).toBe(true);
+  expect(book.name).toBe('Eldoria (2)');
+  expect(api.entries).not.toHaveBeenCalled();
+});
+
+it('importReplacing case 4: keeps replacing the currently held book without looking up by name', async () => {
+  const book = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Card A', language: () => 'zh-Hant' });
+  await book.load('tok', 'wb-held', 'Held Book');
+  api.mine.mockClear();
+
+  await book.importReplacing({ name: 'Eldoria', entries: importedEntries }, 'tok');
+
+  expect(api.findByName).not.toHaveBeenCalled();
+  expect(book.id).toBe('wb-held');
+  expect(book.name).toBe('Held Book');
+  await book.save('tok');
+  expect(api.create).not.toHaveBeenCalled();
+  expect(api.write).toHaveBeenCalledWith('wb-held', expect.objectContaining({
+    entries: [
+      expect.objectContaining({ op: 'delete', entryId: 'entry' }),
+      expect.objectContaining({ op: 'create', name: 'Forest' }),
+    ],
+  }), 'tok');
+});
+
+it('importReplacing case 3a (60-unit name already ending in (2)): still produces a distinct fallback name', async () => {
+  const book = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Card B', language: () => 'zh-Hant' });
+  const existingSuffixed = `${'A'.repeat(56)} (2)`;
+  api.findByName.mockRejectedValueOnce(new Error('network error'));
+
+  await book.importReplacing({ name: existingSuffixed, entries: importedEntries }, 'tok');
+
+  expect(book.id).toBe('');
+  expect(book.pending).toBe(true);
+  expect(book.name).toBe(`${'A'.repeat(56)} (3)`);
+  expect(book.name).not.toBe(existingSuffixed);
+});
+
+it('importReplacing ignores stale lookup result if another book was picked while lookup was in flight', async () => {
+  const book = useWorldbookDraft({ untitled: () => 'untitled', fallbackName: () => 'Card B', language: () => 'zh-Hant' });
+  let resolveLookup!: (value: { worldbookId: string; name: string; description: string; entryCount: number; usedByCards: number } | null) => void;
+  api.findByName.mockReturnValueOnce(new Promise((r) => { resolveLookup = r; }));
+
+  const firstImport = book.importReplacing({ name: 'Eldoria', entries: importedEntries }, 'tok');
+  await book.pick({ worldbookId: 'wb-picked', name: 'Picked Book', description: '', entryCount: 1 }, 'tok');
+  resolveLookup({ worldbookId: 'wb-card-a', name: 'Eldoria', description: '', entryCount: 1, usedByCards: 1 });
+  await firstImport;
+
+  expect(book.id).toBe('wb-picked');
+  expect(book.name).toBe('Picked Book');
+  expect(book.entries).toEqual([entry]);
 });

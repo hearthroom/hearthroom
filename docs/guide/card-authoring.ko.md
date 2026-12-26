@@ -126,94 +126,27 @@
 
 규칙 편집기의 "테스트" 칸에 샘플 답변을 붙여 넣으면 규칙 적용 결과를 바로 확인할 수 있습니다.
 
-## 샌드박스 작성자 API
+## 스테이지 API
 
-샌드박스 페이지는 고정된 노드 속성과 `sdk` 객체를 제공합니다. 魅魔島(MMD)의 새 샌드박스와 동일하며, 같은 스크립트가 두 플랫폼에서 모두 동작합니다.
+샌드박스 페이지의 카드는 `sdk`로 진행 상황을 저장하고, 메시지를 보내고, 자체 화면을 표시하고, 여러 AI를 사용할 수 있습니다. [스테이지 API](/ko/developers/stage)에는 모든 메서드와 이벤트의 매개변수, 오류, 제한, 예제와 이름이 바뀌지 않는 요소 목록이 있습니다. 본문은 영어입니다.
 
-### 노드
-
-노드는 class 이름이 아니라 `data-chat` 속성으로 선택하세요.
-
-| 선택자 | 설명 |
+| 할 일 | 페이지 |
 |---|---|
-| `[data-chat="root"]` | 채팅 화면의 루트. `data-theme`은 `dark`/`light`, `data-composer`는 입력창 표시 여부. |
-| `[data-chat="message"]` | 메시지 하나. `data-from`은 `ai`/`user`, `data-state`는 `pending`/`streaming`/`done`, `data-msg-id`는 서버 측 메시지 ID. |
-| `[data-chat="message-body"]` | 메시지 본문(규칙 적용 후의 HTML). |
-| `[data-slot="statusbar"]` | 기능 바. |
-| `[data-slot="left"]`／`[data-slot="right"]` | 좌우 사이드바 위치. 여기에 둔 내용은 해당 쪽에 도킹된 사이드바로 취급되며, 메시지 열이 공간을 비웁니다(「사이드바」 참고). |
-| `[data-chat="author-stage"]` | 작성자 스테이지. `sdk.stage.open('content')`는 메시지 영역을, `open('full')`은 페이지 전체를 덮습니다. |
-| `[data-chat="input"]` | 입력 상자. |
-| `[data-chat="composer"]` | 입력창. |
+| 화면이 있는 첫 카드 만들기 | [First steps](/ko/developers/stage/start) |
+| 플레이어의 진행 상황 저장하기 | [Saves and cache](/ko/developers/stage/saves) |
+| 자체 화면, 버튼, 사이드바 표시하기 | [Page layout and the author stage](/ko/developers/stage/layout) |
+| 색과 스타일 바꾸기 | [Styles and colours](/ko/developers/stage/styles) |
+| 메시지를 보내고 답변에 맞춰 화면 갱신하기 | [Messages](/ko/developers/stage/messages) |
+| 카드 한 장에서 여러 AI 사용하기 | [Several AIs in one card](/ko/developers/stage/contexts) |
+| 정해진 항목으로 AI 답변 받기 | [Card tools](/ko/developers/stage/tools) |
+| 스크립트 작성, 소리 재생, 이미지 공유, 텍스트 복사 | [Scripts](/ko/developers/stage/scripts) |
+| 공유 링크를 만들고 친구의 답변 모으기 | [Share links](/ko/developers/stage/share) |
+| 투표, 카운터, 순위 추가하기 | [Votes, counters and rankings](/ko/developers/stage/shared) |
+| 대화 전체 읽기 | [Conversation history](/ko/developers/stage/history) |
+| 다른 플랫폼의 스크립트 옮겨 오기 | [Card formats](/ko/developers/stage/card-formats) |
+| 오류 처리하기 | [Error codes](/ko/developers/stage/errors) |
 
-### CSS 변수
-
-샌드박스에는 `--chat-*` 변수(예: `--chat-bg`, `--chat-text`, `--chat-accent`)도 있지만 샌드박스에서만 적용됩니다. 기존 채팅 화면과 공통으로 쓸 스타일에는 [자주 쓰는 스타일 변수](#자주-쓰는-스타일-변수)를 쓰세요.
-
-### sdk
-
-| 메서드 | 설명 |
-|---|---|
-| `sdk.input.get()` / `set(text)` / `add(text)` / `insert(text)` / `clear()` / `focus()` / `blur()` / `getCursor()` / `setCursor(pos)` | 입력 상자 읽기·쓰기. |
-| `sdk.composer.show()` / `hide()` / `visible()` | 입력창 표시·숨김. |
-| `sdk.message.send(text)` | 플레이어 자격으로 메시지를 보냅니다. 플레이어의 클릭 이벤트 안에서 호출된 것이 아니면 먼저 플레이어에게 확인합니다. |
-| `sdk.message.edit(id, text)` | 지정한 메시지를 고쳐 쓰고 다시 보냅니다. 마찬가지로 확인이 필요합니다. |
-| `sdk.save.get(key)` / `set(key, value)` / `remove(key)` / `keys()` | 저장. 카드당·플레이어당 최대 10개 키, 모든 키를 합쳐 1 MB까지이며 키 하나가 1 MB를 다 써도 됩니다. 키는 영숫자, `_`, `-`만 허용. 현재 한도는 `sdk.save.limits()`로 확인할 수 있습니다. 기기 간에 유지됩니다. |
-| `sdk.cache.get(key)` / `set(key, value)` / `remove(key)` | 임시 저장. 현재 페이지 로드 동안만 유효합니다. |
-| `sdk.stage.open(mode)` / `close()` / `el()` / `visible()` | 작성자 스테이지. `full`에서는 브라우저나 휴대폰의 뒤로 가기가 먼저 스테이지를 닫고(카드에 `stage:close`가 전달됩니다), 한 번 더 누르면 페이지를 나갑니다. |
-| `sdk.role.get()` | 캐릭터 이름과 아바타. |
-| `sdk.user.get()` | 플레이어 호칭, 아바타, 인터페이스 언어(`locale`, 예: `zh-Hans`). |
-| `sdk.text.convert(text)` / `sdk.text.ready()` | 스크립트가 직접 그리는 글자를 답장과 같은 방식으로 플레이어의 중국어 자형(간체·번체)으로 바꿉니다. 카드 언어가 플레이어와 같은 자형이면 그대로 돌려줍니다. 사전을 불러오기 전에는 `convert`가 그대로 돌려주고, `ready()`는 불러오면(변환이 필요 없으면 즉시) 완료됩니다. |
-| `sdk.model.get()` | 플레이어가 고른 모델: `{name, cost}`. `name`은 모델 이름(헤더의 "모델 이름 · 경로 이름"), `cost`는 다음 턴의 예상 포인트(동적 요금은 범위, 예: `127–251`). 페이지가 알려 주기 전에는 둘 다 빈 문자열입니다. 모델 목록을 열려면 입력란의 모델 버튼을 누르세요. |
-| `sdk.generation.get()` | 이번 턴이 무엇을 기다리는지: `{phase, since}`. `phase`는 `idle`, `preparing`(방금 보냄, 아직 응답 없음), `summarizing`(플랫폼이 지금까지의 이야기를 정리하는 중, 첫 글자 전이며 수십 초 걸릴 수 있음), `thinking`(모델이 생각하는 중이고 본문은 아직; 생각하지 않는 모델은 없음), `writing`(본문 스트리밍 중) 중 하나이고, `since`는 그 단계에 들어간 시각(ms)입니다. 단계만 전달되며 생각 내용은 포함하지 않습니다. 그 밖에 `outcome`: 지난 턴이 정상적으로 끝나지 않았을 때 채팅 화면이 그 아래에 그리는 카드를 `{kind, label, sub, actions}`로 줍니다. 정상적으로 끝났거나 생성 중이면 `null`입니다. `kind`는 `model-error`, `network-error`, `server-error`, `rate-limit`, `quota`(포인트 부족), `filtered`, `length-cap`, `stopped`, `compact-retryable`, `outcome-unconfirmed`(결과를 기다리는 중, 버튼 없이 도착하면 저절로 표시) 또는 `interrupted`(Agent 턴이 아직 끝나지 않음)이고, `label`·`sub`는 그 카드에 쓰인 플레이어 언어의 문장, `actions`는 `[{action, label}]`이며 `action`은 `retry`, `continue`, `switch-model`, `model-settings`, `capacity`, `refresh`, `retry-stream-off`, `edit-message`, `switch-lane`, `resend-traditional` 중 하나입니다. 마지막 네 가지는 `filtered` 카드에만 나타납니다. `retry-stream-off`는 이 대화의 스트리밍 출력을 끈 뒤 다시 시도하고, `edit-message`는 막힌 메시지를 수정 상태로 열며(보내면 그 메시지를 대체합니다), `switch-lane`은 모델 메뉴를 열어 현재 모델의 다른 회선을 보여 주며, `resend-traditional`은 막힌 메시지에 간체가 있을 때 전체를 번체로 바꿔 그 메시지 대신 보냅니다(같은 메시지에는 한 번만). |
-| `sdk.generation.act(action)` | 그 카드의 버튼(`outcome.actions`의 `action`)을 누릅니다. 플레이어가 플랫폼 카드를 누른 것과 똑같이 동작하며, 다시 시도는 같은 메시지를 쓰고 두 번 보내지 않습니다. 플레이어가 클릭하는 순간에만 호출할 수 있습니다(그 밖에는 `UNAUTHORIZED`, 확인 창 없음). 카드에 없는 버튼은 `INVALID_ARGS`, 생성 중에는 `BUSY`, 1분에 3번까지. Promise를 반환합니다. |
-| `sdk.archive.list()` / `save(title?)` / `fork(messageId)` / `open(id)` / `start(opening?)` / `rename(id, title)` / `remove(id)` | 플랫폼의 대화 저장(카드당 최대 20개, 현재 대화 포함, 기기 간 공유). `open`은 불러오기(현재 진행은 목록에 그대로 남음), `save`는 현재 진행을 이름 붙여 남기고 `{id, current}`를 돌려줌, `fork`는 특정 메시지(말풍선의 `serverId`)에서 분기, `start`는 새로 시작(0＝기본 오프닝, 1..＝다른 오프닝), `list`는 `{items, count, limit}`를 돌려주며 각 행에 `id, title, isCurrent, messageCount, lastMessage, createTime, lastUpdateTime`이 있습니다. 바꾸는 작업은 플레이어가 클릭한 순간에 호출하고 카드 자체 확인 화면을 쓰세요. 클릭 밖에서는 페이지가 먼저 묻습니다. |
-| `sdk.on(event, handler)` | 이벤트 구독. |
-| `sdk.debug.log(...args)` | 디버그 패널에 기록합니다. 카드 페이지의 「초안 플레이」로 대화를 연 뒤 URL에 `?sdkDebug=1`을 붙이면 패널이 표시됩니다. 패널은 작성자 본인이 플레이할 때만 나타납니다. |
-
-### 이벤트
-
-| 이벤트 | 시점 |
-|---|---|
-| `ready` | 기존 메시지가 모두 마운트된 뒤 한 번 발생. |
-| `message:new` | 메시지가 생성됨. |
-| `message:mount` | 메시지 노드가 화면에 마운트됨. |
-| `message:stream` | 스트리밍 출력이 갱신됨. |
-| `message:done` | 메시지가 완료됨. |
-| `message:unmount` | 메시지 노드가 제거됨. |
-| `input:change` | 입력 상자 내용이 바뀜. |
-| `conversation:switch` | 대화가 전환됨(불러오기, 저장, 분기, 새로 시작 후). 페이로드 `{ conversationId }`. |
-| `theme:change` | 다크/라이트가 전환됨. |
-| `back` | 플레이어가 뒤로 가기를 누름. |
-| `stage:close` | 플랫폼이 작성자 스테이지를 닫음(플레이어가 뒤로 가기를 누른 경우 등). 직접 `close()`를 호출하면 발생하지 않습니다. 이 이벤트를 수신하는 카드는 스테이지로 돌아가는 입구를 화면에 직접 마련해야 합니다. 수신하지 않으면 뒤로 가기로 `full` 스테이지가 닫힌 뒤 플랫폼이 돌아가는 버튼을 표시합니다. |
-| `dispose` | 페이지가 언로드되기 직전. |
-| `model:change` | 플레이어가 모델을 바꾸었거나 다음 턴의 포인트가 바뀜(컨텍스트 길이, 생각 깊이). 페이로드는 `sdk.model.get()`과 같음. |
-| `generation:phase` | 대기 단계가 바뀜. 페이로드는 `{phase, since}`. 다시 보내지 않으므로 늦게 실행되는 스크립트는 `get()`을 호출하세요. |
-| `generation:outcome` | 지난 턴의 결과가 바뀜(실패 카드가 나타나거나 다시 시도 후 사라짐). 페이로드는 `sdk.generation.get().outcome`과 같으며 `null`일 수 있음. 다시 보내지 않음. |
-
-메인 대화에서 카드 도구를 사용하면 서버가 턴을 수락할 때 `sdk.message.send()`가 완료됩니다. 턴의 결과는 `message:done`에서 확인하세요. 모델 연결 경로를 일시적으로 사용할 수 없으면 이벤트에 `reasonCode: "service_unavailable"`, `reason: "interrupted"`, `toolCall: null`이 함께 포함됩니다. 일반 중단은 `reason: "interrupted"`로 표시되며 `reasonCode`는 생략됩니다. 이벤트의 `content`는 비어 있을 수 있습니다. 지원되지 않는 도구 대신 일반 텍스트를 생성하다가 같은 문제가 발생하면 `reason: "unsupported"`가 유지됩니다. 두 경우의 처리 방법은 [카드 도구 가이드](https://github.com/hearthroom/cli/blob/main/docs/card-tools.md)에 나와 있습니다.
-
-강제 도구 응답이 출력 한도에 도달하면 `message:done`과 `sdk.history.list({content:true})`에 `reason: "interrupted"`, `reasonCode: "output_limit"`, `toolCall: null`이 함께 들어옵니다. 생성된 본문은 `content`에서 읽을 수 있습니다. 컨텍스트 도구 응답의 경우 `sdk.context.run()`에서 같은 두 사유 필드를 확인하고 `text`에서 생성된 부분을 읽으세요. 유효한 도구 결과가 있을 때 게임 상태를 업데이트하세요.
-
-카드가 `sdk.context.run()`으로 AI를 호출하는 동안 페이지에는 진행 중인 횟수를 알려 주는 버블이 표시됩니다. 정체를 숨기는 밤 단계처럼 표시되는 시점이나 횟수가 이야기를 드러낼 수 있다면 `sdk.capabilities().runningBubble`이 true인지 확인한 뒤 `sdk.context.showRunning(false)`를 호출해 숨기세요. `showRunning(true)`를 호출하면 다시 표시됩니다. 새로고침하면 버블이 다시 나타나므로 카드가 시작될 때마다 선언해야 합니다. 숨기는 동안에는 직접 만든 중지 버튼을 화면에 두고 비밀 단계 내내 계속 표시하세요. 플레이어는 ‘더 보기’ 메뉴의 ‘카드 작업 기록’에서 언제든 호출을 중지할 수 있으며, 호출이 너무 잦아 플랫폼이 카드를 일시 중지(`PAUSED`)한 동안에는 버블이 그대로 표시됩니다.
-
-### 실행 모델
-
-- 페이지를 열면 기존 각 메시지에 대해 `message:new`, `message:mount`, `message:done`이 순서대로 발생하고, 마지막에 `ready`가 발생합니다.
-- 메시지가 마운트된 뒤에 `message:mount` 또는 `message:done`을 구독한 핸들러에는 이미 마운트된 메시지분이 다시 전달됩니다.
-- 이벤트 핸들러 안의 `document.querySelector`는 해당 메시지 안만 검색합니다. 핸들러 밖에서는 일반 `document`입니다.
-- 스크립트는 외부 URL로 요청을 보낼 수 없습니다. 외부 `<script src="https://…">`, 이미지, 글꼴은 정상적으로 로드됩니다.
-
-### 오류 코드
-
-| 코드 | 설명 |
-|---|---|
-| `UNAUTHORIZED` | 플레이어가 확인이 필요한 동작을 거부함. |
-| `RATE_LIMITED` | 호출이 너무 잦음. |
-| `INVALID_ARGS` | 인자가 잘못됨. |
-| `HOST_DENIED` | 호스트 페이지가 동작을 거부함. |
-| `BUSY` | 생성 중. |
-| `LIMIT_REACHED` | 대화 저장이 가득 참. `err.data`는 `{ count, limit }`. 플레이어에게 하나를 지우도록 안내하세요. |
-| `NOT_SUPPORTED` | 현재 환경에서 지원하지 않는 기능. |
+투표와 카운터의 수치는 편집 화면의 “플레이어 투표 및 집계” 또는 `hearthroom card state`에서 확인, 일시 중지, 초기화할 수 있습니다. AI 에이전트는 `hearthroom docs stage`로 같은 내용을 읽을 수 있습니다.
 
 ## 기존 페이지에서 이전
 
@@ -245,51 +178,5 @@
 | 선택지 상자나 패널이 위 문단과 겹침 | HTML 태그 사이의 줄바꿈은 빈 줄로 렌더링되지 않으므로, 빈 줄을 상쇄하려고 넣은 음수 여백(`margin-top: -60px` 등)이 위 요소를 침범합니다. 음수 여백을 지우거나 카드 바깥 컨테이너에 `white-space: pre-line`을 지정하세요. |
 | 등장 캐릭터가 많아지면 상태창이 원본 텍스트로 되돌아감 | 한 메시지에서 단일 규칙의 출력이 256 KB(또는 원문 길이의 4배)를 넘으면 해당 규칙 전체가 되돌아갑니다. 공통 `<style>`, `<script>`, 바깥 틀은 한 번만 로드되는 별도 규칙으로 분리하고 항목 규칙은 데이터만 치환하세요. |
 | 패널 아래쪽 버튼이 입력창에 가려지거나 스크롤이 맨 위로 튕김 | 전체 화면 패널을 쓸 때는 "정규식 규칙"에서 "층 낮추기"를 해제하세요. 스크립트에서 마운트 여부를 확인할 때는 `parentNode !== document.body` 대신 `!panel.isConnected`를 쓰고, 안쪽 목록에는 높이 상한과 `overflow-y: auto`를 지정하세요. |
-| 카드 안의 링크를 누르면 연결 거부 화면이 뜸 | 탭 전환이나 펼치기에는 `<button type="button">`을 사용하세요. 외부 사이트를 열 때는 `window.open` 대신 `target="_blank" rel="noopener noreferrer"`가 붙은 `https://` 링크를 사용하세요. |
+| 카드 안의 링크를 누르면 연결 거부 화면이 뜸 | 탭 전환이나 펼치기에는 `<button type="button">`을 사용하세요. 외부 사이트를 열 때는 `window.open` 대신 `target="_blank" rel="noopener noreferrer"`가 붙은 `https://` 링크를 사용하세요. '첫 페이지'에서는 외부 링크를 열 수 없습니다. |
 | 번체 화면에서 스크립트가 간체 항목을 찾지 못하거나 옆 버튼이 사라짐 | 규칙 검색어는 번체와 간체를 자동으로 함께 찾지만, 카드 자체 `<script>`에서 화면 텍스트를 읽을 때는 두 자형을 모두 처리하세요(샌드박스 자체 UI는 `sdk.text.convert` 사용 가능). 이전 후 일부 버튼이 사라지면 스크립트 안의 원본 사이트 URL 검사 조건을 제거하세요. |
-
-## 이미지와 문구 공유
-
-카드 스크립트는 플레이어가 버튼을 누르면 이미지와 문구를 공유할 수 있습니다. HTTPS 카드 프레임에는 호스트가 `web-share`와 `clipboard-write`를 위임합니다. `navigator.share`에 미리 준비한 이미지 `File`과 텍스트를 전달할 수 있고, `navigator.clipboard.write`와 `ClipboardItem`으로 PNG를, `navigator.clipboard.writeText`로 문구를 쓸 수 있습니다. 이는 브라우저 기능이며 새로운 `sdk` 메서드나 HTTP 엔드포인트가 아닙니다.
-
-파일은 클릭 전에 준비하고 클릭 핸들러에서 직접 호출해 사용자 활성화를 유지하세요. 작업을 제공하기 전에 `navigator.share`, `navigator.canShare({ files: [file] })`, `navigator.clipboard.write`, `ClipboardItem`을 확인하세요. 지원 여부는 브라우저, 운영체제, 권한, 수신 앱에 따라 달라지며 이미지와 텍스트가 모두 유지된다고 보장할 수 없습니다. 거부와 취소를 처리하고 사용할 수 없으면 이미지 다운로드와 선택 가능한 문구를 제공하세요. 취소한 공유 창을 자동으로 다시 열지 마세요. 호스트는 `clipboard-read`를 위임하지 않습니다. 불투명 오리진의 로컬 미리보기에서는 거부될 수 있으므로 대상 기기의 실제 교차 오리진 카드에서 확인하세요.
-
-## 맥락을 담은 공유 링크
-
-카드 스크립트는 맥락 코드를 담은 공유 링크를 만들 수 있습니다. 친구가 그 링크로 카드를 열면 같은 코드를 받으므로 “친구는 이걸 골랐어요, 이제 당신 차례”를 보여 줄 수 있습니다. `sdk.share.link(code)`(클래식 카드는 `window.stage.share.link`)는 이 카드의 공유 링크를 동기적으로 돌려줍니다. 링크는 카드 페이지 `/cards/<number>`이며 로그인한 플레이어의 추천 코드가 붙고, 코드를 넘기면 `?share=<code>`가 더해집니다. 링크는 클릭 전에 만들어 두고 클릭 핸들러 안에서 `navigator.share`에 넘기세요.
-
-친구 쪽에서는 `sdk.share.context`로 코드를 읽습니다. 코드가 없거나 지난 대화를 보고 있으면 `null`입니다. 코드는 영문자, 숫자와 `.`, `_`, `-`로 된 1–64자의 ASCII이며 영문자나 숫자로 시작해야 합니다. 규칙에 맞지 않으면 샌드박스 카드는 `SHARE_CONTEXT_INVALID`를 던지고 클래식 카드는 `null`을 받습니다. 플랫폼은 코드를 전달만 합니다. 모델로 보내지 않고 플레이어 정보도 담지 않으며, 누구나 직접 입력할 수 있으니 카드가 정의한 코드만 받아들이세요. 친구에게 이미 저장 데이터가 있는지는 카드가 판단합니다(예: `sdk.archive.list()`, 게스트에게는 저장 데이터가 없습니다).
-
-`sdk.share.audience`는 링크를 열 수 있는 사람을 나타냅니다: `author`(비공개 카드, 새 친구는 열 수 없음), `link`, `public`. 플랫폼 스위치가 꺼져 있으면 `sdk.share.enabled`은 false, `context`는 `null`이고 `link()`는 맥락 없는 일반 링크를 돌려줍니다. `sdk.share.qr(text)`는 공유 이미지에 쓸 `{ size, path }`(`size` × `size` 칸의 SVG path)를 돌려줍니다. 추천 코드가 늦게 도착하면 `share:change`가 발생합니다. 작성자는 `?mode=source&share=<code>`로 초안에서 시험할 수 있습니다.
-
-
-## 확정된 메시지 기록
-
-페이지 작성자 API는 sandbox의 `sdk.history`와 classic의 `stage.history`입니다. 먼저 `capabilities().available`을 확인하세요. 이전 호스트와 미리보기에서는 지원하지 않을 수 있습니다. `list({cursor,revision,content:true})`는 현재 플레이어, 카드, 대화만 읽습니다. 다음 페이지도 첫 페이지와 같은 revision으로 읽으세요. 모든 페이지를 모으고 마지막 페이지의 `complete:true`를 확인한 뒤 전체 목록을 사용하세요.
-
-각 항목에는 `replyTo: string | null`이 있습니다. `role: 'ai'`이면 응답을 시작한 플레이어 메시지의 불투명한 `id`이며, 이 기록의 ID와 같은 값을 사용합니다. 대상이 다른 페이지에 있을 수도 있습니다. 플레이어 메시지, 시작 메시지, 연결을 확인할 수 없는 응답은 `null`입니다. 이전 데이터나 분기할 때 복사한 메시지는 연결을 알 수 없을 수 있고, 이전 호스트는 필드를 생략할 수도 있습니다. 모두 알 수 없는 상태로 처리하고, 인접한 순서로 연결을 추측하지 마세요.
-
-재생성하면 플레이어와 AI 메시지 ID가 새로 만들어지고, 새 응답의 `replyTo`는 새 플레이어 ID를 가리킵니다. AI 응답을 직접 편집해도 ID와 `replyTo`는 유지됩니다. 되돌리면 버린 메시지가 사라집니다. 플레이어 메시지만 삭제되고 AI 응답이 남으면 해당 응답의 `replyTo`는 `null`이 됩니다. 원래 응답에 덧붙이는 일반적인 이어 쓰기(`contine` / `continue_response`)는 여전히 지원하지 않습니다. 저장된 Agent 준비를 계속할 때는 원래 플레이어 메시지 ID를 사용합니다.
-
-`onChange`의 각 항목에는 `{op, id, replyTo}`가 있으며 `replacementId`가 추가될 수도 있습니다. `add` / `update`의 `replyTo`는 변경을 읽는 시점에 확인할 수 있는 연결이며, 과거 이벤트 revision의 스냅샷이 아닙니다. `remove`에서는 항상 `null`입니다. 이벤트는 파생 상태를 무효화하는 알림입니다. 플레이어 메시지 삭제만 보고되어도 AI 응답의 연결이 알 수 없게 될 수 있으므로 전체 목록을 다시 읽으세요.
-
-`onChange(callback)`은 구독 해제 함수를 반환하며, mount된 적이 없거나 이미 hollow 상태인 메시지의 실제 삭제도 알립니다. viewport unmount는 삭제가 아닙니다. 이벤트의 첫 부분을 받으면 파생 상태를 미확인으로 표시하고, 전체 목록을 다시 읽은 뒤 계산하세요. 만료된 cursor, reset, unavailable은 알 수 없는 상태이며 빈 기록이 아닙니다.
-
-선택적 본문은 종료된 메시지의 표시 가능한 원문만 포함하며 thinking, 생성 중 본문, moderation으로 숨긴 내용은 제외합니다. `item.complete`는 부분 또는 실패한 응답을 성공으로 취급하지 않습니다. revision과 불투명 ID는 플레이어 신원이 아닙니다.
-
-다른 기기의 변경은 화면이 활성화된 동안 15초마다, 그리고 화면으로 돌아올 때 확인합니다. 카드에서 나갈 때 구독을 해제하세요.
-
-## 투표, 협동 카운터, 공유 응답
-
-`rules.json`의 `sharedState`에 선언한 투표와 카운터는 이 카드를 플레이하는 모든 사람이 함께 씁니다. 읽고 쓰기는 `sdk.shared`(클래식 카드는 `window.stage.shared`)로 합니다.
-
-- `read(keys)`는 키 하나 또는 최대 16개를 받아 `{ [key]: { kind: 'poll', counts, total, mine? } | { kind: 'counter', total, mine?, goal?, reachedAt?, previous? } }`를 돌려줍니다. 선언하지 않은 키는 결과에 없습니다. `mine`은 플레이어 자신의 선택이나 기여이며 게스트에게는 없습니다. `previous`는 이전 기간의 합계입니다.
-- `vote(key, option)`는 `{ mine }`을 돌려줍니다. 한 투표마다 처음 투표를 포함해 하루 10번까지 투표하거나 바꿀 수 있고, 같은 선택지를 다시 고르는 것은 횟수에 들어가지 않습니다.
-- `add(key, delta)`는 1부터 해당 카운터의 `maxStep`까지의 정수를 더하고 `{ total, mine, reachedAt }`을 돌려줍니다.
-- `leaderboard(key, { limit })`는 `{ items: [{ rank, name, value }], mine? }`을 돌려줍니다. 이번 기간에 가장 많이 기여한 플레이어(기본 10명, 최대 50명)를 공개 닉네임으로 보여 주며, 테스트 계정은 나오지 않습니다. 카운터의 `total`, `mine`, 순위는 기간마다 새로 시작합니다.
-
-읽기는 누구나 할 수 있고, 쓰기는 로그인했으며 이 카드를 플레이한 적 있는(대화를 하나 시작했으면 충분합니다) 플레이어만 할 수 있습니다. 숫자는 카드로 자동 전달되지 않으니 필요할 때 다시 읽되, 간격은 10초 이상 두세요. 작성자는 새 비공개 카드와 CLI로 만든 시험 카드를 포함해 자기 카드라면 어디서든 시험해 볼 수 있으며, 작성자의 숫자는 플레이어의 숫자와 따로 기록됩니다.
-
-공유 응답은 공유 링크 위에서 동작합니다. `sdk.share.tallyLink(code, pollKey)`는 `share: true`로 선언한 투표에 플랫폼 단축 코드(`?share=~XXXXXXXX`)가 붙은 링크를 만듭니다. 비동기 호출이므로 클릭 전에 준비해 두세요. 같은 코드와 투표 조합이면 같은 링크가 돌아오고, 플레이어당 하루 20개까지 만들 수 있으며, 링크는 90일 동안 유효합니다. 친구가 링크를 열면 `sdk.share.context`에 코드가, `sdk.share.poll`에 답할 수 있는 질문 `{ key, options }`(없으면 `null`)가 들어 있고, `sdk.share.respond(option)`로 답합니다. 이 응답은 링크마다 따로 기록되며, 투표 자체의 표와는 별개입니다. 공유한 사람은 `sdk.share.results()`로 자기가 만든 링크를 읽습니다. 각 항목은 `{ context, pollKey, total, counts, updatedAt }`이며, `total`은 실시간이고 `counts`는 친구 3명 이상이 답해야 나타나며 하루에 한 번 갱신됩니다. 누가 공유했고 누가 답했는지는 카드가 알 수 없습니다. 카드는 이 숫자로 카드 안의 콘텐츠를 열 수 있지만, 플랫폼 포인트가 지급되지는 않습니다.
-
-두 페이지 모두 같은 오류 코드를 씁니다: `SHARED_DISABLED`(플랫폼이나 작성자가 일시 중지함), `NOT_DECLARED`, `OPTION_INVALID`, `NOT_ELIGIBLE`(아직 플레이하지 않았거나 자기 링크에 답하려 함), `UNAUTHORIZED`(로그인하지 않음), `RATE_LIMITED`(잠시 후 다시 시도), `LIMIT_REACHED`(`err.data.reason`은 `goal` 또는 `limit`), `HOST_DENIED`(이전 버전의 플레이 페이지. 지난 대화를 보거나 심사용 시험 플레이 중에는 읽기만 가능. 심사를 받거나 공개 범위를 정한 적이 없는 카드, 예를 들어 시험 카드에서는 다른 사람이 열 수 없으므로 `tallyLink`로 응답용 링크를 만들 수 없음). 작성자의 시험 플레이(`?mode=source`)와 테스트 계정은 플레이어와 따로 숫자를 가집니다. 편집 화면의 “플레이어 투표 및 집계”나 `hearthroom card state`에서 확인하고 일시 중지하거나 초기화할 수 있습니다.

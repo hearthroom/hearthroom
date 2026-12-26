@@ -1,7 +1,7 @@
 import spdxIds from "spdx-license-ids/index.json";
 import { parse, satisfies, validRange } from "semver";
 import { isComponentManifest, isSourceManifest, projectComponentIndex, type ComponentManifest } from "./game-contract";
-import { discardBody, encodeGitPath, githubBlockQuery, githubCommit, githubSource, GITHUB_RAW } from "./game-github";
+import { discardBody, encodeGitPath, githubBlockQuery, githubCommit, githubSource, GITHUB_RAW, sourceBlockedSql } from "./game-github";
 import { defaultSourceCommit, loadSourceSnapshot, readmeFilename, README_LANGUAGES, README_LIMIT, readSourceReadme,
   recordUnknownComponentKind, useGitFetchBudget, type GameRepository } from "./game-source-github";
 import { HttpError, type Env } from "./types";
@@ -91,7 +91,7 @@ async function checkDependencies(db: D1Database, manifest: ComponentManifest) {
     if (id === manifest.id || !validRange(range)) throw invalid();
     const available = await db.prepare(`SELECT v.version FROM game_component_versions v JOIN game_component_sources s ON s.name=v.source_name
       WHERE v.component_id=? AND v.status='approved' AND s.delisted_at IS NULL AND ${isPlatformCatalogSource("s")}
-      AND NOT EXISTS(SELECT 1 FROM game_relay_blocks b WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha IN ('',v.commit_sha))`)
+      AND NOT ${sourceBlockedSql("s.owner", "s.repo", "v.commit_sha")}`)
       .bind(id).all<{version:string}>();
     if (!available.results.some(row => satisfies(row.version, range))) throw invalid();
   }
@@ -206,7 +206,7 @@ export async function indexPlatformSource(siteEnv: Env, raw: { source: string; c
   const previous = await env.DB.prepare("SELECT commit_sha FROM game_platform_source_metadata WHERE name=?").bind(kind).first<string>("commit_sha");
   if (await head() !== commit) throw new HttpError(409, "source_commit_changed");
   const write = await env.DB.prepare(`INSERT INTO game_platform_source_metadata(name,owner,repo,commit_sha,title,contact,readmes)
-    SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT EXISTS(SELECT 1 FROM game_relay_blocks WHERE owner=?2 AND repo=?3 AND commit_sha IN ('',?4))
+    SELECT ?1,?2,?3,?4,?5,?6,?7 WHERE NOT ${sourceBlockedSql("?2", "?3", "?4")}
     ON CONFLICT(name) DO UPDATE SET commit_sha=excluded.commit_sha,title=excluded.title,contact=excluded.contact,readmes=excluded.readmes
     WHERE game_platform_source_metadata.owner=excluded.owner AND game_platform_source_metadata.repo=excluded.repo
       AND game_platform_source_metadata.commit_sha IN (?4,?8)`)
@@ -325,7 +325,7 @@ export async function indexComponent(env: Env, input: IndexInput, kind: Platform
           directory,kind,engine,rating,manifest,media,status,generation,created_at)
         SELECT ?,name,?,?,?,?,?,?,?,?,?,?,?,?,?,? FROM game_component_sources s
         WHERE s.name=? AND s.owner=? AND s.repo=? AND s.member_id IS NULL AND s.delisted_at IS NULL
-        AND NOT EXISTS(SELECT 1 FROM game_relay_blocks b WHERE b.owner=s.owner AND b.repo=s.repo AND b.commit_sha IN ('',?))`)
+        AND NOT ${sourceBlockedSql("s.owner", "s.repo", "?")}`)
         .bind(reviewId, manifest.id, manifest.version, order, commit, manifestSha, entry.dir, manifest.kind, manifest.engine, manifest.rating,
           JSON.stringify({ ...manifest, license: manifest.license ?? source.license }), JSON.stringify(media), status, generation, Date.now(),
           source.name, owner, repo, commit),

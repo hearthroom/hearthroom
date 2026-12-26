@@ -64,13 +64,13 @@ it('keeps rank and badge work running when the outbox drain fails', async () => 
   expect(await cursor()).toBe(0);
 });
 
-it('keeps draining the outbox when rank and badge work fail', async () => {
+it.each([0, 1, 2] as const)('keeps draining the outbox on phase %d when rank and badge work fail', async (phase) => {
   rankTransport.heats = async () => { throw new Error('heat down'); };
   rankTransport.pay = async () => { throw new Error('pay down'); };
   badgeStatsTransport.read = async () => { throw new Error('stats down'); };
-  for (let phase = 0; phase < 3; phase++) await run(RANK_RETRY_CRON, at + 3 * 86400000 + phase * 60000);
-  expect(pulls).toHaveLength(3);
-  expect(await cursor()).toBe(Math.min(128, 8 + 3 * WORKSHOP_OUTBOX_MINUTE_BATCH));
+  await run(RANK_RETRY_CRON, at + 3 * 86400000 + phase * 60000);
+  expect(pulls).toHaveLength(1);
+  expect(await cursor()).toBe(Math.min(128, 8 + WORKSHOP_OUTBOX_MINUTE_BATCH));
 });
 
 it('no longer drains on the hourly maintenance cron, so one minute never runs two drains', async () => {
