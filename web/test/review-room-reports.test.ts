@@ -122,6 +122,40 @@ describe("列表", () => {
   });
 });
 
+describe("短編號", () => {
+  const copied: string[] = [];
+  let works = true;
+  beforeEach(() => {
+    copied.length = 0; works = true;
+    vi.stubGlobal("navigator", Object.create(navigator, { clipboard: { value: { writeText: async (v: string) => { if (!works) throw new Error("denied"); copied.push(v); } } } }));
+  });
+  it("列表每一件都看得到；按複製只複製，不打開案件（打開會留查看紀錄）", async () => {
+    replies["GET /moderation/room-reports"] = { body: { total: 2, hasNext: false, items: [makeCase({ shortCode: "RR-K7QF-3M9W" }), makeCase({ id: "g2", shortCode: null })] } };
+    await open("/review/rooms");
+    const codes = document.querySelectorAll<HTMLElement>('[data-testid="room-case-code"]');
+    // 還沒補上編號的舊案件不留空的一行
+    expect(codes).toHaveLength(1);
+    expect(codes[0].textContent).toContain("RR-K7QF-3M9W");
+    await press(codes[0]);
+    expect(copied).toEqual(["RR-K7QF-3M9W"]);
+    expect(codes[0].getAttribute("aria-label")).toBe("已複製編號");
+    expect(router.currentRoute.value.query.case).toBeUndefined();
+    expect(sent("GET", "/g1")).toHaveLength(0);
+  });
+  it("詳情也有；結案送的仍是完整編號；不能複製時說得出來", async () => {
+    replies["GET /moderation/room-reports/g1"] = { body: makeCase({ shortCode: "RR-K7QF-3M9W" }) };
+    works = false;
+    await open();
+    await press(document.querySelector<HTMLElement>('.case [data-testid="room-case-code"]'));
+    expect(text()).toContain("無法複製，請手動選取編號。");
+    replies["POST /moderation/room-reports/g1/close"] = { body: {} };
+    await press(byId("room-case-submit"));
+    await confirmClose();
+    expect(sent("POST", "/g1/close")).toHaveLength(1);
+    expect(JSON.stringify(requests)).not.toContain("RR-K7QF");
+  });
+});
+
 describe("證據", () => {
   it("只有明確是本人輸入才不標；AI 的話不標本人輸入", async () => {
     replies["GET /moderation/room-reports/g1"] = { body: makeCase({ reports: [report("r1", { evidence: { messages: [
