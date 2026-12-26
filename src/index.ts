@@ -2701,7 +2701,7 @@ app.post("/v1/cards", async (c) => {
   {
     let receipt: Awaited<ReturnType<typeof submitHosted>>;
     try {
-      receipt=await submitHosted(c.env,{provider,memberId,account:me.accountNumId,role,token:bearer,rating,fandom,operationId,now,packId,deviceHash,updateKind:body.updateKind,updateNote:body.updateNote,...(hasConsent?{expectedVisibility:{policyRevision:body.expectedPolicyRevision as string,approvalRevision:body.expectedApprovalRevision as string}}:{})});
+      receipt=await submitHosted(c.env,{provider,memberId,account:me.accountNumId,role,token:bearer,rating,fandom,fandomNamed:body.fandom!==undefined||body.fandomId!==undefined,operationId,now,packId,deviceHash,updateKind:body.updateKind,updateNote:body.updateNote,...(hasConsent?{expectedVisibility:{policyRevision:body.expectedPolicyRevision as string,approvalRevision:body.expectedApprovalRevision as string}}:{})});
     } catch (err) {
       if (String(err).includes("CHECK constraint failed: update_credits")) throw new HttpError(409, "event_content_locked");
       if (err instanceof HttpError && err.message === "weekly_quota_exceeded") {

@@ -136,10 +136,24 @@ export async function beginHostedEdit(db:D1Database,memberId:string,roleId:strin
 
 /** 這張卡現在不能送審的原因與下一步；命令列工具會原樣印出 hint。 */
 function submissionRefusal(v:WorkVisibility):{reason:string;hint:string}{
- if(v.restorable&&v.access==='public')return {reason:'approved_content_unchanged',hint:'The card is already public with this content. To publish new content, save the changes first, then submit.'};
- if(v.restorable)return {reason:'approved_content_unchanged',hint:'The current content is already approved, so it needs no new review. Set the card public instead (hearthroom card visibility set public). To publish new content, save the changes first, then submit.'};
+ if(v.requiresReview&&v.review==='pending')return {reason:'review_pending',hint:'The card is already waiting for review.'};
+ if(v.restorable&&v.access==='public')return {reason:'approved_content_unchanged',hint:'The card is already public with this content, rating and original work. Change one of them first, then submit.'};
+ if(v.restorable)return {reason:'approved_content_unchanged',hint:'This content, rating and original work are already approved. Set the card public instead (hearthroom card visibility set public), or change one of them first, then submit.'};
  if(v.restriction!=='none')return {reason:'restricted',hint:'The card is restricted by moderation and cannot be submitted. Check its status on the site.'};
  return {reason:'review_pending',hint:'The card is already waiting for review.'};
+}
+
+/**
+ * 內容跟核准版一樣，但作者改了分級或原作：照樣收送審，走一樣的審核。
+ * 分級比作者自己填的問卷，不比卡片現值——審核人調過級別不算作者有改；沒帶原作也不算改成沒有。
+ */
+async function declaresNewRatingOrFandom(db:D1Database,card:CardRow|null,rating:RatingResult,fandom:ResolvedFandom|null):Promise<boolean>{
+ if(!card?.approved_version_id)return false;
+ if(fandom&&fandom.key!==(card.fandom_key??''))return true;
+ const approved=currentAnswers(await db.prepare('SELECT rating_answers FROM hosting_versions WHERE version_id=?').bind(card.approved_version_id).first<string>('rating_answers')).ratingAnswers;
+ if(!approved)return rating.rating!==card.rating;
+ const before=evaluateRating(approved),after=evaluateRating(rating.answers);
+ return before.rating!==after.rating||[...before.descriptors].sort().join()!==[...after.descriptors].sort().join();
 }
 
 function currentAnswers(stored:string|null):{ratingAnswers?:RatingAnswers}{
@@ -168,7 +182,7 @@ async function releaseFilledSubmission(env:Env,version:VersionRow):Promise<boole
 
 // Persist the issuer's operation before contacting the host: a lost HTTP reply can
 // resume the same seal without reading a later draft or creating another version.
-export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:string;account:number;role:UpstreamRole;token:string;/** 作者問卷計分後的結果（限制級＝成人內容） */rating:RatingResult;/** 原作（已解析）；沒給＝沒有。同一個 operation 重試時以第一次送的為準。 */fandom?:ResolvedFandom;operationId:string;now:number;updateKind?:unknown;updateNote?:unknown;packId?:string|null;deviceHash?:string|null;expectedVisibility?:{policyRevision:string;approvalRevision:string}}):Promise<Receipt>{
+export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:string;account:number;role:UpstreamRole;token:string;/** 作者問卷計分後的結果（限制級＝成人內容） */rating:RatingResult;/** 原作（已解析）；沒給＝沒有。同一個 operation 重試時以第一次送的為準。 */fandom?:ResolvedFandom;/** 這次請求有寫原作（含清空） */fandomNamed?:boolean;operationId:string;now:number;updateKind?:unknown;updateNote?:unknown;packId?:string|null;deviceHash?:string|null;expectedVisibility?:{policyRevision:string;approvalRevision:string}}):Promise<Receipt>{
  const db=env.DB;
  await assertNotPermanentlyRemoved(db,input.provider??DEFAULT_PROVIDER,input.role.roleId);
  const intent=updateIntent(input);
@@ -233,7 +247,7 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
   if(view.workVisibility.policyRevision!==expected.policyRevision||view.workVisibility.approvalRevision!==expected.approvalRevision)throw new HttpError(409,'visibility_operation_conflict');
   if(view.workVisibility.syncState!=='complete')throw new HttpError(503,'visibility_sync_pending');
   const action=view.workVisibility.access==='public'?'submit_update':'submit_review';
-  if(!view.workVisibility.actions.includes(action))throw new HttpError(409,'visibility_restricted',submissionRefusal(view.workVisibility));
+  if(!view.workVisibility.actions.includes(action)&&!(view.workVisibility.restorable&&await declaresNewRatingOrFandom(db,existing,input.rating,input.fandomNamed?fandom:null)))throw new HttpError(409,'visibility_restricted',submissionRefusal(view.workVisibility));
   consent={...expected,providerRevision:view.provider.policyRevision,providerEpoch:view.provider.epoch,initialAccess:view.workVisibility.access,...(fill?{filled:true}:{})};
  }
  if(existing&&await pendingSubmissionOf(db,existing.id)){

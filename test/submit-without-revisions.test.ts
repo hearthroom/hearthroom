@@ -37,6 +37,7 @@ async function setAccess(targetAccess: string) {
 const policy = () => env.DB.prepare("SELECT access,epoch,restriction,sync_state,approved_role_id IS NOT NULL AS approved FROM managed_work_access WHERE source_role_id=?").bind(CARD).first();
 const count = async (table: string) => env.DB.prepare(`SELECT COUNT(*) AS n FROM ${table}`).first<number>("n");
 const stored = async () => JSON.parse((await env.DB.prepare("SELECT visibility_consent FROM hosting_versions ORDER BY rowid DESC LIMIT 1").first<string>("visibility_consent")) ?? "null");
+const cardRating = () => env.DB.prepare("SELECT rating FROM cards WHERE source_role_id=?").bind(CARD).first("rating");
 const listed = async () => (await call("GET", "/v1/cards", undefined, "")).json.items.length;
 
 const sealedReview = (id: string) => Response.json({ responses: {
@@ -152,6 +153,46 @@ describe("what a submission without revisions may not do", () => {
     expect((await setAccess("public")).status).toBe(200);
     expect(await listed()).toBe(1);
     expect((await submit(plain())).json.detail?.hint).toContain("already public");
+  });
+
+  // 作者改自己的分級或原作：內容沒變也收，走一樣的審核
+  it.each([["without revisions", false], ["with revisions", true]])("takes a new rating for a public card whose content is unchanged, %s", async (_name, named) => {
+    await approve((await submit(plain())).json.versionId);
+    const res = await submit({ ...plain(), ...ratingBody(true), ...(named ? await revisions() : {}) });
+    expect([res.status, res.json.submissionStatus]).toEqual([200, "pending"]);
+    expect(await cardRating()).toBe("G");
+    expect(await listed()).toBe(1);
+    expect((await approve(res.json.versionId)).status).toBe(200);
+    expect(await cardRating()).toBe("R");
+    expect(await policy()).toMatchObject({ access: "public", sync_state: "complete" });
+  });
+
+  it("keeps a private card private until its new rating is approved", async () => {
+    await approve((await submit(plain())).json.versionId);
+    expect((await setAccess("private")).status).toBe(200);
+    expect((await submit({ ...plain(), ...ratingBody(true) })).status).toBe(200);
+    expect(await policy()).toMatchObject({ access: "private" });
+    expect(await listed()).toBe(0);
+  });
+
+  it("takes a changed original work, and does not read a missing one as a change", async () => {
+    await approve((await submit({ ...plain(), fandom: "Example Saga" })).json.versionId);
+    for (const body of [plain(), { ...plain(), fandom: "Example Saga" }]) expect((await submit(body)).json.detail?.reason).toBe("approved_content_unchanged");
+    expect((await submit({ ...plain(), fandom: "Another Saga" })).status).toBe(200);
+  });
+
+  it("does not take an update note, or a rating the reviewers changed, as the author's change", async () => {
+    await approve((await submit(plain())).json.versionId);
+    expect((await submit({ ...plain(), updateKind: "major", updateNote: "A synthetic note" })).json.error).toBe("visibility_restricted");
+    await env.DB.prepare("UPDATE cards SET rating='PG15'").run();
+    expect((await submit(plain())).json.error).toBe("visibility_restricted");
+  });
+
+  it("still refuses a new rating sent with revisions that are out of date", async () => {
+    await approve((await submit(plain())).json.versionId);
+    const old = await revisions();
+    expect((await setAccess("private")).status).toBe(200);
+    expect((await submit({ ...plain(), ...ratingBody(true), ...old })).json.error).toBe("visibility_operation_conflict");
   });
 
   it.each([
