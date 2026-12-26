@@ -60,6 +60,8 @@ describe("計費伺服器送來的", () => {
     await rooms.settle();
     const { callId, attemptId } = await runInDurableObject(stubOf(code), (_o, s) => JSON.parse(String(s.storage.sql.exec("SELECT json FROM calls").one().json)) as { callId: string; attemptId: string });
     const says = async (text: string) => (await notify({ action: "progress", roomId: idOf(code), callId, attemptId, to: "everyone", text })).json();
+    const mismatch = { action: "result", roomId: idOf(code), callId, attemptId, ai: { id: "dm", source: "card" }, step: "1", retryId: null, to: "lead", status: "complete", content: "不一致" };
+    expect(await (await notify(mismatch)).json()).toEqual({ stored: false });
     expect(await says("雨停")).toEqual({});
     await rooms.settle();
     expect(b.sdk.room.ai.running()[0].text).toBe("雨停");
