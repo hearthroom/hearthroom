@@ -28,9 +28,25 @@ test("版本一樣才過；不一樣、讀不到、沒寫明是哪個提交都�
   const differs = run(repo, other, "--json");
   assert.equal(differs.status, 1);
   assert.match(differs.stderr, /2000-01-01/);
+  // 說明頁顯示日期，但同一天第二版的同意內容也可能不同。
+  const revised = panel.slice(0, 10) === panel ? panel + "-2" : panel.slice(0, 10);
+  const changed = run(repo, commit(revised), "--json");
+  assert.equal(changed.status, 1);
+  for (const version of [panel, revised]) assert.ok(changed.stderr.includes(version), changed.stderr);
   // 分支會動，也可能是舊的：只收提交編號
   for (const [where, which] of [[repo, "HEAD"], [repo, ""], [repo, "0".repeat(40)], ["", same], [join(repo, "nowhere"), same]]) assert.equal(run(where, which).status, 1, `${where} ${which}`);
 });
+
+// 公開倉可獨立執行。整合時只要指定了任一項，就必須核對這次選定的計費提交。
+if (process.env.HARBOR_SERVER_REPO !== undefined || process.env.HARBOR_SERVER_COMMIT !== undefined) {
+  test("網站、關閉演練和指定的計費伺服器提交必須使用同一個完整條款版號", () => {
+    const out = spawnSync(process.execPath, [script, "--json"], { encoding: "utf8" });
+    assert.equal(out.status, 0, out.stderr);
+    const receipt = JSON.parse(out.stdout);
+    assert.equal(receipt.version, panel);
+    assert.ok(receipt.server.startsWith(process.env.HARBOR_SERVER_COMMIT));
+  });
+}
 
 test("給收據用的輸出；網站這一邊不需要 server 倉庫", () => {
   const out = spawnSync(process.execPath, [script, "--panel"], { encoding: "utf8", env: { ...process.env, HARBOR_SERVER_REPO: "", HARBOR_SERVER_COMMIT: "" } });
