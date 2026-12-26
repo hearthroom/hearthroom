@@ -81,7 +81,7 @@ it("巡查：停權的帳號從他的房間移出，其他人不動；查不到�
 
 it("巡查：文字規則改了才送到開著的房間", async () => {
   const now = Date.now();
-  const row = "INSERT INTO room_card_versions (room_id, card_id, provider, source_role_id, pinned_role_id, version_token, snapshot_hash, created_at, expires_at, ended_at) VALUES (?, 1, 'harperharbor', 'r', 'r', 'r', 'h', ?, ?, ?)";
+  const row = "INSERT INTO room_card_versions (room_id, card_id, provider, source_role_id, pinned_role_id, version_token, snapshot_hash, created_at, expires_at, ended_at, last_active_at) VALUES (?1, 1, 'harperharbor', 'r', 'r', 'r', 'h', ?2, ?3, ?4, ?2)";
   await env.DB.batch([env.DB.prepare(row).bind("open", now, now + 3600_000, null), env.DB.prepare(row).bind("over", now, now + 3600_000, now)]);
   const run = (at: number) => reviewActiveRooms({ ...env, ROOMS, HOSTING_SERVICE_KEY: undefined } as never, at);
   await run(now);

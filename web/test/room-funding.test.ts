@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { effectScope, nextTick, shallowRef } from "vue";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { useRoomFunding, type FundingEvent, type FundingState, type RoomFundingLink } from "../src/lib/room-funding";
+import { FundingError, stopFunding, useRoomFunding, type FundingEvent, type FundingState, type RoomFundingLink } from "../src/lib/room-funding";
 
 type Mine = NonNullable<FundingState["mine"]>;
 const at = (revision: number, over: Partial<FundingState> = {}): FundingState => ({ revision, available: true, ai: { status: "needs_payer" }, funding: null, mine: null, ...over });
@@ -160,4 +160,56 @@ it("自己先離開、花費還不能說：不在背後一直問", async () => {
   const before = asked.length;
   await settle(60_000);
   expect(asked.length).toBe(before);
+});
+
+it("停止支付連不上或 503 時以相同 roomId 與 paymentId 補送一次並成功；兩次都失敗就丟錯；4xx 不補送", async () => {
+  const sent: Array<{ url: string; body: string }> = [];
+  const nextReply: Array<() => Promise<Response>> = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+    sent.push({ url: String(url), body: String(init?.body ?? "") });
+    return nextReply.shift()!();
+  }));
+  const done = ended(3);
+
+  // 1. 網路失敗後補送一次成功（送出完全相同的 roomId 與 paymentId）
+  nextReply.push(
+    () => Promise.reject(new TypeError("offline")),
+    async () => new Response(JSON.stringify(done), { status: 200 }),
+  );
+  expect(await stopFunding("tok", { roomId: "r1", paymentId: "p1" })).toEqual(done);
+  expect(sent).toHaveLength(2);
+  expect(sent.map((s) => JSON.parse(s.body))).toEqual([
+    { roomId: "r1", paymentId: "p1" },
+    { roomId: "r1", paymentId: "p1" },
+  ]);
+
+  // 2. 503（可能第一次已停掉但回應遺失）補送同 paymentId 一次成功
+  sent.length = 0;
+  nextReply.push(
+    async () => new Response(JSON.stringify({ error: "temporarily_unavailable" }), { status: 503 }),
+    async () => new Response(JSON.stringify(done), { status: 200 }),
+  );
+  expect(await stopFunding("tok", { roomId: "r1", paymentId: "p1" })).toEqual(done);
+  expect(sent).toHaveLength(2);
+  expect(sent.map((s) => JSON.parse(s.body))).toEqual([
+    { roomId: "r1", paymentId: "p1" },
+    { roomId: "r1", paymentId: "p1" },
+  ]);
+
+  // 3. 連兩次 503 只補送一次就丟錯
+  sent.length = 0;
+  nextReply.push(
+    async () => new Response(JSON.stringify({ error: "temporarily_unavailable" }), { status: 503 }),
+    async () => new Response(JSON.stringify({ error: "temporarily_unavailable" }), { status: 503 }),
+  );
+  await expect(stopFunding("tok", { roomId: "r1", paymentId: "p1" })).rejects.toMatchObject({ code: "temporarily_unavailable", status: 503 });
+  expect(sent).toHaveLength(2);
+
+  // 4. 4xx 不補送
+  sent.length = 0;
+  nextReply.push(
+    async () => new Response(JSON.stringify({ error: "room_funding_unavailable" }), { status: 404 }),
+  );
+  await expect(stopFunding("tok", { roomId: "r1", paymentId: "p1" })).rejects.toBeInstanceOf(FundingError);
+  expect(sent).toHaveLength(1);
 });

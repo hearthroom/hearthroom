@@ -68,7 +68,32 @@ export const fetchFundingSpending = (token: string, roomId: string, cursor = "")
 /** 開始支付；已經在支付的人再送一次就是換上限，中間不停。 */
 export const startFunding = (token: string, input: { roomId: string; creditLimit: number | null }, key: string) =>
   call<FundingState>(token, "/start", { roomId: input.roomId, mode: "host", termsVersion: FUNDING_TERMS, creditLimit: input.creditLimit }, key);
-export const stopFunding = (token: string, input: { roomId: string; paymentId: string }) => call<FundingState>(token, "/stop", input);
+/** 停止支付以 paymentId 去重；連不上或計費暫時出錯時補送一次，不會停到別次支付。 */
+export async function stopFunding(token: string, input: { roomId: string; paymentId: string }): Promise<FundingState> {
+  try {
+    return await call<FundingState>(token, "/stop", input);
+  } catch (err) {
+    if (!(err instanceof FundingError) || (err.status !== 0 && err.status < 500)) throw err;
+    return call<FundingState>(token, "/stop", input);
+  }
+}
+
+/** 本人提問（扣自己的積分）：回應原樣交給舞台去讀，它是一條串流。連不上就丟錯。 */
+export const postRoomAsk = (token: string, path: "/ask" | "/ask/stop", roomId: string, body: Record<string, unknown>, signal: AbortSignal) =>
+  fetch(`${UPSTREAM_API}/open/v1/room-ai${path}`, {
+    method: "POST", signal, headers: { ...authHeaders(token), "Content-Type": "application/json", Accept: "text/event-stream, application/json" }, body: JSON.stringify({ ...body, roomId }),
+  });
+/** 舞台說本人提問問得怎樣。started：真的問了新的一次，會扣自己的積分；拿回舊答案什麼都不說。 */
+export type RoomAskNotice = { kind: "started" } | { kind: "refused"; reason: "credits" | "busy" | "unavailable" | "network" } | { kind: "ended" };
+
+/** 這台裝置上在哪些房間問過（最近 20 間）：說過一次由誰支付就不再說，成員面板也才給明細。 */
+const ASKED_KEY = "hr.rooms.asked";
+export function askedRooms(): string[] {
+  try { const list: unknown = JSON.parse(localStorage.getItem(ASKED_KEY) ?? "[]"); return Array.isArray(list) ? list.filter((id) => typeof id === "string") : []; } catch { return []; }
+}
+export function rememberAsked(rooms: string[]) {
+  try { localStorage.setItem(ASKED_KEY, JSON.stringify(rooms.slice(-20))); } catch { /* 存不了：重新整理後再說一次 */ }
+}
 
 /** 這間房沒有支付這回事：沒開放、卡片不支援、已經離開。畫面整個不出現。 */
 export const FUNDING_GONE: ReadonlySet<string> = new Set(["room_funding_unavailable", "room_funding_unsupported"]);

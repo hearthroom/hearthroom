@@ -1,13 +1,12 @@
 /** 房間入口要的卡片資料，從版本快照（room-version.ts）接過來；也把「誰在這間房」接給快照的讀取。 */
 import type { Context } from "hono";
 import type { CardRow } from "./cards";
-import { featureOn } from "./feature-gates";
 import { requireMember, type Member } from "./members";
 import type { ProviderId } from "./providers";
 import { openRoomAi } from "./room-ai-open";
 import type { RoomCard, RoomCards, RoomNamespace } from "./room-entry";
 import {
-  captureRoomCardVersion, checkRoomJoinCardEligibility, readActiveRoomCardVersion, releaseRoomCardVersion, roomAccessModeOf, setRoomMembershipGateway, type RoomCardAccessMode,
+  captureRoomCardVersion, checkRoomJoinCardEligibility, readActiveRoomCardVersion, releaseRoomCardVersion, roomAccessModeOf, setRoomMembershipGateway, touchRoomCardVersion, type RoomCardAccessMode,
 } from "./room-version";
 import { HttpError, pickLocale, type Env } from "./types";
 
@@ -30,7 +29,7 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
     }
   };
   return {
-    async capture(c, { roomId, card, viewer, page }) {
+    async capture(c, { roomId, card, viewer, page, keepDays }) {
       let which: { cardRef: string; provider?: ProviderId; previousAccessMode?: RoomCardAccessMode };
       if ("ref" in card) which = { cardRef: card.ref };
       else {
@@ -41,7 +40,7 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
       const member = await callerMember(c);
       try {
         const made = await captureRoomCardVersion(c.env, {
-          roomId, ...which, viewerAllowAdult: viewer.allowAdult, viewerCountryRegion: viewer.countryRegion, hostAuthorization: viewer.authorization || undefined,
+          roomId, ...which, keepDays, viewerAllowAdult: viewer.allowAdult, viewerCountryRegion: viewer.countryRegion, hostAuthorization: viewer.authorization || undefined,
           viewerMemberId: member?.id, viewerExternalId: member?.externalId, viewerProvider: member?.provider,
           expectedVersion: page.version, expectedRoleId: page.roleId, expectedWorkshopHash: page.workshopHash, expectedAssetVersion: page.assetVersion,
         });
@@ -67,7 +66,8 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
       if (found.error === "extension_unusable" && found.card) return { ok: false, reason: "extensions", card: shown(c, found.card), extensions: found.extensions ?? [] };
       return { ok: false, reason: found.error === "adult_content" ? "adult" : found.error === "region_unavailable" ? "region" : found.error === "card_private_unavailable" ? "closed" : "gone" };
     },
-    openAi: async (c, roomId, room, declared) => await featureOn(c, "room_ai") && openRoomAi(c.env, roomId, room, lang(c), declared),
+    openAi: (c, roomId, room, declared) => openRoomAi(c.env, roomId, room, lang(c), declared),
+    async touch(c, roomId, keepDays) { await touchRoomCardVersion(c.env, roomId, keepDays); },
     async release(c, roomId) { await releaseRoomCardVersion(c.env, roomId); },
   };
 }

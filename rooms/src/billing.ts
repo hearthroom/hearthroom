@@ -8,10 +8,12 @@ import { ROOM_AI_REFUSALS, type RoomAiAnswer, type RoomAiFunding, type RoomAiOrd
 export interface BillingReply { status: number; body: Record<string, unknown> }
 export const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-export interface WireRoster { roomId: string; revision: number; leaderTerm: number; ended: boolean; members: Array<{ memberId: string; accountNumId: number; status: string }> }
-/** 引擎只認成員代號，帳號在這裡才換上。換不到的不寫：名單上沒有的人就當作不在，不能支付。 */
-export const wireRoster = (roomId: string, { revision, leaderTerm, ended, members }: RoomRoster, accounts: ReadonlyMap<string, number>): WireRoster => ({
+export interface WireRoster { roomId: string; revision: number; leaderTerm: number; ended: boolean; sleeping?: boolean; sleepCount?: number; members: Array<{ memberId: string; accountNumId: number; status: string }> }
+/** 引擎只認成員代號，帳號在這裡才換上。換不到的不寫：名單上沒有的人就當作不在，不能支付。一般房不帶 sleeping 與 sleepCount。 */
+export const wireRoster = (roomId: string, { revision, leaderTerm, ended, sleeping, sleepCount, members }: RoomRoster, accounts: ReadonlyMap<string, number>): WireRoster => ({
   roomId, revision, leaderTerm, ended,
+  ...(sleeping !== undefined ? { sleeping } : {}),
+  ...(sleepCount !== undefined ? { sleepCount } : {}),
   members: members.flatMap(({ memberId, status }) => { const accountNumId = accounts.get(memberId); return accountNumId === undefined ? [] : [{ memberId, accountNumId, status }]; }),
 });
 
@@ -37,7 +39,8 @@ export const isNotOpened = (reply: BillingReply): boolean => reply.status === 40
 
 export function fundingOf(body: Record<string, unknown>): RoomAiFunding | undefined {
   const { revision, ai } = body;
-  return typeof revision === "number" && record(ai) && typeof ai.status === "string" ? { revision, status: ai.status } : undefined;
+  const pay = payOf(body);
+  return typeof revision === "number" && record(ai) && typeof ai.status === "string" ? { revision, status: ai.status, ...(pay ? { payers: pay.payers } : {}) } : undefined;
 }
 /** 現在由哪幾個成員支付；沒有帶或格式不對是 undefined。 */
 export interface RoomPay { revision: number; mode: string | null; payers: string[] }
@@ -58,16 +61,21 @@ export function callAnswer(reply: BillingReply, now: number): RoomAiAnswer {
   return { ok: false, reason: isNotOpened(reply) ? "not_opened" : status === 400 ? "invalid" : "unreachable", funding };
 }
 
+/** 對方超過 32 KB 就不再送，留一倍。 */
+const PROGRESS_MAX = 65_536;
 /** 計費伺服器送來的一件事。欄位不對是 null。 */
 export type BillingNotice =
   | { action: "funding"; funding: RoomAiFunding }
   | { action: "hold" | "release"; callId: string }
+  /** 正在寫的到目前為止的全部正文。 */
+  | { action: "progress"; callId: string; text: string }
   | { action: "result"; report: RoomAiResultReport };
 export function noticeOf(body: Record<string, unknown>): BillingNotice | null | "unknown" {
   const { action, callId } = body;
   if (action === "funding") { const funding = fundingOf(body); return funding ? { action, funding } : null; }
-  if (action !== "hold" && action !== "release" && action !== "result") return "unknown";
+  if (action !== "hold" && action !== "release" && action !== "progress" && action !== "result") return "unknown";
   if (typeof callId !== "string" || !callId || callId.length > 128) return null;
+  if (action === "progress") return typeof body.text === "string" && body.text.length <= PROGRESS_MAX ? { action, callId, text: body.text } : null;
   if (action !== "result") return { action, callId };
   const { ai, step, retryId, to, status, reasonCode, content, toolResult } = body;
   if (!record(ai) || typeof ai.id !== "string" || typeof step !== "string" || typeof status !== "string") return null;

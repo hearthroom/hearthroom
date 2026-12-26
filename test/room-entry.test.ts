@@ -215,11 +215,12 @@ describe("房間裡的名字與頭像", () => {
   it("看不出是站上的誰：頭像網址不含代稱，暱稱等於代稱時換成通用的", async () => {
     await env.DB.prepare("UPDATE members SET handle='abcdefgh', display_name='abcdefgh', avatar_key=?1, avatar_url='/v1/avatars/'||?1 WHERE id=?2").bind(key, alice).run();
     const one = await roomFace(secret, alice, "room-1");
-    expect(one).toEqual({ name: "Player", avatarUrl: expect.stringMatching(/^\/v1\/room-avatars\/[A-Za-z0-9_-]+$/) });
+    expect(one).toEqual({ name: expect.stringMatching(/^Player \d{4}$/), avatarUrl: expect.stringMatching(/^\/v1\/room-avatars\/[A-Za-z0-9_-]+$/) });
     // 同一間房固定不變（變了會通知大家，等於說他剛回來）；換一間就不同，不能拿來認人
     expect(await roomFace(secret, alice, "room-1")).toEqual(one);
     expect((await roomFace(secret, alice, "room-2")).avatarUrl).not.toBe(one.avatarUrl);
-    expect((await roomFace({ ...env, ROOM_AVATAR_SECRET: undefined } as Env, alice, "room-1")).avatarUrl).toBe("");
+    expect((await roomFace(secret, alice, "room-2")).name).not.toBe(one.name);
+    expect(await roomFace({ ...env, ROOM_AVATAR_SECRET: undefined } as Env, alice, "room-1")).toEqual({ name: "Player", avatarUrl: "" });
     await env.AVATARS!.put(key, new Uint8Array([1, 2, 3]));
     const served = await roomAvatar(secret, { waitUntil() {} }, `https://c.test${one.avatarUrl}`, one.avatarUrl.split("/").at(-1)!);
     expect(new Uint8Array(await served.arrayBuffer())).toEqual(new Uint8Array([1, 2, 3]));

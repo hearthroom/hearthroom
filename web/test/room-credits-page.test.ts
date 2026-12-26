@@ -14,6 +14,9 @@ it.each(["zh-Hant", "zh-Hans", "en", "ja", "ko"])("%s：五段、沒有漏填的
   const app = createApp(RoomCreditsPage).use(i18n); app.mount(host);
   await vi.waitFor(() => expect(host.querySelector("h1")).not.toBeNull());
   expect(host.querySelectorAll("section")).toHaveLength(5);
+  // 本人提問尚未公開。保留翻譯，訪客看到的條款仍是第三班的版本。
+  expect(i18n.global.te("rooms.credits.who.p3", code)).toBe(true);
+  expect(host.textContent).not.toContain(i18n.global.t("rooms.credits.who.p3"));
   expect(host.querySelectorAll("section p")).toHaveLength(12);
   // 房間結束 24 小時後，自己付的改到積分記錄查
   expect(host.querySelector("section:last-child p:last-child")!.textContent).toContain("24");

@@ -602,7 +602,8 @@ describe("AI 積分", () => {
     const { host } = fakeHost({ ...room(self), funding: { roomId: "r1", revision: 1 } });
     const panels = await mount(RoomPanels, { host });
     const push = async (next: Record<string, unknown>) => { funding = next; host.state = { ...host.state!, funding: { roomId: "r1", revision: Number(next.revision) } }; await flush(); };
-    return { panels, push };
+    const shut = async (aiOff: boolean) => { host.state = { ...host.state!, aiOff }; await flush(); };
+    return { panels, push, shut };
   }
   const type = async (value: string) => { const e = byId("pay-limit") as HTMLInputElement; e.value = value; e.dispatchEvent(new Event("input", { bubbles: true })); await flush(); };
 
@@ -612,6 +613,30 @@ describe("AI 積分", () => {
     expect(byId("room-payment")).toBeNull();
     expect(panels.value.open("payment")).toBe(false);
     expect(at("")).toEqual([]);
+  });
+
+  it("站方關掉房間裡的 AI：不能再開始支付，開著的支付面板收掉；打開後照舊", async () => {
+    const { panels, shut } = await start(none);
+    panels.value.open("members"); await flush();
+    await click("room-payment");
+    expect(byId("pay-submit")).not.toBeNull();
+    await shut(true);
+    expect(byId("pay-submit")).toBeNull();
+    panels.value.open("members"); await flush();
+    expect(byId("room-payment")!.textContent).toContain("AI 暫時不能用");
+    await click("room-payment");
+    expect(byId("pay-submit")).toBeNull();
+    await shut(false);
+    await click("room-payment");
+    expect(byId("pay-submit")).not.toBeNull();
+  });
+
+  it("站方關掉時正在支付的人：還是能停止", async () => {
+    const { panels, shut } = await start(mineNow());
+    await shut(true);
+    panels.value.open("members"); await flush();
+    await click("room-payment");
+    expect(byId("payment-stop")).not.toBeNull();
   });
 
   it("從成員面板支付：一句說明、一顆按鈕，沒有任何數字", async () => {
@@ -769,6 +794,94 @@ describe("AI 積分", () => {
     await push(others(4));
     await push(others(5, "payer_short"));
     expect(byId("room-pay-dropped")).toBeNull();
+  });
+
+  it.each(["credits", "limit"])("站方關掉房間的 AI：暫停中（%s）的支付者不再被叫去補，只說 AI 不能用，仍可停止；開回來再說原因", async (reason) => {
+    const { panels, shut } = await start(paused(reason, { creditLimit: 300 }));
+    expect(byId(`room-pay-${reason}`)).not.toBeNull();
+    await shut(true);
+    expect(byId(`room-pay-${reason}`)).toBeNull();
+    panels.value.open("payment"); await flush();
+    expect(byId("payment-paused")!.textContent).toBe("AI 暫時不能用");
+    expect(byId("payment-topup")).toBeNull();
+    expect(byId("payment-stop")).not.toBeNull();
+    expect(byId("payment-limit")!.tagName).not.toBe("BUTTON");
+    expect(byId("payment-limit")!.textContent).toContain("300 積分");
+    await shut(false);
+    expect(byId("payment-limit")!.tagName).toBe("BUTTON");
+    expect(byId(`room-pay-${reason}`)).not.toBeNull();
+  });
+
+  it("剛關掉、通知還沒到時按由我支付：面板收起來，說 AI 不能用", async () => {
+    const { panels } = await start(none);
+    panels.value.open("payment"); await flush();
+    replies["POST /room-funding/start"] = () => ({ status: 403, body: { error: "room_funding_unavailable" } });
+    await click("pay-submit");
+    expect(byId("pay-submit")).toBeNull();
+    expect(document.querySelector(".toast")!.textContent).toContain("AI 暫時不能用");
+  });
+
+  it("正在改上限時站方關掉：回到支付面板，不留一張按了沒用的", async () => {
+    const { panels, shut } = await start(mineNow());
+    panels.value.open("payment"); await flush();
+    await click("payment-limit");
+    await shut(true);
+    expect(byId("pay-limit")).toBeNull();
+    expect(byId("payment-stop")).not.toBeNull();
+  });
+
+  describe("本人提問（軍師）", () => {
+    const tell = async (panels: any, notice: unknown) => { panels.value.asked(notice); await flush(); };
+    const SAID = "提問的積分由你支付";
+
+    it("別人在支付時也說清楚由自己支付；同一間房只說一次，重新整理後不再說，換一間會再說", async () => {
+      const { panels } = await start(others(1));
+      await tell(panels, { kind: "started" });
+      expect(text()).toContain(SAID);
+      app!.unmount(); document.body.innerHTML = "";
+      const again = await start(others(1));
+      await tell(again.panels, { kind: "started" });
+      expect(text()).not.toContain(SAID);
+      app!.unmount(); document.body.innerHTML = "";
+      const { host } = fakeHost({ ...room("kai"), funding: { roomId: "r2", revision: 1 } });
+      await tell(await mount(RoomPanels, { host }), { kind: "started" });
+      expect(text()).toContain(SAID);
+    });
+
+    it("積分不夠：說平常聊天那句，給儲值；別的原因由卡片說，站上不重複", async () => {
+      const opened = vi.fn(); vi.stubGlobal("open", opened);
+      const { panels } = await start(others(1));
+      for (const reason of ["busy", "unavailable", "network"]) { await tell(panels, { kind: "refused", reason }); expect(document.querySelector(".toast")).toBeNull(); }
+      await tell(panels, { kind: "refused", reason: "credits" });
+      expect(document.querySelector(".toast")!.textContent).toContain("目前積分不足以產生這次回覆。");
+      await click(button("儲值"));
+      expect(new URL(opened.mock.calls[0]![0]).hash).toBe("#top-up");
+      // 沒問成就不算問過
+      panels.value.open("members"); await flush();
+      expect(byId("room-asked")).toBeNull();
+    });
+
+    it("問過的人從成員面板看得到自己的明細，沒問過的沒有這一列；寫完更新錢包", async () => {
+      const wallet = vi.spyOn(useSession(), "refreshWallet").mockResolvedValue(undefined as never);
+      const { panels } = await start(others(1));
+      panels.value.open("members"); await flush();
+      expect(byId("room-asked")).toBeNull();
+      await tell(panels, { kind: "started" }); await tell(panels, { kind: "ended" });
+      expect(wallet).toHaveBeenCalledTimes(1);
+      replies["GET /room-funding/spending"] = () => ({ body: { total: 7, payers: [{ memberId: "kai", isSelf: true, charged: 7 }], items: [{ memberId: "kai", kind: "reply", at: "2026-12-26T01:00:00Z", credits: 7 }], nextCursor: null } });
+      await click("room-asked");
+      expect(byId("spending-sum")!.textContent).toContain("7 積分");
+    });
+
+    it("還不能看明細時不寫總數，免得寫成 0", async () => {
+      const { panels } = await start(others(1));
+      await tell(panels, { kind: "started" });
+      panels.value.open("members"); await flush();
+      replies["GET /room-funding/spending"] = () => ({ status: 409, body: { error: "room_funding_not_visible" } });
+      await click("room-asked");
+      expect(byId("spending-sum")).toBeNull();
+      expect(text()).toContain("房間結束後才看得到明細。");
+    });
   });
 
   it("停止支付後才請人接著付，可以收起；從沒人付過的房間不出現", async () => {

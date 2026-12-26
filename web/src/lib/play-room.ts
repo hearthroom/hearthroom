@@ -10,17 +10,19 @@ import { ROOM_CODE_RE, roomApiProxyBase } from "../../../shared/room-proxy";
 import { ApiError } from "./api";
 import { communityRequest } from "./community";
 import { roomAiOpen, roomsDecided, roomsOpen, roomsPending } from "./features";
+import { postRoomAsk, type RoomAskNotice } from "./room-funding";
 import type { RoomPass } from "./room-invite";
 import type { RoomPanelHost, RoomPanelInfo, RoomPanelMember, RoomPanelName, RoomPanelState } from "./rooms";
 
 // ---- 舞台那一側的型別（上游 common/room.ts、room-socket.ts），只寫這裡用得到的 ----
 export type RoomFrame =
-  | { t: "sync"; now: number; info: RoomPanelInfo & { code: string }; members: RoomPanelMember[]; lead: { id: string | null } }
+  | { t: "sync"; now: number; info: RoomPanelInfo & { code: string }; members: RoomPanelMember[]; lead: { id: string | null }; ai?: { status: string } }
   | { t: "room"; info: RoomPanelInfo & { code: string }; members: RoomPanelMember[] }
   | { t: "lead"; lead: { id: string | null } }
   | { t: "end"; reason: string; next?: string }
   /** 支付狀態變了；只有平台收得到，不交給卡片。 */
   | { t: "pay"; roomId: string; revision: number }
+  | { t: "ai"; ai: { status: string } }
   | { t: "re" | "data" | "msg" };
 export interface RoomSink { frame(frame: RoomFrame): void; connection(now: "online" | "reconnecting" | "replaced"): void }
 export type RoomRequest = { create: unknown } | { join: { code: string | null; spectator: boolean } };
@@ -39,6 +41,9 @@ export interface RoomPort {
   ai?(): boolean;
   /** 重新載入平常的這一頁。 */
   goSolo?(): void;
+  /** 本人提問：補上房間編號與登入送到計費伺服器。 */
+  askPost?(path: "/ask" | "/ask/stop", body: Record<string, unknown>, signal: AbortSignal): Promise<Response>;
+  asked?(notice: RoomAskNotice): void;
 }
 type PlatformFrame = { t: "room"; act: "end" } | { t: "room"; act: "remove"; to: string } | { t: "room"; act: "update"; set: { locked: boolean } };
 export interface RoomSocket extends RoomPort { hidden(hidden: boolean): void; stop(): void; ask(frame: PlatformFrame): Promise<void> }
@@ -70,6 +75,8 @@ export interface RoomPanelsRef {
   open(panel: RoomPanelName, memberId?: string | null): boolean;
   showRestricted(until: number): void;
   showWithdrawn(): void;
+  /** 本人提問問得怎樣，只有他自己這一頁知道。 */
+  asked?(notice: RoomAskNotice): void;
 }
 /** 遊玩頁現在這張卡。 */
 export interface PlayRoomPage {
@@ -93,6 +100,9 @@ const failure = (code: string, data?: Record<string, unknown>) => Object.assign(
 /** 聯機房間對這個人開不開：null＝還沒問到。 */
 export interface RoomGate { open(): boolean | null; decided(): Promise<boolean>; /** 這個站接了房間共同 AI。 */ ai(): boolean }
 
+/** 本人提問遇到還沒開局時多試幾次、隔多久；跟支付面板一樣。 */
+const ASK_TRIES = 5, ASK_WAIT_MS = 1_000;
+
 export function createPlayRoom(gate: RoomGate) {
   let page: PlayRoomPage | null = null;
   let readdress: Readdress = async (change) => change();
@@ -112,6 +122,8 @@ export function createPlayRoom(gate: RoomGate) {
   const onwards = new Set<string>();
   /** 這一次進房拿到的；重連拿的不算，它可能在換房間的途中才回來。 */
   let lastPass: RoomPass | null = null;
+  /** 這一間房本身開了共同 AI（分組測試中非分組好友進到分組房主的房間也能用）。 */
+  let roomHasAi = false;
 
   const state = shallowRef<RoomPanelState | null>(null);
   const panels = shallowRef<RoomPanelsRef | null>(null);
@@ -153,7 +165,7 @@ export function createPlayRoom(gate: RoomGate) {
     return {
       connection(now) {
         // 被別的視窗接手：這一頁不能再管這間房，面板收起來；拿回來時會收到完整狀態
-        if (mine === shown && now === "replaced") state.value = null;
+        if (mine === shown && now === "replaced") { state.value = null; roomHasAi = false; }
         sink.connection(now);
       },
       frame(frame: RoomFrame) {
@@ -161,13 +173,30 @@ export function createPlayRoom(gate: RoomGate) {
           if (frame.t === "sync") {
             skew = frame.now - Date.now();
             const { code } = frame.info;
+            const prev = state.value?.code === code ? state.value : null;
+            const nextAiOff = frame.ai?.status === "off";
+            roomHasAi = frame.ai !== undefined || prev?.funding != null;
+            // 重連後 AI 從關恢復為開時給新的 funding 物件，觸發支付面板重讀最新狀態
+            const funding = prev?.funding ? (prev.aiOff && !nextAiOff ? { ...prev.funding } : prev.funding) : null;
             // 房間裡還不能存檔，不請玩家存
-            state.value = { code, url: page?.link(code) ?? null, cardName: page?.cardName ?? "", hasSaves: false, info: frame.info, members: frame.members, leadId: frame.lead.id, funding: state.value?.code === code ? state.value.funding : null };
+            state.value = { code, url: page?.link(code) ?? null, cardName: page?.cardName ?? "", hasSaves: false, info: frame.info, members: frame.members, leadId: frame.lead.id, funding, aiOff: nextAiOff };
           } else if (frame.t === "room") set({ info: frame.info, members: frame.members });
-          else if (frame.t === "pay") set({ funding: { roomId: frame.roomId, revision: frame.revision } });
-          else if (frame.t === "lead") set({ leadId: frame.lead.id });
+          else if (frame.t === "pay") {
+            roomHasAi = true;
+            set({ funding: { roomId: frame.roomId, revision: frame.revision } });
+          } else if (frame.t === "ai") {
+            roomHasAi = true;
+            const wasOff = state.value?.aiOff === true;
+            const nextOff = frame.ai.status === "off";
+            // 關掉時維持 funding 不清掉（付款人仍看得到「停止支付」）；重新打開時給新物件讓面板重讀 /state
+            set({
+              aiOff: nextOff,
+              ...(wasOff && !nextOff && state.value?.funding ? { funding: { ...state.value.funding } } : {}),
+            });
+          } else if (frame.t === "lead") set({ leadId: frame.lead.id });
           else if (frame.t === "end") {
             state.value = null;
+            roomHasAi = false;
             if (!moving) {
               bind(null);
               if (frame.reason === "withdrawn") tell((ref) => ref.showWithdrawn());
@@ -221,8 +250,10 @@ export function createPlayRoom(gate: RoomGate) {
       pending: line.pending, link: line.link, panel: line.panel, post: line.post, next: line.next, stalled: line.stalled,
       // 還沒問到答案就先當沒有：寧可這次不出現，也不讓沒開放的人看到按了沒用的按鈕
       offered: () => gate.open() === true,
-      ai: () => gate.ai(),
+      ai: () => gate.ai() || roomHasAi,
       goSolo: () => load(at, null),
+      askPost,
+      asked: (notice) => tell((ref) => ref.asked?.(notice)),
       async open(request, sink, admitted) {
         if (!(await gate.decided())) throw failure("NOT_SUPPORTED");
         wanted.value = true;
@@ -243,17 +274,33 @@ export function createPlayRoom(gate: RoomGate) {
             }
             shown = mine;
             state.value = null;
+            roomHasAi = false;
             bind(pass.code);
             invited = false;
           });
         } catch (err) {
           // 已經離開原本那一間、新的卻沒連上：人還在新的那一間的名單上，留著網址讓他重新整理回得去
-          if (left) state.value = null;
+          if (left) { state.value = null; roomHasAi = false; }
           throw err;
         } finally { moving = false; }
       },
-      close() { state.value = null; line.close(); },
+      close() { state.value = null; roomHasAi = false; line.close(); },
     };
+  }
+
+  /** 計費伺服器還不認得這間房時，請主站補開局再試。 */
+  async function askPost(path: "/ask" | "/ask/stop", body: Record<string, unknown>, signal: AbortSignal): Promise<Response> {
+    const code = state.value?.code;
+    for (let tries = 0; ; tries += 1) {
+      const now = state.value;
+      const link = now && now.code === code ? now.funding : null;
+      const token = link && await page?.token();
+      const res = link && token ? await postRoomAsk(token, path, link.roomId, body, signal) : null;
+      const early = res ? !res.ok && ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "room_funding_not_ready" : !link && !!now;
+      if (!early || tries >= ASK_TRIES || path === "/ask/stop") return res ?? new Response(JSON.stringify({ error: "room_funding_unavailable" }), { status: 404 });
+      if (!tries) await host.openFunding?.().catch(() => {});
+      await new Promise((done) => { setTimeout(done, ASK_WAIT_MS); });
+    }
   }
 
   const visible = () => socket?.hidden(document.hidden);
@@ -284,7 +331,7 @@ export function createPlayRoom(gate: RoomGate) {
       document.removeEventListener("visibilitychange", visible);
       socket?.stop();
       socket = null; page = null; bound = null; version = null; invited = false;
-      state.value = null; this.panelsFailed();
+      state.value = null; roomHasAi = false; this.panelsFailed();
     },
     setPanels(ref: RoomPanelsRef | null) {
       panels.value = ref;

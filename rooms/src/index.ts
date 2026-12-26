@@ -7,10 +7,40 @@ export { Room } from "./room";
 
 /** 一份結果最多 256 KB，寫成 JSON 後最多變成六倍。 */
 const BILLING_MAX = 2 * 1024 * 1024;
+/** 邊讀邊算位元組數，超過就立刻停讀並回 null，避免沒有或偽造 Content-Length 的串流撐爆記憶體。 */
+async function readLimited(request: Request, max: number): Promise<string | null> {
+  if (Number(request.headers.get("Content-Length") ?? 0) > max) {
+    await request.body?.cancel().catch(() => {});
+    return null;
+  }
+  if (!request.body) return "";
+  const reader = request.body.getReader();
+  const decoder = new TextDecoder();
+  let bytes = 0;
+  let text = "";
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done || !value) break;
+      bytes += value.byteLength;
+      if (bytes > max) {
+        await reader.cancel().catch(() => {});
+        return null;
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+}
 /** 驗過簽章才看內容、才叫醒房間。 */
 async function billing(request: Request, env: Env): Promise<Response> {
-  if (Number(request.headers.get("Content-Length") ?? 0) > BILLING_MAX) return new Response(null, { status: 413 });
-  const raw = await request.text();
+  const raw = await readLimited(request, BILLING_MAX);
+  if (raw === null) {
+    env.ROOM_EVENTS?.writeDataPoint({ indexes: ["billing"], blobs: ["billing", "too_large"], doubles: [1] });
+    return new Response(null, { status: 413 });
+  }
   if (!(await checkBody(env.BILLING_INBOUND_SECRETS, request.headers.get(SIGNATURE), raw, Date.now()))) return new Response(null, { status: 401 });
   let body: unknown = null;
   try { body = JSON.parse(raw); } catch { /* 看不懂 */ }

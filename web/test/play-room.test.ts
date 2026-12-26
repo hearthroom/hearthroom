@@ -32,7 +32,7 @@ function rig(over: Partial<PlayRoomPage> = {}, loaded: LoadedPage = { workshopHa
   const dial = vi.fn(async () => {});
   const socket = { hidden: vi.fn(), stop: vi.fn(), ask: vi.fn(async () => {}), post: vi.fn(), close: vi.fn(), stalled: vi.fn() };
   const page = { roleId: "role", number: "7", cardName: "狼人殺", room: null, token: async () => "tok", link: (code: string) => `https://site.test/r/${code}`, mark: vi.fn(() => async () => {}), load: vi.fn(), ...over };
-  const panels = { open: vi.fn(() => true), showRestricted: vi.fn(), showWithdrawn: vi.fn() };
+  const panels = { open: vi.fn(() => true), showRestricted: vi.fn(), showWithdrawn: vi.fn(), asked: vi.fn() };
   const room = createPlayRoom({ open: () => gate, decided: async () => gate === true, ai: () => ai });
   room.enterPage(page);
   room.setPanels(panels);
@@ -46,7 +46,89 @@ function rig(over: Partial<PlayRoomPage> = {}, loaded: LoadedPage = { workshopHa
 const create: RoomRequest = { create: { capacity: 4 } };
 const join = (code: string | null): RoomRequest => ({ join: { code, spectator: false } });
 
+describe("本人提問", () => {
+  const ROOM = "f".repeat(64);
+  const signal = new AbortController().signal;
+  const enter = async () => { const r = rig(); await r.open(create); r.tell(sync(CODE)); return r; };
+
+  it("補上房間編號與登入送到計費伺服器，回應原樣交回；房間編號不經過卡片", async () => {
+    const { port, tell, seen } = await enter();
+    tell({ t: "pay", roomId: ROOM, revision: 1 });
+    replies["/room-ai/ask"] = { body: { ok: 1 } };
+    const res = await port!.askPost!("/ask", { step: "d1", roomId: "別間" }, signal);
+    expect(await res.json()).toEqual({ ok: 1 });
+    expect(asked.at(-1)).toEqual({ path: "/room-ai/ask", body: { step: "d1", roomId: ROOM } });
+    expect(seen).not.toContain("pay");
+  });
+
+  it("還沒開局：請主站補開局再試，開好了就送出去；一直沒開好回不能用", async () => {
+    vi.useFakeTimers();
+    try {
+      const { port, tell } = await enter();
+      replies[`/rooms/${CODE}/ai`] = { body: { ok: true } };
+      const sent = port!.askPost!("/ask", { step: "d1" }, signal);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(asked.at(-1)!.path).toBe(`/rooms/${CODE}/ai`);
+      tell({ t: "pay", roomId: ROOM, revision: 1 });
+      replies["/room-ai/ask"] = { status: 409, body: { error: "room_funding_not_ready" } };
+      await vi.advanceTimersByTimeAsync(1_000);
+      replies["/room-ai/ask"] = { body: { ok: 1 } };
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect((await sent).ok).toBe(true);
+      expect(asked.filter((x) => x.path.endsWith("/ai"))).toHaveLength(1);
+      const other = (await enter()).port!.askPost!("/ask", { step: "d1" }, signal);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect([(await other).status, await (await other).json()]).toEqual([404, { error: "room_funding_unavailable" }]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("問得怎樣只交給平台面板；停止只送一次，不補開局", async () => {
+    const { port, panels } = await enter();
+    port!.asked!({ kind: "started" });
+    await Promise.resolve();
+    expect(panels.asked).toHaveBeenCalledWith({ kind: "started" });
+    expect((await port!.askPost!("/ask/stop", { step: "d1" }, signal)).status).toBe(404);
+    expect(asked.some((x) => x.path.endsWith("/ai"))).toBe(false);
+  });
+});
+
 describe("AI 積分", () => {
+  it("站方關掉房間裡的 AI 時面板知道；關掉時保留 funding 讓付款人能停止支付；重開後給新物件觸發重讀；非分組好友進分組房也能用房間 AI", async () => {
+    const { room: { host }, open, tell } = rig();
+    await open(create);
+    tell(sync(CODE));
+    tell({ t: "pay", roomId: "f".repeat(64), revision: 2 });
+    const beforeOff = host.state!.funding;
+    expect(host.state?.aiOff).toBe(false);
+    tell({ t: "ai", ai: { status: "off", running: [] } } as unknown as RoomFrame);
+    expect(host.state?.aiOff).toBe(true);
+    // 關掉時維持 funding 不為 null，付款人才能看到「停止支付」
+    expect(host.state?.funding).toBe(beforeOff);
+    // 重新打開時換一個新的 funding 物件，讓 useRoomFunding 自動重讀 /state
+    tell({ t: "ai", ai: { status: "needs_payer", running: [] } } as unknown as RoomFrame);
+    expect(host.state?.aiOff).toBe(false);
+    expect(host.state?.funding).toEqual(beforeOff);
+    expect(host.state?.funding).not.toBe(beforeOff);
+    const afterReopen = host.state!.funding;
+    // 重連同步收到 off 後再同步恢復，同樣換新物件
+    tell({ ...sync(CODE), ai: { status: "off", running: [] } } as unknown as RoomFrame);
+    expect(host.state?.aiOff).toBe(true);
+    expect(host.state?.funding).toBe(afterReopen);
+    tell({ ...sync(CODE), ai: { status: "ready", running: [] } } as unknown as RoomFrame);
+    expect(host.state?.aiOff).toBe(false);
+    expect(host.state?.funding).toEqual(afterReopen);
+    expect(host.state?.funding).not.toBe(afterReopen);
+
+    // 非分組好友（gate.ai() === false）進房前為 false；收到該房 sync.ai 後為 true；離房後回到 false
+    const friend = rig({ room: { code: CODE, version: "v1", invited: true } }, undefined, true, undefined, false);
+    expect(friend.port!.ai!()).toBe(false);
+    await friend.open(join(null));
+    friend.tell({ ...sync(CODE), ai: { status: "needs_payer", running: [] } } as unknown as RoomFrame);
+    expect(friend.port!.ai!()).toBe(true);
+    friend.tell({ t: "end", reason: "ended" });
+    expect(friend.port!.ai!()).toBe(false);
+  });
+
   it("支付通知留給平台面板，不往卡片送；重新連上換一個新的物件，換到別間就不留舊的", async () => {
     const { room, open, tell, seen, port } = rig();
     await open(create);

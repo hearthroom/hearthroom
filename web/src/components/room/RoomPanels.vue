@@ -4,6 +4,7 @@
  *
  * 由站台畫在卡片之上，卡片關不掉、也不能代按。宿主交進 RoomPanelHost，並用露出的方法開面板：
  *   open(panel, memberId?, anchor?)  卡片要求打開面板時叫；開不了回 false
+ *   asked(notice)  本人提問問得怎樣（誰問誰付），只有他自己這一頁會叫
  *   showWithdrawn()  房間因為這張卡不能再玩而結束時叫；別的結束原因不要叫
  * 倒數的那一條看 info.closingAt 自己出現。
  * 停住的那一條只給旁觀的人：玩家在畫面前時系統一定已經挑了人接手，閃一下反而嚇到人。
@@ -18,7 +19,7 @@ import { useSession } from "@/lib/session";
 import { mainSiteLinks } from "@/lib/site";
 import { topUpUrl } from "@/lib/topup";
 import { dateTime, whole } from "@/lib/format";
-import { stopFunding, useRoomFunding, type FundingEvent } from "@/lib/room-funding";
+import { askedRooms, rememberAsked, stopFunding, useRoomFunding, type FundingEvent, type RoomAskNotice } from "@/lib/room-funding";
 import { useLocalePath } from "@/lib/use-locale";
 import { useRoomsMessages } from "@/lib/games-messages";
 import { installPrompt } from "@/lib/pwa";
@@ -46,7 +47,7 @@ type View =
   | { name: "invite" | "members" | "end" | "payment" }
   /** 有 limit 就是改上限。 */
   | { name: "pay"; roomId: string; limit?: number | null }
-  | { name: "spending"; roomId: string; total: number }
+  | { name: "spending"; roomId: string; total?: number }
   | { name: "member" | "remove"; who: Person }
   | { name: "blocksFull"; who: Person; room: RoomRef }
   | { name: "report"; who: Person; room: RoomRef; anchor?: RoomAnchor };
@@ -106,7 +107,7 @@ const roomRef = (): RoomRef | null => state.value ? { code: state.value.code, ca
 /** 被處分的人想開房或進房時，由宿主叫。 */
 const showRestricted = (until: number) => { void show([{ name: "restricted", until }]); };
 const showWithdrawn = () => { withdrawn.value = true; };
-defineExpose({ open, showRestricted, showWithdrawn });
+defineExpose({ open, showRestricted, showWithdrawn, asked });
 
 watch(state, (now) => {
   if (now) { withdrawn.value = false; return; }
@@ -192,14 +193,17 @@ const funding = useRoomFunding({
   reopen: async () => props.host.openFunding?.(),
   told: toldFunding,
 });
-const money = funding.state;
+const money = computed(() => { const now = funding.state.value; return now && state.value?.aiOff ? { ...now, ai: { status: "off" as const } } : now; });
 const nameOf = (id: string) => state.value?.members.find((m) => m.id === id)?.name ?? "";
 const payer = computed(() => money.value?.funding?.payers[0] ?? null);
+/** 站方或這張卡現在不能用 AI：誰補積分、改上限都沒有用。 */
+const offNote = computed(() => {
+  const now = money.value;
+  return !now ? "" : !now.available || now.ai.status === "off" ? t("rooms.pay.off") : now.ai.status === "card_unavailable" ? t("rooms.pay.cardOff") : "";
+});
 const payNote = computed(() => {
   const now = money.value;
-  if (!now) return "";
-  if (!now.available || now.ai.status === "off") return t("rooms.pay.off");
-  if (now.ai.status === "card_unavailable") return t("rooms.pay.cardOff");
+  if (!now || offNote.value) return offNote.value;
   if (now.ai.status === "payer_short") return t("rooms.pay.paused");
   if (!payer.value) return t("rooms.pay.nobody");
   return payer.value.isSelf ? t("rooms.pay.byYou") : t("rooms.pay.by", { name: nameOf(payer.value.memberId) });
@@ -220,7 +224,7 @@ const offerHidden = ref(false);
 // 自己收起過，這間房就不再問他，之後從成員面板付；沒收起過的人，下一次暫停還是看得到
 watch(() => state.value?.funding?.roomId, () => { offerHidden.value = false; });
 /** 自己支付、但暫停了：積分不夠或上限不夠。收起只收這一次，換了上限還是不夠會再說；原因在「AI 積分」面板也看得到。 */
-const pause = computed(() => { const m = money.value?.mine; return payer.value?.isSelf && m?.status === "paused" && m.pauseReason ? `${m.pauseReason} ${m.paymentId}` : ""; });
+const pause = computed(() => { const m = money.value?.mine; return !offNote.value && payer.value?.isSelf && m?.status === "paused" && m.pauseReason ? `${m.pauseReason} ${m.paymentId}` : ""; });
 const pauseHidden = ref("");
 watch(pause, (now) => { if (!now) pauseHidden.value = ""; });
 /** 一次只出一條；房間要結束時都不出。 */
@@ -229,6 +233,8 @@ const payBar = computed(() => !state.value || closing.value !== null || paused.v
   : offer.value && !offerHidden.value ? "dropped" as const : null);
 // 開始、暫停和停止都會動到積分：右上角跟著更新
 watch(() => { const m = money.value?.mine; return m ? `${m.paymentId} ${m.status}` : ""; }, (now) => { if (now) void session.refreshWallet?.(); });
+// 正在改上限時不能用了：回到上一張
+watch(offNote, (now) => { if (now && view.value?.name === "pay" && view.value.limit !== undefined) void (stack.value.length > 1 ? back() : show([{ name: "payment" }])); });
 // 自己的支付停了，或這時已經有別人在付：開著的面板不留著
 watch([payer, canPay], ([now, can]) => {
   if (stack.value.some((v) => v.name === "payment" || (v.name === "pay" && v.limit !== undefined)) ? !now?.isSelf : view.value?.name === "pay" && !can) void closeAll();
@@ -249,6 +255,24 @@ function toldFunding(event: FundingEvent) {
   else if (reason === "stopped") toast.value = { message: t("rooms.pay.stopped") };
   else if (reason === "time_limit") toast.value = { message: t("rooms.pay.timeUp") };
   else if (reason === "other_room") toast.value = { message: t("rooms.pay.otherRoom") };
+}
+
+// ---- 本人提問：誰問誰付 ----
+const askedIn = ref(askedRooms());
+/** 問過的人看得到自己的明細；「AI 積分」那一列已經通到明細時不重複。 */
+const askedRoom = computed(() => { const id = state.value?.funding?.roomId; return id && askedIn.value.includes(id) && payStep.value?.name !== "spending" ? id : null; });
+/** 別人支付房間 AI 時剛說過「你不用付」，所以第一次提問由站上說清楚，不靠卡片。忙線、斷線、不能用由卡片說。 */
+function asked(notice: RoomAskNotice) {
+  const roomId = state.value?.funding?.roomId;
+  if (notice.kind === "ended") { void session.refreshWallet?.(); return; }
+  if (notice.kind === "refused") {
+    if (notice.reason === "credits") toast.value = { message: t("rooms.pay.creditsShort"), label: t("rooms.pay.topUp"), act: () => { toast.value = null; window.open(topUpUrl(), "_blank", "noopener"); } };
+    return;
+  }
+  if (!roomId || askedIn.value.includes(roomId)) return;
+  askedIn.value = [...askedIn.value, roomId];
+  rememberAsked(askedIn.value);
+  toast.value = { message: t("rooms.ask.mine") };
 }
 async function stopPaying() {
   const roomId = state.value?.funding?.roomId, paymentId = money.value?.mine?.paymentId;
@@ -338,8 +362,9 @@ const title = computed(() => {
           <div class="room-panel__rows">
             <RoomRow v-for="m in state.members" :key="m.id" person :title="display(m)" :avatar="m.avatarUrl" :note="memberNote(m)" :action="m.id !== state.info.self" @click="m.id !== state.info.self && push({ name: 'member', who: person(m) })" />
           </div>
-          <div v-if="payNote" class="room-panel__rows room-panel__host">
-            <RoomRow :title="$t('rooms.pay.method')" :note="payNote" :action="!!payStep" data-testid="room-payment" @click="payStep && push(payStep)" />
+          <div v-if="payNote || askedRoom" class="room-panel__rows room-panel__host">
+            <RoomRow v-if="payNote" :title="$t('rooms.pay.method')" :note="payNote" :action="!!payStep" data-testid="room-payment" @click="payStep && push(payStep)" />
+            <RoomRow v-if="askedRoom" action :title="$t('rooms.spending.title')" data-testid="room-asked" @click="push({ name: 'spending', roomId: askedRoom })" />
           </div>
           <button v-if="closing === null" type="button" class="btn btn--lg" data-testid="room-invite" @click="push({ name: 'invite' })">{{ $t("rooms.invite.title") }}</button>
           <div v-if="isHost" class="room-panel__rows room-panel__host">
@@ -394,9 +419,9 @@ const title = computed(() => {
         <!-- 改完上限回到上一張，看得到新的上限 -->
         <RoomPay
           v-else-if="view.name === 'pay'" :key="view.roomId" v-model:title="payTitle" :room-id="view.roomId" :limit="view.limit" :about-href="aboutUrl"
-          @close="back" @done="(now) => { stack[stack.length - 2]?.name === 'payment' ? back() : closeAll(); funding.apply(now); }" @gone="closeAll(); funding.refresh()"
+          @close="back" @done="(now) => { stack[stack.length - 2]?.name === 'payment' ? back() : closeAll(); funding.apply(now); }" @gone="(off) => { closeAll(); if (off) toast = { message: $t('rooms.pay.off') }; funding.refresh(); }"
         />
-        <RoomPayment v-else-if="view.name === 'payment' && money?.mine" :mine="money.mine" :busy="busy" @stop="stopPaying" @limit="setLimit(stack)" :about-href="aboutUrl" />
+        <RoomPayment v-else-if="view.name === 'payment' && money?.mine" :mine="money.mine" :busy="busy" :off="offNote" @stop="stopPaying" @limit="setLimit(stack)" :about-href="aboutUrl" />
         <RoomSpending v-else-if="view.name === 'spending'" :key="view.roomId" :room-id="view.roomId" :total="view.total" />
 
         <RoomReport

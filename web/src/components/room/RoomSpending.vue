@@ -6,7 +6,7 @@ import { monthDayTime, whole } from "@/lib/format";
 import { fetchFundingSpending, fundingCode, type FundingSpending } from "@/lib/room-funding";
 import { useSession } from "@/lib/session";
 
-const props = defineProps<{ roomId: string; total: number }>();
+const props = defineProps<{ roomId: string; /** 還不知道就不給，讀到才寫。 */ total?: number }>();
 const sum = ref(props.total);
 const session = useSession();
 const items = ref<FundingSpending["items"]>([]);
@@ -34,7 +34,7 @@ onMounted(load);
 </script>
 
 <template>
-  <dl class="room-sum" data-testid="spending-sum">
+  <dl v-if="sum !== undefined" class="room-sum" data-testid="spending-sum">
     <div><dt>{{ $t("rooms.spending.total") }}</dt><dd>{{ $t("rooms.pay.credits", { n: whole(sum) }) }}</dd></div>
   </dl>
   <p v-if="later" class="muted">{{ $t("rooms.spending.later") }}</p>
