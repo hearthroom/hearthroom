@@ -1,9 +1,10 @@
 /** 房間服務與計費伺服器之間：簽章、補送、對不上時怎麼辦、房間結束後怎麼收尾。 */
-import { env, evictDurableObject, runDurableObjectAlarm, runInDurableObject } from "cloudflare:test";
+import { env, evictDurableObject, runDurableObjectAlarm, runInDurableObject, SELF } from "cloudflare:test";
 import { describe, expect, it, vi } from "vitest";
 import { checkBody, signBody } from "../../shared/harbor-signature";
+import roomsWorker from "../src/index";
 import type { Env } from "../src/room";
-import { notify, type Sent } from "./billing-fake";
+import { notify, secrets, type Sent } from "./billing-fake";
 import { harness, stubOf, wait } from "./harness";
 import { outside } from "./worker";
 
@@ -444,5 +445,247 @@ describe("站方的開關", () => {
     expect(await run).toBe("NOT_ALLOWED");
     await rooms.settle();
     expect(paths(billing.sent)).toEqual([]);
+  });
+});
+
+describe("停止回覆補送", () => {
+  it("送不到計費時（503 或網路失敗）以同一 callId 補送一次；第一次已停掉但回應遺失時補送不會重複生效也不影響別次呼叫", async () => {
+    const finish = new Map<string, () => void>();
+    const { rooms, people: [a], billing } = await table(["A"], ({ step, instance, signal }) => new Promise((resolve) => {
+      const k = `${step}:${instance}`;
+      signal.addEventListener("abort", () => resolve({ text: "" }));
+      finish.set(k, () => resolve({ text: `done ${k}` }));
+    }));
+    // 1. 第一次 stop 回 503，補送一次成功停掉
+    const stop1 = new AbortController();
+    const run1 = a.sdk.room.ai.run("seat", {}, { step: "1", instance: "p1", signal: stop1.signal });
+    await rooms.settle();
+    let failed503 = false;
+    billing.rig.reply = ({ path }) => (path === "stop" && !failed503 ? (failed503 = true, down()) : null);
+    stop1.abort();
+    await rooms.settle();
+    expect(await run1).toMatchObject({ status: "stopped" });
+    const stops1 = billing.sent.filter((s) => s.path === "stop");
+    expect(stops1).toHaveLength(2);
+    expect(stops1[0].body.callId).toBe(stops1[1].body.callId);
+
+    // 2. 同時開兩筆呼叫（p2、p3），停止 p2 時第一次網路失敗（模擬已送達計費但回應掉了），補送同一 callId 成功且不影響 p3
+    const stop2 = new AbortController();
+    const run2 = a.sdk.room.ai.run("seat", {}, { step: "2", instance: "p2", signal: stop2.signal });
+    const run3 = a.sdk.room.ai.run("seat", {}, { step: "2", instance: "p3" });
+    await rooms.settle();
+    let droppedOnce = false;
+    let firstStoppedOnServer = 0;
+    billing.rig.reply = async ({ path, body }) => {
+      if (path !== "stop" || droppedOnce) return null;
+      droppedOnce = true;
+      // 模擬請求其實已送達並中止，再把回應丟掉
+      const pass = billing.rig.reply;
+      billing.rig.reply = null;
+      try {
+        const raw = JSON.stringify(body);
+        const res = await outside.billing!("https://billing.test/open/v1/hosting/rooms/stop", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Harbor-Signature": await signBody(secrets.BILLING_SECRET, raw, Date.now()) },
+          body: raw,
+        });
+        if (res.status === 200) firstStoppedOnServer += 1;
+      } finally {
+        billing.rig.reply = pass;
+      }
+      throw new TypeError("offline");
+    };
+    const beforeStops = billing.sent.filter((s) => s.path === "stop").length;
+    stop2.abort();
+    await rooms.settle();
+    expect(await run2).toMatchObject({ status: "stopped" });
+    expect(firstStoppedOnServer).toBe(1);
+    const stops2 = billing.sent.filter((s) => s.path === "stop").slice(beforeStops);
+    // 外層兩次（第一次丟錯、第二次補送成功），另加模擬內層送達一次
+    expect(stops2.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(stops2.map((s) => s.body.callId)).size).toBe(1);
+    // p3 還在跑，沒有被連帶停掉，之後正常寫完
+    expect(a.sdk.room.ai.running().map((r) => r.instance)).toEqual(["p3"]);
+    finish.get("2:p3")?.();
+    await rooms.settle();
+    expect(await run3).toMatchObject({ status: "complete", text: "done 2:p3" });
+    expect(billing.problems).toEqual([]);
+  });
+
+  it("連兩次 503 只補送一次並記 stop_failed；404 不補送；補送前換了主控不帶新任期再送", async () => {
+    const finishAll: Array<() => void> = [];
+    const { rooms, people: [a, b], code, billing } = await table(["A", "B"], ({ signal }) => new Promise((resolve) => {
+      signal.addEventListener("abort", () => resolve({ text: "" }));
+      finishAll.push(() => resolve({ text: "ok" }));
+    }));
+    const points: unknown[] = [];
+    await runInDurableObject(stubOf(code), (o) => {
+      (o as unknown as { env: Env }).env = {
+        ...(env as unknown as Env),
+        ROOM_EVENTS: { writeDataPoint: (p: { blobs: unknown[] }) => { points.push(p.blobs); } } as never,
+      };
+    });
+
+    // 1. 持續 503：最多送兩次，只記一次 stop_failed
+    const stop1 = new AbortController();
+    void a.sdk.room.ai.run("seat", {}, { step: "1", instance: "p1", signal: stop1.signal }).catch(() => {});
+    await rooms.settle();
+    billing.rig.reply = ({ path }) => (path === "stop" ? down() : null);
+    stop1.abort();
+    await rooms.settle();
+    expect(billing.sent.filter((s) => s.path === "stop")).toHaveLength(2);
+    expect(points.filter((p) => JSON.stringify(p) === JSON.stringify(["ai", "stop_failed"]))).toHaveLength(1);
+
+    // 2. 404 不補送
+    const before404 = billing.sent.filter((s) => s.path === "stop").length;
+    const stop2 = new AbortController();
+    void a.sdk.room.ai.run("seat", {}, { step: "2", instance: "p2", signal: stop2.signal }).catch(() => {});
+    await rooms.settle();
+    billing.rig.reply = ({ path }) => (path === "stop" ? Response.json({ error: "room_call_not_found" }, { status: 404 }) : null);
+    stop2.abort();
+    await rooms.settle();
+    expect(billing.sent.filter((s) => s.path === "stop").slice(before404)).toHaveLength(1);
+
+    // 3. 第一次 503 在途換了主控：不得帶新任期補送
+    const beforePass = billing.sent.filter((s) => s.path === "stop").length;
+    const stop3 = new AbortController();
+    const run3 = a.sdk.room.ai.run("seat", {}, { step: "3", instance: "p3", signal: stop3.signal }).catch((e: { code: string }) => e.code);
+    await rooms.settle();
+    let release503!: () => void;
+    const held = new Promise<void>((resolve) => { release503 = resolve; });
+    billing.rig.reply = ({ path }) => (path === "stop" ? held.then(() => down()) : null);
+    stop3.abort();
+    for (let i = 0; i < 400 && billing.sent.filter((s) => s.path === "stop").length === beforePass; i += 1) await wait(5);
+    await a.sdk.room.lead.pass(b.sdk.room.info()!.self);
+    release503();
+    expect(await run3).toBe("NOT_ALLOWED");
+    await rooms.settle();
+    expect(billing.sent.filter((s) => s.path === "stop").slice(beforePass)).toHaveLength(1);
+    expect(b.sdk.room.ai.running().some((r) => r.instance === "p3")).toBe(true);
+    billing.rig.reply = null;
+    for (const done of finishAll) done();
+    await rooms.settle();
+  });
+});
+
+describe("計費回報大小限制", () => {
+  const MAX = 2 * 1024 * 1024;
+  const chunked = (chunkSize: number, totalChunks: number) => {
+    let pulled = 0;
+    let canceled = false;
+    const chunk = new Uint8Array(chunkSize).fill(0x61);
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (pulled >= totalChunks) { controller.close(); return; }
+        pulled += 1;
+        controller.enqueue(chunk);
+      },
+      cancel() { canceled = true; },
+    }, { highWaterMark: 0 });
+    return { stream, stats: () => ({ pulled, canceled }) };
+  };
+
+  it("邊讀邊限制大小：無 Content-Length 串流、偽造小 Content-Length、超大 Content-Length 超過 2 MB 一律 413、提早中止、記 billing/too_large、不叫醒房間；剛好 2 MB 不回 413", async () => {
+    const points: Array<{ indexes?: string[]; blobs?: unknown[]; doubles?: number[] }> = [];
+    let roomWoken = 0;
+    const mockEnv: Env = {
+      ...(env as unknown as Env),
+      ROOMS: {
+        idFromName: () => { roomWoken += 1; throw new Error("should not wake room"); },
+        idFromString: () => { roomWoken += 1; throw new Error("should not wake room"); },
+        get: () => { roomWoken += 1; throw new Error("should not wake room"); },
+      } as unknown as Env["ROOMS"],
+      ROOM_EVENTS: { writeDataPoint: (p: { indexes?: string[]; blobs?: unknown[]; doubles?: number[] }) => { points.push(p); } } as unknown as Env["ROOM_EVENTS"],
+    };
+
+    // 1. 無 Content-Length 串流（總計 20 × 256 KB = 5 MB）：超過 2 MB 立刻 413 並提早停止讀取
+    const noLen = chunked(256 * 1024, 20);
+    const res1 = await roomsWorker.fetch(new Request("https://rooms.test/billing", { method: "POST", body: noLen.stream, duplex: "half" } as RequestInit) as never, mockEnv);
+    expect(res1.status).toBe(413);
+    expect(noLen.stats().pulled).toBeLessThan(20);
+    expect(noLen.stats().canceled).toBe(true);
+
+    // 2. 偽造小 Content-Length 但實際串流超過 2 MB：同樣邊讀邊擋 413
+    const spoofed = chunked(256 * 1024, 20);
+    const res2 = await roomsWorker.fetch(new Request("https://rooms.test/billing", { method: "POST", headers: { "Content-Length": "100" }, body: spoofed.stream, duplex: "half" } as RequestInit) as never, mockEnv);
+    expect(res2.status).toBe(413);
+    expect(spoofed.stats().pulled).toBeLessThan(20);
+    expect(spoofed.stats().canceled).toBe(true);
+
+    // 3. 超大 Content-Length：直接 413、不拉串流且照樣記數
+    const declaredBig = chunked(1024, 4);
+    const res3 = await roomsWorker.fetch(new Request("https://rooms.test/billing", { method: "POST", headers: { "Content-Length": String(MAX + 1) }, body: declaredBig.stream, duplex: "half" } as RequestInit) as never, mockEnv);
+    expect(res3.status).toBe(413);
+    expect(declaredBig.stats().pulled).toBe(0);
+
+    // 4. 三次都記錄 billing/too_large，且完全未叫醒任何房間 DO
+    expect(points).toEqual([
+      { indexes: ["billing"], blobs: ["billing", "too_large"], doubles: [1] },
+      { indexes: ["billing"], blobs: ["billing", "too_large"], doubles: [1] },
+      { indexes: ["billing"], blobs: ["billing", "too_large"], doubles: [1] },
+    ]);
+    expect(roomWoken).toBe(0);
+
+    // 5. 剛好 2 MB 邊界：不回 413（進到簽章驗證回 401）
+    const exact = chunked(256 * 1024, 8);
+    const resExact = await roomsWorker.fetch(new Request("https://rooms.test/billing", { method: "POST", body: exact.stream, duplex: "half" } as RequestInit) as never, mockEnv);
+    expect(resExact.status).toBe(401);
+    expect(points).toHaveLength(3);
+
+    // 6. 經真實 Worker 入口（SELF.fetch）送無 Content-Length 超大串流也回 413
+    const liveOver = chunked(256 * 1024, 12);
+    const liveRes = await SELF.fetch("https://rooms.test/billing", { method: "POST", body: liveOver.stream, duplex: "half" } as RequestInit);
+    expect(liveRes.status).toBe(413);
+  });
+});
+
+describe("旁觀者送重來", () => {
+  const fail = async (p: Promise<unknown>) => p.then(() => "ok", (e: { code?: string; data?: unknown }) => (e.data ? [e.code, e.data] : e.code));
+
+  it("非支付旁觀者點擊送重來只能用完 2 次免確認重來，第 3 次擋 LIMIT_REACHED (retries)", async () => {
+    const rooms = harness(false, said);
+    const a = rooms.person("A"), s = rooms.person("S");
+    const { code } = await a.sdk.room.create({ capacity: 2, spectators: 2 });
+    await s.sdk.room.join({ code, spectator: true });
+    await rooms.settle();
+    expect(s.sdk.room.members().find((m) => m.id === s.sdk.room.info()!.self)?.spectator).toBe(true);
+    rooms.ai.setPayer(code, a);
+    await rooms.settle();
+
+    await a.sdk.room.ai.run("dm", {}, { step: "1" });
+    const redo = { context: "dm", step: "1" };
+    for (let i = 0; i < 2; i += 1) {
+      const { seq } = await s.tap(() => s.sdk.room.send({ redo }));
+      await rooms.settle();
+      expect(await a.sdk.room.ai.run("dm", {}, { step: "1", retry: seq! })).toMatchObject({ status: "complete", reused: false });
+    }
+    const { seq: third } = await s.tap(() => s.sdk.room.send({ redo }));
+    await rooms.settle();
+    expect(await fail(a.sdk.room.ai.run("dm", {}, { step: "1", retry: third! }))).toEqual(["LIMIT_REACHED", { reason: "retries" }]);
+    expect(rooms.ai.calls).toHaveLength(3);
+    expect(rooms.billing!.problems).toEqual([]);
+  });
+
+  it("本人就是支付人的旁觀者：未點擊送重來回 UNAUTHORIZED；點擊送重來算本人確認，不受 2 次限制", async () => {
+    const rooms = harness(false, said);
+    const a = rooms.person("A"), s = rooms.person("S");
+    const { code } = await a.sdk.room.create({ capacity: 2, spectators: 2 });
+    await s.sdk.room.join({ code, spectator: true });
+    await rooms.settle();
+    expect(s.sdk.room.members().find((m) => m.id === s.sdk.room.info()!.self)?.spectator).toBe(true);
+    rooms.ai.setPayer(code, s);
+    await rooms.settle();
+
+    await a.sdk.room.ai.run("dm", {}, { step: "1" });
+    const redo = { context: "dm", step: "1" };
+    expect(await fail(s.sdk.room.send({ redo }))).toBe("UNAUTHORIZED");
+    for (let i = 0; i < 4; i += 1) {
+      const { seq } = await s.tap(() => s.sdk.room.send({ redo }));
+      await rooms.settle();
+      expect(await a.sdk.room.ai.run("dm", {}, { step: "1", retry: seq! })).toMatchObject({ status: "complete", reused: false });
+      expect(await a.sdk.room.ai.run("dm", {}, { step: "1", retry: seq! })).toMatchObject({ status: "complete", reused: true });
+    }
+    expect(rooms.ai.calls.map((c) => c.by)).toEqual(["A", "S", "S", "S", "S"]);
+    expect(rooms.billing!.problems).toEqual([]);
   });
 });

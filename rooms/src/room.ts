@@ -474,7 +474,13 @@ export class Room extends DurableObject<Env> {
     this.paid(payOf(reply.body));
   }
   private async stopAi(order: Extract<RoomAiOrder, { act: "stop" }>): Promise<void> {
-    const reply = await this.withRoster("stop", order, (roster) => ({ ...roster, callId: order.callId }));
+    const send = () => this.withRoster("stop", order, (roster) => ({ ...roster, callId: order.callId }));
+    let reply = await send();
+    // 停止以 callId 去重，連不上或計費暫時出錯時補送一次
+    if (reply && (reply.status === 0 || reply.status >= 500)) {
+      await this.wake();
+      reply = await send();
+    }
     if (!reply) return;
     this.mark("ai", reply.status === 200 ? "stop" : "stop_failed");
     if (reply.status === 200) await this.funded(reply.body);
