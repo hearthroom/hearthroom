@@ -6,7 +6,7 @@ import { SIGNATURE, signBody } from "../shared/harbor-signature";
 import { everyoneHas, gateMode, ROOM_AI_GATE_TTL_MS } from "./feature-gates";
 import { bumpOp } from "./ops-metrics";
 import type { RoomStub } from "./room-entry";
-import { readActiveRoomCardVersion, roomDeclaresAi } from "./room-version";
+import { readActiveRoomCardVersion, roomAiOpening, roomDeclaresAi } from "./room-version";
 import type { Env } from "./types";
 
 const OPEN_MS = 5_000;
@@ -31,16 +31,32 @@ export async function openRoomAi(env: Env, roomId: string, room: Pick<RoomStub, 
     }
     const row = await readActiveRoomCardVersion(env.DB, roomId);
     if (!row) return false;
-    if (!(declared ?? await roomDeclaresAi(env, row))) { outcome = "denied"; return false; }
-    // 目前只開過審、有上架紀錄的版本（契約 6.3）。不公開與作者自己測試的卡等 6.4 版定欄位，改這裡
-    const listed = await env.DB.prepare("SELECT work_id FROM hosting_versions WHERE card_id = ? AND provider = ? AND hosted_revision_id = ? ORDER BY created_at DESC LIMIT 1")
-      .bind(row.card_id, row.provider, row.pinned_role_id).first<{ work_id: string }>();
-    if (!listed) { outcome = "denied"; return false; }
+    let version: { versionId: string; workId?: string; expectedRevisionHash?: string };
+    if (row.pinned_role_id === row.source_role_id) {
+      // 原卡可原地改稿。首次與補開都用建房快照，缺雜湊不能讓計費端改鎖現在的內容。
+      const saved = await roomAiOpening(env, row);
+      if (!(declared ?? saved.roomSupported ?? saved.hostPay) || !saved.expectedRevisionHash) {
+        outcome = "denied";
+        return false;
+      }
+      version = {
+        versionId: saved.versionId,
+        ...(saved.workId ? { workId: saved.workId } : {}),
+        expectedRevisionHash: saved.expectedRevisionHash,
+      };
+    } else {
+      // 核准版沿用既有上架紀錄，不回退到原卡。
+      if (!(declared ?? await roomDeclaresAi(env, row))) { outcome = "denied"; return false; }
+      const listed = await env.DB.prepare("SELECT work_id FROM hosting_versions WHERE card_id = ? AND provider = ? AND hosted_revision_id = ? ORDER BY created_at DESC LIMIT 1")
+        .bind(row.card_id, row.provider, row.pinned_role_id).first<{ work_id: string }>();
+      if (!listed) { outcome = "denied"; return false; }
+      version = { workId: listed.work_id, versionId: row.pinned_role_id };
+    }
     // 名單最後才拿：拿的時候版次就往前走了
     const asked = await room.aiRoster();
     if (!asked) { outcome = "denied"; return false; }
     const raw = JSON.stringify({
-      action: "open", ...asked.roster, workId: listed.work_id, versionId: row.pinned_role_id, language, host: asked.host, extensions: JSON.parse(row.extensions_json),
+      action: "open", ...asked.roster, ...version, language, host: asked.host, extensions: JSON.parse(row.extensions_json),
       ...(asked.keepDays && asked.keepDays > 0 ? { keepDays: asked.keepDays } : {}),
     });
     const response = await fetch(`${base.replace(/\/$/, "")}/open`, { method: "POST", headers: { "Content-Type": "application/json", [SIGNATURE]: await signBody(secret, raw, Date.now()) }, body: raw, signal: AbortSignal.timeout(OPEN_MS) });

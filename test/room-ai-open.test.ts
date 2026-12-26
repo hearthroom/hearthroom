@@ -39,6 +39,51 @@ it("過審的卡：送鎖住的那一版、房主、擴充與名單，簽主站�
   expect(steps).toEqual(["roster", "opened needs_payer"]);
 });
 
+const originalRole = async (access: number) => {
+  await env.DB.prepare("UPDATE room_card_versions SET pinned_role_id = source_role_id, is_unlisted = ? WHERE room_id = ?").bind(access, ROOM).run();
+};
+
+const saved = (workId: string | null, revisionHash: unknown, supported = true) => ({
+  get: async () => ({ json: async () => ({
+    schema: 2, workId, sourceRoleId: "src", pinnedRoleId: "src", authorAsset: {},
+    roleDetail: { revisionHash, roomSupported: supported },
+  }) }),
+}) as never;
+
+it.each([1, 2, 0])("連結卡、作者測試房及舊公開原卡（模式 %i）用建房快照，不讀作者後來修改的版本", async (mode) => {
+  await originalRole(mode);
+  const options = configured({ ROOM_SNAPSHOTS: saved("frozen-work", "hash-v1") });
+  for (const declared of [true, undefined]) {
+    expect(await openRoomAi(options, ROOM, room, "en", declared)).toBe(true);
+  }
+  expect(sent).toHaveLength(2);
+  for (const req of sent) {
+    expect(JSON.parse(req.raw)).toEqual({ action: "open", ...roster, workId: "frozen-work", versionId: "src", expectedRevisionHash: "hash-v1", language: "en", host: 51001, extensions: [extension] });
+    expect(await checkBody("site-key", req.signature, req.raw, Date.now())).toBe(true);
+  }
+});
+
+it("舊卡無作品編號照送原卡與快照雜湊，計費拒絕不得啟用或降級重試", async () => {
+  await originalRole(1);
+  reply = () => Response.json({ error: "room_report_conflict" }, { status: 409 });
+  expect(await openRoomAi(configured({ ROOM_SNAPSHOTS: saved(null, "h1") }), ROOM, room, "en", true)).toBe(false);
+  expect(sent).toHaveLength(1);
+  expect(JSON.parse(sent[0].raw)).toEqual({ action: "open", ...roster, versionId: "src", expectedRevisionHash: "h1", language: "en", host: 51001, extensions: [extension] });
+  expect(steps).toEqual(["roster"]);
+});
+
+it("原卡沒有快照雜湊、未宣告或原房主不在測試組時不送開局", async () => {
+  await originalRole(2);
+  for (const hash of [null, "", "   ", 1]) {
+    expect(await openRoomAi(configured({ ROOM_SNAPSHOTS: saved("w", hash) }), ROOM, room, "en", true)).toBe(false);
+  }
+  expect(await openRoomAi(configured({ ROOM_SNAPSHOTS: saved("w", "h", false) }), ROOM, room, "en")).toBe(false);
+  const outsider = await makeMember(5503);
+  await roomAiGate("group", 5501);
+  expect(await openRoomAi(configured({ ROOM_SNAPSHOTS: saved("w", "h") }), ROOM, roomWithHost(outsider), "en", true)).toBe(false);
+  expect([sent, steps]).toEqual([[], ["hostKey"]]);
+});
+
 it("沒設定、沒宣告、還不支援的版本：都不叫計費伺服器，也不動名單的版次", async () => {
   expect(await openRoomAi(configured(), ROOM, room, "en", true)).toBe(false);
   await listed();

@@ -1018,6 +1018,44 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect(await closedRes.json()).toMatchObject({ error: "room_extension_safety_disabled" });
   }, T);
 
+  it("有連結的未送審卡：非作者可以開房與加入，預覽名單及下架限制仍生效", async () => {
+    const { card, sourceRoleId, workId, state } = await seedManagedCard({ access: "unlisted" });
+    state.details.set(sourceRoleId, { ...state.details.get(sourceRoleId), revisionHash: "saved-v1" });
+    installProviderMock(sourceRoleId, workId, state);
+    const entered = new Set<string>();
+    const room = {
+      membership: async () => null,
+      preview: async () => ({ host: { name: "Alice" }, people: [], capacity: 6, full: false }),
+      enter: async (_code: string, _version: string, person: { accountKey: string }) => {
+        entered.add(person.accountKey);
+        return { ok: true, ticket: "t", page: 1 };
+      },
+    };
+    const e = makeEnv({ ROOMS_ORIGIN: "wss://rooms.test", ROOMS: {
+      idFromName: (code: string) => "id_of_" + code, get: () => room,
+    } as never });
+    const post = (token: string, path = "") => callWorker("/v1/rooms" + path, {
+      env: e, method: "POST", token, body: JSON.stringify(path ? {} : { card: String(card.id), options: {} }),
+    });
+    await roomsGate("group");
+    await env.DB.prepare("INSERT INTO test_group_members VALUES ('rooms-preview', ?, 0), ('rooms-preview', ?, 0)").bind(aliceId, bobId).run();
+    expect((await post("carol")).status).toBe(404);
+    const opened = await post("alice");
+    expect(opened.status).toBe(200);
+    const { code } = await opened.json() as { code: string };
+    const enter = "/" + code + "/enter";
+    expect((await post("carol", enter)).status).toBe(404);
+    expect((await post("bob", enter)).status).toBe(200);
+    expect(entered).toEqual(new Set([aliceId, bobId]));
+    state.details.set(sourceRoleId, { revisionHash: "edited-v2" });
+    const row = (await readActiveRoomCardVersion(env.DB, "id_of_" + code))!;
+    expect(await roomAiOpening(e, row)).toMatchObject({ workId, versionId: sourceRoleId, expectedRevisionHash: "saved-v1" });
+    await roomsGate("on");
+    expect((await post("carol", enter)).status).toBe(200);
+    await env.DB.prepare("UPDATE cards SET provider_public_blocked = 1 WHERE id = ?").bind(card.id).run();
+    for (const who of ["alice", "author"]) expect((await post(who)).status).toBe(403);
+  });
+
   it("snapshots unlisted cards so latecomers & reloads keep the original version even after in-place edits", async () => {
     const { card, sourceRoleId, workId, state } = await seedManagedCard({ access: "unlisted" });
     installProviderMock(sourceRoleId, workId, state);
