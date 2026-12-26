@@ -42,7 +42,7 @@ function earn(coins) {
 earn(10)
 ```
 
-Each save waits for the one before it, because the result of two overlapping saves of the same key [is not guaranteed](#sdk.save.set). Each change makes a new object, because `sdk.save` keeps the object it was given: changing that object would change the stored value before the save. Spreading over `START` gives older saves a value for every field you add later.
+Each save waits for the one before it, because which value the platform keeps after two overlapping saves of the same key [is not guaranteed](#sdk.save.set). Each change makes a new object, because `sdk.save` keeps the object it was given: changing that object would change the stored value before the save. Spreading over `START` gives older saves a value for every field you add later.
 
 ## Save often without reaching the limit {#save-often}
 
@@ -137,7 +137,7 @@ Before the player sends the first message, the conversation may not exist yet an
 
 - **Changing the object you got from `get` and not saving it.** `get` returns the stored object itself, so the change looks right until the next visit. Call `set` after every change.
 - **Saving in a `dispose` handler.** The page is already closing, and the save is lost. Use `back` and `visibilitychange`.
-- **Ignoring a rejected `set`.** `get` goes back to the old value when a save fails. Catch the error and try again later.
+- **Ignoring a rejected `set`.** `get` goes back to the last value that was stored when a save fails; after `NETWORK`, `get` switches to the new value if a later check finds that it was stored. Catch the error and try again later when needed.
 - **Treating a thrown `get` as an empty save.** If saves could not be loaded, starting over and saving would be wrong. The platform refuses those writes too, so tell the player that progress will not be kept.
 - **Expecting a guest's progress to stay.** For a player who is not signed in, saves start empty and `set` succeeds, but nothing is kept after the page closes. `sdk` has no call that tells whether the player is signed in.
 - **Playing on two devices at the same time.** Saves are read once, when the page opens. A change made on another device appears after a reload, and when both devices save the same key, the later save replaces the earlier one.
@@ -226,9 +226,9 @@ The call is asynchronous. It does the following in order:
 2. It changes the page's copy. From this moment `sdk.save.get(key)` returns `value`.
 3. It sends the value to the platform and waits for the answer.
 
-If the platform refuses the value or no answer arrives, the Promise rejects and `get(key)` returns the value from before the call.
+If the platform refuses the value or no answer arrives, the Promise rejects and `get(key)` returns the last value that was stored. When no answer arrives, the page checks in the background; if it finds that the value was stored, `get(key)` switches to that value.
 
-Calls for different keys do not affect each other. The result of a second call for the same key before the first has finished is not guaranteed; see Notes.
+Calls for different keys do not affect each other. When a second call for the same key starts before the first has finished, which value the platform keeps is not guaranteed; on the page, `get(key)` settles to the last value that was stored; see Notes.
 
 #### Parameters
 
@@ -248,7 +248,7 @@ A Promise that fulfils with no value once the platform has saved the value.
 - `INVALID_ARGS`: `key` is new and the card already has 10 keys.
 - `INVALID_ARGS`: All values together would be larger than 1 MiB.
 - `INVALID_ARGS`: The platform has reached one of these limits although this page has not, because another device saved more.
-- `NETWORK`: The request failed or its answer did not arrive. It is not known whether the value was saved. The card can save it again.
+- `NETWORK`: The request failed or its answer did not arrive. It is not known whether the value was saved. The card can save it again. If a later check finds that it was stored, `get` switches to that value.
 - `RATE_LIMITED`: The page has already started 60 saves in the last 60 seconds. Nothing was sent.
 - `RATE_LIMITED`: The platform refused the save because this player saves too often, counted over all cards and devices.
 
@@ -268,7 +268,7 @@ Call `sdk.save.keys()`. If it throws `HOST_DENIED`, this page cannot use saves.
 #### Notes
 
 - Code must not depend on `error.message`; its text is not guaranteed. To avoid `INVALID_ARGS`, check the number of keys and the size of the value with `sdk.save.keys()` and `sdk.save.limits()` before saving.
-- The card must wait for one call before it saves the same key again. Otherwise it is not guaranteed which value the platform keeps, and if the first call fails, `get` returns the value from before the first call even when the second one was saved.
+- The card must wait for one call before it saves the same key again. Otherwise it is not guaranteed which value the platform keeps; even if some calls fail, `get` on this page settles to the last value that was stored.
 - For a player who is not signed in, the Promise fulfils and `get` returns the value, but the value is gone when the page closes.
 - When two devices save the same key, the save that reaches the platform last replaces the other. Neither page is told.
 - `get` returns the object that was passed until the page is reloaded. After a reload it returns what JSON kept: a `Date` has become a string, a property whose value is `undefined` is gone, and `undefined` itself has become `null`.
@@ -311,7 +311,7 @@ sdk.save.remove(key: string): Promise<void>
 
 Deletes `key` and its value for this player and this card. Deleting a key that holds nothing succeeds.
 
-The call is asynchronous. `sdk.save.get(key)` returns the old value until the Promise fulfils, and `undefined` after that. If the call fails, nothing changes on the page.
+The call is asynchronous. `sdk.save.get(key)` returns the old value until the Promise fulfils, and `undefined` after that unless a newer `set` ran in between. If the call fails, `get(key)` falls back to the last value that was stored.
 
 #### Parameters
 
@@ -326,7 +326,7 @@ A Promise that fulfils with no value once the platform has deleted the key.
 - `HOST_DENIED`: The page could not load the saves, or it does not offer saves.
 - `INVALID_ARGS`: `key` is not a string.
 - `INVALID_ARGS`: `key` contains another character or is not 1 to 64 characters long.
-- `NETWORK`: The request failed or its answer did not arrive. It is not known whether the key was deleted. The card can delete it again.
+- `NETWORK`: The request failed or its answer did not arrive. It is not known whether the key was deleted. The card can delete it again. If a later check finds that it was deleted, `get` switches to `undefined`.
 
 #### Versions
 
@@ -336,7 +336,7 @@ Call `sdk.save.keys()`. If it throws `HOST_DENIED`, this page cannot use saves.
 
 #### Notes
 
-- The card must not save the same key before the Promise settles. When the deletion finishes, `get(key)` returns `undefined` even when a newer value was saved in between.
+- The card must not save the same key before the Promise settles, because which outcome the platform keeps is not guaranteed. When the deletion finishes, if a newer `set` was called in between, `get(key)` on this page still returns the newer value.
 - Deleting does not count towards the rate limit of `sdk.save.set`.
 
 #### Examples
