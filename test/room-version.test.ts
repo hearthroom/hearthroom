@@ -595,7 +595,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
     state.approvedRoleId = v2RoleId;
     state.approvedSet.add(v2RoleId);
     state.epoch = 2;
-    state.details.set(v2RoleId, { characterRoleId: v2RoleId, roleName: "Wolf v2", roleWelcome: "Welcome to v2" });
+    state.details.set(v2RoleId, { characterRoleId: v2RoleId, roleName: "Wolf v2", roleWelcome: "Welcome to v2", roomFunding: { modes: ["personal"] } });
     state.baseAssets.set(v2RoleId, {
       rules: [{ id: "r2", name: "v2-rule", find: "x", replace: "y", enabled: true }],
       mountTrigger: "v2-script",
@@ -1032,7 +1032,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect(r1.versionToken.startsWith("snap:")).toBe(true);
     expect(r1.versionToken.length).toBeLessThanOrEqual(64);
 
-    state.details.set(sourceRoleId, { characterRoleId: sourceRoleId, roleName: "Wolf Unlisted v2" });
+    state.details.set(sourceRoleId, { characterRoleId: sourceRoleId, roleName: "Wolf Unlisted v2", roomFunding: { modes: ["host"] } });
     state.baseAssets.set(sourceRoleId, {
       rules: [],
       mountTrigger: "unlisted-v2-script",
@@ -1354,7 +1354,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
     state.approvedRoleId = v2RoleId;
     state.approvedSet.add(v2RoleId);
     state.epoch = 2;
-    state.details.set(v2RoleId, { characterRoleId: v2RoleId, roleName: "Wolf v2" });
+    state.details.set(v2RoleId, { characterRoleId: v2RoleId, roleName: "Wolf v2", roomFunding: { modes: ["host"] } });
     state.baseAssets.set(v2RoleId, { rules: [], mountTrigger: "v2-script", pageMode: "sandbox", workshopHash: "" });
     await env.DB.batch([
       env.DB.prepare("UPDATE managed_work_access SET approved_role_id = ?, epoch = 2 WHERE work_id = ?").bind(v2RoleId, workId),
@@ -1958,9 +1958,11 @@ describe("multiplayer room card version & host extension snapshot", () => {
       ["SELECT room_id, snapshot_hash FROM room_card_versions WHERE ended_at IS NULL AND expires_at <= ? LIMIT 100", [1]],
       ["SELECT snapshot_hash FROM room_card_snapshots WHERE last_referenced_at <= ? ORDER BY last_referenced_at LIMIT 50", [1]],
       ["SELECT snapshot_hash, r2_key FROM room_card_snapshots WHERE snapshot_hash = ?", ["abc"]],
+      ["SELECT r2_key FROM room_card_snapshots WHERE snapshot_hash = ?", ["abc"]],
       ["SELECT room_id FROM room_card_versions WHERE provider = ?1 AND source_role_id = ?2 AND ended_at IS NULL AND expires_at > ?3 LIMIT ?4", ["arkolink", "src-1", 1, 200]],
       ["SELECT allow_new FROM workshop_policies WHERE card_id = ? LIMIT 1", [1]],
-      ["SELECT id, name, rating, moderation_state, approved_release_id FROM workshops WHERE id IN (?1, ?2)", ["w1", "w2"]],
+      ["SELECT id, name, kinds, rating, version_no, approved_release_id, content_hash, moderation_state, owner_state FROM workshops WHERE id IN (?1, ?2)", ["w1", "w2"]],
+      ["SELECT id, name, rating, moderation_state, owner_state, approved_release_id FROM workshops WHERE id IN (?1, ?2)", ["w1", "w2"]],
       ["SELECT state FROM hosting_versions WHERE card_id = ? AND provider = ? AND hosted_revision_id = ? ORDER BY created_at DESC LIMIT 1", [1, "arkolink", "rev-1"]],
       ["SELECT public_blocked FROM moderation_state WHERE provider = ? AND source_role_id = ? LIMIT 1", ["arkolink", "src-1"]],
       ["SELECT 1 AS hit FROM reviewer_card_deletions WHERE provider = ? AND source_role_id = ? AND state <> 'restored' LIMIT 1", ["arkolink", "src-1"]],

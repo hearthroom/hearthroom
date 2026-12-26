@@ -44,6 +44,7 @@ type Person = Pick<RoomPanelMember, "id" | "name" | "avatarUrl">;
 interface RoomRef { code: string; cardName: string }
 type View =
   | { name: "restricted"; until: number }
+  | { name: "blockedExtensions"; names: string[] }
   | { name: "invite" | "members" | "end" | "payment" }
   /** 有 limit 就是改上限。 */
   | { name: "pay"; roomId: string; limit?: number | null }
@@ -106,12 +107,13 @@ const roomRef = (): RoomRef | null => state.value ? { code: state.value.code, ca
 
 /** 被處分的人想開房或進房時，由宿主叫。 */
 const showRestricted = (until: number) => { void show([{ name: "restricted", until }]); };
+const showBlockedExtensions = (names: string[]) => { if (names.length) void show([{ name: "blockedExtensions", names }]); };
 const showWithdrawn = () => { withdrawn.value = true; };
-defineExpose({ open, showRestricted, showWithdrawn, asked });
+defineExpose({ open, showRestricted, showBlockedExtensions, showWithdrawn, asked });
 
 watch(state, (now) => {
   if (now) { withdrawn.value = false; return; }
-  const keep = stack.value.filter((v) => v.name === "report" || v.name === "blocksFull" || v.name === "restricted" || v.name === "spending");
+  const keep = stack.value.filter((v) => v.name === "report" || v.name === "blocksFull" || v.name === "restricted" || v.name === "blockedExtensions" || v.name === "spending");
   if (keep.length !== stack.value.length) void show(keep);
 });
 
@@ -299,10 +301,18 @@ const setLimit = (from: View[]) => {
 const paused = computed(() => !!info.value?.leadPaused && !!selfMember.value?.spectator);
 const selfMember = computed(() => state.value?.members.find((m) => m.id === info.value?.self) ?? null);
 
+const blockedExtNames = computed(() => {
+  if (view.value?.name !== "blockedExtensions") return "";
+  return new Intl.ListFormat(locale.value, { type: "conjunction" }).format(
+    view.value.names.map((name) => t("rooms.extensions.quoted", { name })),
+  );
+});
+
 const title = computed(() => {
   const v = view.value;
   switch (v?.name) {
     case "restricted": return t("rooms.restricted.title");
+    case "blockedExtensions": return t("rooms.extensions.openBlockedTitle");
     case "pay": return payTitle.value;
     case "payment": return t("rooms.pay.method");
     case "spending": return t("rooms.spending.title");
@@ -350,10 +360,14 @@ const title = computed(() => {
 
     <PresetSheet v-if="view" :title="title" testid="room-panel" @close="back">
       <!-- 從卡片裡打開時瀏覽器當成用鍵盤，焦點落在關閉鈕會多一圈框：沒有指定按鈕的面板，焦點先放在內容 -->
-      <div ref="body" class="room-panel" :data-view="view.name" tabindex="-1" :data-autofocus="['restricted', 'remove', 'end'].includes(view.name) ? undefined : ''">
+      <div ref="body" class="room-panel" :data-view="view.name" tabindex="-1" :data-autofocus="['restricted', 'blockedExtensions', 'remove', 'end'].includes(view.name) ? undefined : ''">
         <template v-if="view.name === 'restricted'">
           <p class="muted">{{ $t("rooms.restricted.body", { time: dateTime(view.until) }) }}</p>
           <div class="modal__actions"><button type="button" class="btn btn--primary" data-autofocus data-testid="restricted-ok" @click="closeAll">{{ $t("rooms.ok") }}</button></div>
+        </template>
+        <template v-else-if="view.name === 'blockedExtensions'">
+          <p class="muted">{{ $t("rooms.extensions.openBlockedBody", { names: blockedExtNames }, view.names.length) }}</p>
+          <div class="modal__actions"><button type="button" class="btn btn--primary" data-autofocus data-testid="blocked-extensions-ok" @click="closeAll">{{ $t("rooms.ok") }}</button></div>
         </template>
 
         <RoomInvite v-else-if="view.name === 'invite' && state" :code="state.code" :url="state.url" :card-name="state.cardName" :locked="state.info.locked || closing !== null" :can-unlock="isHost && closing === null" :busy="busy" @unlock="setLocked(false)" />

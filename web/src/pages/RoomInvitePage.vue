@@ -55,7 +55,7 @@ const extensions = computed(() => open.value?.extensions ?? []);
 /** 不能用的擴充。全房要用同一組，所以有一個就不能加入，連觀戰也是。 */
 const blocked = computed(() => extensions.value.filter((x) => x.usable === false));
 const blockedNames = computed(() => new Intl.ListFormat(locale.value, { type: "conjunction" }).format(blocked.value.map((x) => t("rooms.extensions.quoted", { name: x.name }))));
-const heading = computed(() => !ready.value ? "" : open.value ? t("rooms.page.title", { host: open.value.hostName, card: open.value.cardName }) : invite.value?.kind === "unavailable" ? t("rooms.page.goneTitle") : invite.value?.kind === "card_closed" ? t("rooms.page.closedTitle") : invite.value?.kind === "restricted" ? t("rooms.restricted.title") : "");
+const heading = computed(() => !ready.value ? "" : open.value ? t("rooms.page.title", { host: open.value.hostName, card: open.value.cardName }) : invite.value?.kind === "unavailable" ? t("rooms.page.goneTitle") : invite.value?.kind === "card_closed" ? t("rooms.page.closedTitle") : invite.value?.kind === "unsupported" ? t("rooms.page.unsupportedTitle") : invite.value?.kind === "restricted" ? t("rooms.restricted.title") : "");
 watch([heading, ready], () => { if (ready.value && heading.value) document.title = pageTitle(heading.value); });
 
 async function enter(spectator: boolean) {
@@ -119,7 +119,7 @@ async function enter(spectator: boolean) {
     <div v-else class="page room-invite__message">
       <h1 class="room-invite__title">{{ heading }}</h1>
       <p v-if="invite.kind === 'restricted'" class="muted">{{ $t("rooms.restricted.body", { time: dateTime(invite.until) }) }}</p>
-      <p v-else class="muted">{{ $t(invite.kind === "card_closed" ? "rooms.page.closedBody" : "rooms.page.goneBody") }}</p>
+      <p v-else class="muted">{{ $t(invite.kind === "card_closed" ? "rooms.page.closedBody" : invite.kind === "unsupported" ? "rooms.page.unsupportedBody" : "rooms.page.goneBody") }}</p>
       <RouterLink class="btn btn--primary btn--lg" :to="lp('/')">{{ $t("notFound.back") }}</RouterLink>
     </div>
   </div>

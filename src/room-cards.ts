@@ -51,19 +51,25 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
     },
     async check(c, roomId, viewer, joining) {
       const member = await callerMember(c);
-      const found = await checkRoomJoinCardEligibility(
-        c.env,
-        roomId,
-        { ...viewer, memberId: member?.id, externalId: member?.externalId, provider: member?.provider },
-        Date.now(),
-        joining ? "join_new" : "member_read",
-      );
+      let found: Awaited<ReturnType<typeof checkRoomJoinCardEligibility>>;
+      try {
+        found = await checkRoomJoinCardEligibility(
+          c.env,
+          roomId,
+          { ...viewer, memberId: member?.id, externalId: member?.externalId, provider: member?.provider },
+          Date.now(),
+          joining ? "join_new" : "member_read",
+        );
+      } catch (e) {
+        throw refusedCard(e);
+      }
       if (found.ok) return { ok: true, card: shown(c, found.card, found.room.card_id), sourceRoleId: found.room.source_role_id, version: found.room.version_token, extensions: found.extensions };
       // 擴充的分級跟卡片一樣對待：看不到的人連擴充的名字與房裡的人都看不到
       const kept = (reason: string) => found.error === "extension_unusable" && found.extensions?.some((x) => x.reason === reason);
       if (kept("region_unavailable")) return { ok: false, reason: "region" };
       if (kept("adult_content")) return { ok: false, reason: "adult" };
       if (found.error === "extension_unusable" && found.card) return { ok: false, reason: "extensions", card: shown(c, found.card), extensions: found.extensions ?? [] };
+      if (found.error === "room_card_not_supported") return { ok: false, reason: "unsupported" };
       return { ok: false, reason: found.error === "adult_content" ? "adult" : found.error === "region_unavailable" ? "region" : found.error === "card_private_unavailable" ? "closed" : "gone" };
     },
     openAi: (c, roomId, room, declared) => openRoomAi(c.env, roomId, room, lang(c), declared),
