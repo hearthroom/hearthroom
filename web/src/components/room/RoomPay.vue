@@ -73,10 +73,9 @@ async function submit() {
         if (!await props.beforePay(by, paymentId)) throw new FundingError("network");
         if (gone) return;
         // 同步期間版本可能前進，第一次送出前才取鍵。自動重試沿用本次請求。
-        if (!key) {
-          key = props.attempts.get(same) ?? crypto.randomUUID();
-          props.attempts.set(same, key);
-        }
+        key ??= props.attempts.get(same) ?? crypto.randomUUID();
+        // 重試等待中版次可能前進。若這次仍沒有結果，重按要找得到最後送出的鍵。
+        props.attempts.set(same, key);
         const next = await startFunding(token, attempt, key);
         if (props.attempts.get(same) === key) props.attempts.clear();
         if (!gone) emit("done", next);

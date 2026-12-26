@@ -1068,6 +1068,32 @@ describe("AI 積分", () => {
       expect(byId("payment-stopping")).not.toBeNull();
     });
 
+    it("等自動重試時版次前進，重試結果不明再按仍沿用最後送出的鍵與原文", async () => {
+      const { push } = await payment(open);
+      const real = globalThis.fetch;
+      const sent: Array<{ key: string; body: string }> = [];
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+        const key = new Headers(init?.headers).get("Idempotency-Key");
+        if (key) {
+          sent.push({ key, body: String(init?.body) });
+          if (sent.length === 3) return Promise.reject(new TypeError("offline"));
+          replies["POST /room-funding/start"] = sent.length === 1
+            ? { status: 409, body: { error: "room_funding_not_ready" } }
+            : { status: sent.length === 2 ? 503 : 408, body: {} };
+        }
+        return real(url, init);
+      });
+      await click("pay-submit");
+      await push({ ...open, revision: 2 });
+      await vi.waitFor(() => expect(sent).toHaveLength(2), { timeout: 3000 });
+      await flush();
+      await click("pay-submit");
+      await click("pay-submit");
+      await click("pay-submit");
+      expect(sent).toHaveLength(5);
+      expect(sent).toEqual(Array(5).fill(sent[0]));
+    });
+
     it.each(["refused", "revision", "success"])("結果不明後 %s 使原鍵失效，切回全付真正生效", async (outcome) => {
       const { push } = await payment(open);
       const real = globalThis.fetch, keys: string[] = [];
