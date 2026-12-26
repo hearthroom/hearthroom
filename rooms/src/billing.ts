@@ -37,7 +37,8 @@ export const isNotOpened = (reply: BillingReply): boolean => reply.status === 40
 
 export function fundingOf(body: Record<string, unknown>): RoomAiFunding | undefined {
   const { revision, ai } = body;
-  return typeof revision === "number" && record(ai) && typeof ai.status === "string" ? { revision, status: ai.status } : undefined;
+  const pay = payOf(body);
+  return typeof revision === "number" && record(ai) && typeof ai.status === "string" ? { revision, status: ai.status, ...(pay ? { payers: pay.payers } : {}) } : undefined;
 }
 /** 現在由哪幾個成員支付；沒有帶或格式不對是 undefined。 */
 export interface RoomPay { revision: number; mode: string | null; payers: string[] }

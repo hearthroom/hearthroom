@@ -96,7 +96,7 @@ export function fakeBilling(write: LocalRoomAi, touched: () => void = () => {}, 
       return state(room);
     },
     setStatus(roomId: string, status: RoomAiStatus) { const room = rooms.get(roomId)!; room.billing.setStatus(status); void tell({ action: "funding", roomId, ...state(room) }); },
-    setPayer(roomId: string, memberId: string | null) { rooms.get(roomId)!.billing.payer = memberId; },
+    setPayer(roomId: string, memberId: string | null) { const room = rooms.get(roomId)!; room.billing.setPayer(memberId); void tell({ action: "funding", roomId, ...state(room) }); },
     stop() { outside.billing = null; vi.unstubAllGlobals(); },
   };
 }
