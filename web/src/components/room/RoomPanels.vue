@@ -290,12 +290,14 @@ function paid(now: FundingState) {
 /** 面板開著時提示會被蓋在後面，改由面板自己說。 */
 const restored = ref(false);
 watch(() => view.value?.name, () => { restored.value = false; });
-let endedToast: typeof toast.value = null;
+let endedToast: typeof toast.value = null, startedToast: typeof toast.value = null;
+// 那個人又停了：「你不用付」不再成立，跟著收掉
+watch(payer, (now) => { if (!now && toast.value && toast.value === startedToast) toast.value = null; });
 function toldFunding(event: FundingEvent) {
   if (event.kind === "started") {
     const name = nameOf(event.payer.memberId);
     if (event.payer.isSelf) { if (view.value?.name !== "payment") toast.value = { message: t("rooms.pay.startedMine") }; }
-    else if (name) toast.value = { message: t("rooms.pay.started", { name }) };
+    else if (name) { toast.value = { message: t("rooms.pay.started", { name }) }; startedToast = toast.value; }
     return;
   }
   if (event.kind === "splitRestored") { if (view.value?.name === "payment") restored.value = true; else toast.value = { message: t("rooms.pay.restored") }; return; }

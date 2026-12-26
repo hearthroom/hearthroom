@@ -63,5 +63,7 @@ const canLimit = computed(() => !props.off && (!props.split || (!stopping.value 
 
 <style scoped>
 p { text-wrap: pretty; }
+/* 小手機放不下時只捲上面，按鈕一直看得到 */
+.modal__actions { position: sticky; bottom: calc(-1 * var(--s-4)); margin-bottom: calc(-1 * var(--s-4)); padding-bottom: var(--s-4); background: var(--surface); }
 .payment__more { display: grid; margin: 0 calc(-1 * var(--s-2)); padding-top: var(--s-2); border-top: 1px solid var(--line); }
 </style>

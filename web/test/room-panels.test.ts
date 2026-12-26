@@ -1127,6 +1127,16 @@ describe("AI 積分", () => {
       expect(byId("pay-limit")).toBeNull();
     });
 
+    it("接手的人又停了：「你不用付」的提示跟著收掉，不和暫停的橫條互相矛盾", async () => {
+      const { push } = await start(sharing(1));
+      const taken = { modes: BOTH, mine: mine({ status: "ended", endReason: "taken_over" }) };
+      await push({ ...others(2), ...taken });
+      expect(document.querySelector(".room-toast")!.textContent).toContain("你不用付");
+      await push({ ...open, revision: 3, mine: taken.mine });
+      expect(byId("room-pay-dropped")).not.toBeNull();
+      expect(document.querySelector(".room-toast")).toBeNull();
+    });
+
     it("別人接手全付：開著的面板收掉，只說由誰支付", async () => {
       const { push } = await payment(sharing(1));
       await click("payment-limit");

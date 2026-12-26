@@ -142,14 +142,16 @@ function arrow(e: KeyboardEvent) {
             <input v-model="typed" class="input" inputmode="numeric" maxlength="9" autocomplete="off" :readonly="sending" :data-autofocus="limiting ? '' : undefined" :aria-describedby="`room-pay-limit-${m}`" :aria-invalid="mode === m && (creditLimit === undefined || locked)" data-testid="pay-limit" @change="left = true" />
           </label>
           <p v-if="m === 'split' && mode === m && locked" :id="`room-pay-limit-${m}`" class="pay__error" role="alert" data-testid="pay-limit-locked">{{ $t("rooms.pay.limitLocked") }}</p>
-          <p v-else :id="`room-pay-limit-${m}`" class="muted">{{ $t(m === "split" ? "rooms.pay.ruleLimit" : noRoom ? "rooms.pay.limitShort" : "rooms.pay.limitNote") }}</p>
+          <p v-else :id="`room-pay-limit-${m}`" :class="m === 'host' && noRoom ? 'pay__error' : 'muted'">{{ $t(m === "split" ? "rooms.pay.ruleLimit" : noRoom ? "rooms.pay.limitShort" : "rooms.pay.limitNote") }}</p>
         </div>
         <p v-if="!limiting"><a class="link pay__about" :href="aboutHref" target="_blank" rel="noopener" data-testid="pay-about">{{ $t("rooms.pay.about") }}</a></p>
       </div>
     </div>
-    <p v-if="message === 'failed'" class="notice notice--error" role="alert">{{ $t("rooms.actionFailed") }}</p>
-    <div class="modal__actions">
-      <button type="submit" class="btn btn--primary" :disabled="sending || creditLimit === undefined || tooLow || noRoom || message === 'locked'" :aria-busy="sending" data-testid="pay-submit"><span class="pay__go"><span v-for="m in modes" :key="m" :class="{ 'pay__page--off': mode !== m }" :aria-hidden="mode !== m || undefined">{{ $t(actionOf(m)) }}</span></span></button>
+    <div class="pay__foot">
+      <p v-if="message === 'failed'" class="notice notice--error" role="alert">{{ $t("rooms.actionFailed") }}</p>
+      <div class="modal__actions">
+        <button type="submit" class="btn btn--primary" :disabled="sending || creditLimit === undefined || tooLow || noRoom || message === 'locked'" :aria-busy="sending" data-testid="pay-submit"><span class="pay__go"><span v-for="m in modes" :key="m" :class="{ 'pay__page--off': mode !== m }" :aria-hidden="mode !== m || undefined">{{ $t(actionOf(m)) }}</span></span></button>
+      </div>
     </div>
   </form>
 </template>
@@ -159,6 +161,8 @@ function arrow(e: KeyboardEvent) {
 .pay p { margin: 0; }
 /* 字小，上下多留一截好按，不多佔高度 */
 .pay__about { display: inline-block; margin-block: -10px; padding-block: 10px; font-size: 14px; }
+/* 小手機放不下時只捲上面：為什麼沒成功和主按鈕一直看得到 */
+.pay__foot { position: sticky; bottom: calc(-1 * var(--s-4)); display: grid; gap: var(--s-3); margin-bottom: calc(-1 * var(--s-4)); padding-bottom: var(--s-4); background: var(--surface); }
 .pay__field { display: grid; gap: var(--s-2); font-size: 14px; color: var(--text-2); }
 .pay__limit, .pay__page { display: grid; gap: var(--s-3); align-content: start; }
 .pay__limit { gap: var(--s-2); font-size: 14px; }
