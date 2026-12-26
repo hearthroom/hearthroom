@@ -62,6 +62,14 @@ async function prepare(async = true) {
     if ((await workPolicyGateway.state(env, "arkolink", source))!.epoch !== expectedEpoch) throw new HttpError(409, "hosting_version_conflict");
     return { workId, versionId, hostedRevisionId: "sealed-" + versionId };
   });
+  const read = hostGateway.read;
+  vi.spyOn(hostGateway, "read").mockImplementation(async (e, token, id, provider) => id.startsWith("sealed-") ? { ...await read(e, token, CARD, provider), roleId: id } : read(e, token, id, provider));
+  // 內容沒改過、又已經核准：Provider 回報可以直接恢復公開
+  const owner = workPolicyGateway.owner;
+  vi.spyOn(workPolicyGateway, "owner").mockImplementation(async (...args) => {
+    const view = await owner(...args);
+    return view.approvedRoleId ? { ...view, restorable: true, revisionState: "same", restoreReason: "same" } : view;
+  });
   await makeMember(AUTHOR);
 }
 beforeEach(() => prepare());
@@ -94,6 +102,8 @@ describe.each([true, false])("a submission without revisions (sealed in the back
     expect(named).toMatchObject({
       pending: { status: 201, policy: { access: "private", epoch: 1 }, listed: 0, permit: { state: "prepared" } },
       approved: { policy: { access: "public", approved: 1 }, listed: 1, card: "approved" },
+      hidden: [200, 0],
+      again: ["complete", 1],
     });
     expect(await walk(false)).toEqual(named);
   });
@@ -126,25 +136,32 @@ describe("what a submission without revisions may not do", () => {
   it("is refused for a published card its author just made private, like one with revisions", async () => {
     await approve((await submit(plain())).json.versionId);
     expect((await setAccess("private")).status).toBe(200);
-    const owner = workPolicyGateway.owner;
-    vi.spyOn(workPolicyGateway, "owner").mockImplementation(async (...args) => ({ ...await owner(...args), restorable: true, revisionState: "same", restoreReason: "same" }));
     const versions = await count("hosting_versions");
     for (const body of [plain(), { ...plain(), ...await revisions() }]) {
       const res = await submit(body);
-      expect([res.status, res.json.error]).toEqual([409, "visibility_restricted"]);
+      expect([res.status, res.json.error, res.json.detail?.reason]).toEqual([409, "visibility_restricted", "approved_content_unchanged"]);
+      expect(res.json.detail.hint).toContain("Set the card public instead");
     }
     expect(await count("hosting_versions")).toBe(versions);
     expect(await listed()).toBe(0);
+
+    // 改成連結分享也一樣不能送審；照說明直接設公開才會上架
+    expect((await setAccess("unlisted")).status).toBe(200);
+    expect((await submit(plain())).json.detail?.reason).toBe("approved_content_unchanged");
+    expect((await setAccess("public")).status).toBe(200);
+    expect(await listed()).toBe(1);
+    expect((await submit(plain())).json.detail?.hint).toContain("already public");
   });
 
   it.each([
-    ["suspended here", "UPDATE cards SET public_blocked=1"],
-    ["waiting for a new review", "UPDATE managed_work_access SET requires_review=1,access='private'"],
-  ])("is refused for a card that is %s", async (_name, sql) => {
+    ["suspended here", "UPDATE cards SET public_blocked=1", ["visibility_restricted", "restricted"]],
+    ["waiting for a new review", "UPDATE managed_work_access SET requires_review=1,access='private'", ["review_required", undefined]],
+  ])("is refused for a card that is %s", async (_name, sql, why) => {
     await approve((await submit(plain())).json.versionId);
     const versions = await count("hosting_versions");
     await env.DB.prepare(sql).run();
-    expect((await submit(plain())).status).toBe(409);
+    const res = await submit(plain());
+    expect([res.status, res.json.error, res.json.detail?.reason]).toEqual([409, ...why]);
     expect(await count("hosting_versions")).toBe(versions);
   });
 

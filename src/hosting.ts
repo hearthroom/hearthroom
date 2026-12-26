@@ -12,7 +12,7 @@ import { updateIntent, assertUpdateCooldown } from './card-update';
 import {bumpOp} from './ops-metrics';
 import {assertNormalMember} from './test-accounts';
 import {managedWork,enrollWorkAccess,policyOperationId,workPolicyGateway,type WorkAccess} from './work-policy';
-import {readOwnerVisibility} from './work-sharing';
+import {readOwnerVisibility,type WorkVisibility} from './work-sharing';
 import {fenceManagedEdit} from './work-fence';
 import {recoverCompletedFence} from './work-reconcile';
 import {prepareManagedPublication} from './work-publication';
@@ -133,6 +133,14 @@ export async function beginHostedEdit(db:D1Database,memberId:string,roleId:strin
  return latest?.state==='superseded'?{resubmit:true,...currentAnswers(latest.rating_answers),...(latest.fandom?{fandom:latest.fandom}:{}),...(latest.fandom_qid?{fandomId:latest.fandom_qid}:{}),...extra}:{resubmit:false,...extra};
 }
 
+/** 這張卡現在不能送審的原因與下一步；命令列工具會原樣印出 hint。 */
+function submissionRefusal(v:WorkVisibility):{reason:string;hint:string}{
+ if(v.restorable&&v.access==='public')return {reason:'approved_content_unchanged',hint:'The card is already public with this content. To publish new content, save the changes first, then submit.'};
+ if(v.restorable)return {reason:'approved_content_unchanged',hint:'The current content is already approved, so it needs no new review. Set the card public instead (hearthroom card visibility set public). To publish new content, save the changes first, then submit.'};
+ if(v.restriction!=='none')return {reason:'restricted',hint:'The card is restricted by moderation and cannot be submitted. Check its status on the site.'};
+ return {reason:'review_pending',hint:'The card is already waiting for review.'};
+}
+
 function currentAnswers(stored:string|null):{ratingAnswers?:RatingAnswers}{
  if(!stored)return {};
  try{return {ratingAnswers:evaluateRating(JSON.parse(stored)).answers};}catch{return {};}
@@ -200,7 +208,7 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
   if(view.workVisibility.policyRevision!==expected.policyRevision||view.workVisibility.approvalRevision!==expected.approvalRevision)throw new HttpError(409,'visibility_operation_conflict');
   if(view.workVisibility.syncState!=='complete')throw new HttpError(503,'visibility_sync_pending');
   const action=view.workVisibility.access==='public'?'submit_update':'submit_review';
-  if(!view.workVisibility.actions.includes(action))throw new HttpError(409,'visibility_restricted');
+  if(!view.workVisibility.actions.includes(action))throw new HttpError(409,'visibility_restricted',submissionRefusal(view.workVisibility));
   consent={...expected,providerRevision:view.provider.policyRevision,providerEpoch:view.provider.epoch,initialAccess:view.workVisibility.access,...(fill?{filled:true}:{})};
   await bumpOp(db,'submission_revisions','submit',fill?'filled':'named');
  }
