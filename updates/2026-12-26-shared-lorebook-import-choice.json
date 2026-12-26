@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/mine",
+  "title": {
+    "zh-Hant": "共用的世界書在匯入檔案時，會詢問要替這張卡另建一本，還是整本換掉。",
+    "zh-Hans": "共用的世界书在导入文件时，会询问要为这张卡另建一本，还是整本换掉。",
+    "en": "Importing into a shared lorebook now asks whether to create a new one for this card or replace it for all cards.",
+    "ja": "共有中の世界設定にファイルを読み込むとき、このカード用に新しく作るか置き換えるか選べます。",
+    "ko": "다른 카드와 함께 쓰는 세계관에 파일을 가져올 때, 새로 만들지 통째로 바꿀지 고를 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "書名下方也會標明還有幾張卡正在共用這本世界書，修改前一眼看得到。",
+    "zh-Hans": "书名下方也会标明还有几张卡正在共用这本世界书，修改前一眼就能看到。",
+    "en": "The editor also shows how many other cards share the lorebook right under its name before you edit.",
+    "ja": "編集画面では世界設定の名前の下に、ほか何枚のカードで使われているかも表示されます。",
+    "ko": "세계관 이름 아래에 다른 카드 몇 장에서 쓰고 있는지도 바로 표시돼요."
+  }
+}
