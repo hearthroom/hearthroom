@@ -16,11 +16,13 @@ export const secrets = env as unknown as Required<Pick<Env, "BILLING_SECRET" | "
 type Wire = Record<string, unknown>;
 export type Sent = { path: string; body: Wire & WireRoster };
 const ROSTER = ["action", "roomId", "revision", "leaderTerm", "ended", "members"];
+const ROSTER_MAY = ["roundEnded"];
 const CALL = [...ROSTER, "ai", "step", "vars", "to", "unwatchedSeconds", "idleSeconds"];
-const CALL_MAY = ["by", "byConfirmed", "retryId", "worldbooks", "tool", "label", "messages"];
+const CALL_MAY = [...ROSTER_MAY, "by", "byConfirmed", "retryId", "worldbooks", "tool", "label", "messages"];
 const fits = (body: Wire, must: string[], may: string[] = []) => must.every((k) => k in body) && Object.keys(body).every((k) => must.includes(k) || may.includes(k));
 const whole = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
 const goodRoster = (b: Wire & WireRoster) => whole(b.revision) && b.revision > 0 && whole(b.leaderTerm) && typeof b.ended === "boolean"
+  && (b.roundEnded === undefined || typeof b.roundEnded === "boolean")
   && b.members.every((m) => fits(m as unknown as Wire, ["memberId", "accountNumId", "status"]) && whole(m.accountNumId) && ["present", "offline", "left", "removed"].includes(m.status))
   && new Set(b.members.map((m) => m.accountNumId)).size === b.members.length;
 
@@ -60,13 +62,13 @@ export function fakeBilling(write: LocalRoomAi, touched: () => void = () => {}, 
     sent.push(message);
     const rigged = await rig.reply?.(message);
     if (rigged) return rigged;
-    const ok = body.action === path && goodRoster(body) && (path === "members" ? fits(body, ROSTER) : path === "stop" ? fits(body, [...ROSTER, "callId"]) : path === "call" && fits(body, CALL, CALL_MAY) && whole(body.unwatchedSeconds) && whole(body.idleSeconds));
+    const ok = body.action === path && goodRoster(body) && (path === "members" ? fits(body, ROSTER, ROSTER_MAY) : path === "stop" ? fits(body, [...ROSTER, "callId"], ROSTER_MAY) : path === "call" && fits(body, CALL, CALL_MAY) && whole(body.unwatchedSeconds) && whole(body.idleSeconds));
     if (!ok) { problems.push(`${path} ${raw.slice(0, 300)}`); return refused("invalid_request", 400); }
     const room = rooms.get(body.roomId);
     if (!room) return refused("room_not_opened", 404);
     if (body.revision < room.roster.revision) return refused("room_report_stale", 409);
-    const { action: _a, ...roster } = Object.fromEntries(ROSTER.map((k) => [k, body[k]])) as unknown as WireRoster & { action: string };
-    if (body.leaderTerm < room.roster.leaderTerm || (room.roster.ended && !body.ended) || (body.revision === room.roster.revision && JSON.stringify(roster) !== JSON.stringify(room.roster))) return refused("room_report_conflict", 409);
+    const { action: _a, ...roster } = Object.fromEntries([...ROSTER, ...(body.roundEnded !== undefined ? ["roundEnded"] : [])].map((k) => [k, body[k]])) as unknown as WireRoster & { action: string };
+    if (body.leaderTerm < room.roster.leaderTerm || (room.roster.ended && !body.ended) || (room.roster.roundEnded && !body.roundEnded) || (body.revision === room.roster.revision && JSON.stringify(roster) !== JSON.stringify(room.roster))) return refused("room_report_conflict", 409);
     room.roster = roster;
     if (path === "members") return Response.json(state(room));
     if (path === "stop") { room.billing.stop(body.callId as string); return Response.json(state(room)); }

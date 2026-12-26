@@ -70,6 +70,21 @@ describe("送給計費伺服器的", () => {
     expect(billing.problems).toEqual([]);
   });
 
+  it("房主開下一間（next）時名單帶 roundEnded: true；多位分攤付款人通知與 preview 都正確", async () => {
+    const { rooms, people: [a, b], code, billing } = await table();
+    // 通知多位分攤付款人
+    expect(await (await notify({ action: "funding", roomId: idOf(code), revision: 5, ai: { status: "ready" }, funding: { mode: "split", payers: [a.sdk.room.info()!.self, b.sdk.room.info()!.self] } })).json()).toEqual({});
+    const preview = await stubOf(code).preview("acc-c");
+    expect(preview?.funding).toEqual({ mode: "split", payers: [{ name: "A", avatarUrl: "" }, { name: "B", avatarUrl: "" }] });
+    // 房主開下一間 -> 送出 roundEnded: true
+    const before = members(billing.sent).length;
+    await a.sdk.room.next();
+    await rooms.settle();
+    const after = members(billing.sent).slice(before);
+    expect(after.some((m) => m.roundEnded === true)).toBe(true);
+    expect(billing.problems).toEqual([]);
+  });
+
   it("名單沒送成就留著，房間睡過也一樣，由鬧鐘補送；送到就清掉", async () => {
     const { rooms, people: [, b], code, billing } = await table();
     billing.rig.reply = ({ path }) => (path === "members" ? down() : null);

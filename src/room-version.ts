@@ -1867,7 +1867,7 @@ export async function listActiveRoomIdsByCard(
 
 const declaresHostPay = (roleDetail: Record<string, unknown>): boolean => {
   const modes = (roleDetail.roomFunding as { modes?: unknown } | null | undefined)?.modes;
-  return Array.isArray(modes) && modes.includes("host");
+  return Array.isArray(modes) && (modes.includes("host") || modes.includes("split"));
 };
 
 /**
