@@ -268,7 +268,9 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
       throw failed(made);
     }
     const effectiveKeepDays = made.keepDays ?? 0;
-    await deps.cards.touch?.(c, id.toString(), effectiveKeepDays).catch(() => undefined);
+    await deps.cards.touch?.(c, id.toString(), effectiveKeepDays).catch(async () => {
+      await bumpOp(c.env.DB, "room_entry", "touch", "error").catch(() => undefined);
+    });
     if (!inside || effectiveKeepDays > 0 || (made.removedAccountKeys?.length ?? 0) > 0) {
       await attend(c, member, person, room, code, card.card, { keepDays: effectiveKeepDays, removedAccountKeys: made.removedAccountKeys });
     }

@@ -539,10 +539,10 @@ export class Room extends DurableObject<Env> {
     if (current === null || current > due) await this.setAlarm(due);
   }
 
-  /** 該成員的單次進房最長有效截止時間：取房間 endsAt 與「上次經主站 /enter 起 24 小時」的較早者。 */
+  /** 該成員的單次進房最長有效截止時間：取房間 endsAtOf(now) 與「上次經主站 /enter 起 24 小時」的較早者。 */
   private sessionDeadline(memberId: string, now = Date.now()): number {
     const enteredAt = this.engine!.enteredAtOf(memberId) ?? now;
-    return Math.min(this.engine!.endsAt, enteredAt + ROOM_SESSION_MAX_MS);
+    return Math.min(this.engine!.endsAtOf(now), enteredAt + ROOM_SESSION_MAX_MS);
   }
 
   async fetch(request: Request): Promise<Response> {

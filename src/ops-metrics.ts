@@ -46,7 +46,7 @@ const METRICS = {
   room_entry: {
     name: "hearthroom_room_entry_total",
     help: "Multiplayer room opening, invite reads, entry and next-room requests at the site gate, by outcome.",
-    label: "operation", operations: ["open", "extensions", "invite", "enter", "next", "attend"], outcomes: ["success", "denied", "error"],
+    label: "operation", operations: ["open", "extensions", "invite", "enter", "next", "attend", "touch"], outcomes: ["success", "denied", "error"],
   },
   room_runtime: {
     name: "hearthroom_room_runtime_total",

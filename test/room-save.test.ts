@@ -2,6 +2,7 @@ import { env } from "cloudflare:test";
 import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import worker from "../src/index";
+import { opsMetrics } from "../src/ops-metrics";
 import { openRoomAi } from "../src/room-ai-open";
 import { createRoomEntryRoutes, type RoomCardCheck, type RoomEntryDeps, type RoomStub } from "../src/room-entry";
 import { createRoomReportRoutes } from "../src/room-report-routes";
@@ -18,7 +19,7 @@ const NEXT = "KJHGFEDCBA";
 const card = { id: 7, name: "測試卡", coverUrl: null };
 const fine: RoomCardCheck = { ok: true, card, version: "v1", extensions: [] };
 
-function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; hostPay?: boolean } = {}) {
+function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; hostPay?: boolean; touch?: () => Promise<void> } = {}) {
   const calls: Array<[string, ...unknown[]]> = [];
   const note = <A extends unknown[], R>(name: string, fn: (...a: A) => R) => (...a: A) => { calls.push([name, ...a]); return fn(...a); };
   const room: RoomStub = {
@@ -48,7 +49,7 @@ function setup(over: { room?: Partial<RoomStub>; check?: RoomCardCheck; hostPay?
     cards: {
       capture: note("capture", async () => ({ version: "v2", card, hostPay: over.hostPay })),
       check: note("check", async () => over.check ?? fine),
-      touch: note("touch", async () => {}),
+      touch: note("touch", over.touch ?? (async () => {})),
       release: note("release", async () => {}),
       openAi: note("openAi", async () => true),
     },
@@ -269,5 +270,16 @@ describe("房間存檔（主站開關、D1 緩衝、同步與巡查）", () => {
     ]);
     const found = await env.DB.prepare(ROOM_REVIEW_SQL.cards).bind(now, now - 60_000).all<{ room_id: string }>();
     expect(found.results.map((r) => r.room_id)).toEqual(["rid_active"]);
+  });
+
+  it("進房續期 touch 失敗時不擋進房，但會記錄並輸出 room_entry/touch/error 計數", async () => {
+    const { call } = setup({
+      room: { enter: async () => ({ ok: true, ticket: "t.t.t", page: 1, keepDays: 30 }) },
+      touch: async () => { throw new Error("d1_busy"); },
+    });
+    const res = await call(`/v1/rooms/${CODE}/enter`, "alice", {});
+    expect(res.status).toBe(200);
+    const metrics = await opsMetrics(env.DB);
+    expect(metrics).toContain('hearthroom_room_entry_total{operation="touch",outcome="error"} 1');
   });
 });

@@ -27,7 +27,7 @@ const turn = <T,>(now: number, all: T[], size: number): T[] => { const at = (Mat
 export const ROOM_SWEEP_ACTIVE_WINDOW_MS = 26 * 60 * 60 * 1000;
 
 const ACTIVE = `ended_at IS NULL AND expires_at > ?1 AND created_at < ?2 AND last_active_at > (?1 - ${ROOM_SWEEP_ACTIVE_WINDOW_MS})`;
-/** 都要走索引、不排序：查詢計畫有測試守著。讀的列數只包含近 26 小時活躍的房間與人，不受 30 天休眠房拖累。 */
+/** 都要走索引、不排序：查詢計畫有測試守著。cards 會掃未結束房的覆蓋索引（含休眠房）並於索引內濾掉超過 26 小時未活動者（不回表）；people／text 直接用活躍時間索引只取近 26 小時列。 */
 export const ROOM_REVIEW_SQL = {
   cards: `SELECT MIN(room_id) AS room_id FROM room_card_versions INDEXED BY idx_room_card_versions_card_active WHERE ${ACTIVE} GROUP BY provider, source_role_id, version_token LIMIT 5000`,
   rooms: `SELECT room_id FROM room_card_versions WHERE provider = ?3 AND source_role_id = ?4 AND version_token = ?5 AND ${ACTIVE} LIMIT ?6`,
