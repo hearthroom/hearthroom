@@ -48,8 +48,9 @@ watch([typed, mode], () => { if (message.value) message.value = ""; });
 const actionOf = (m: FundingMode) => limiting.value ? "rooms.pay.save" : m === "split" ? "rooms.pay.split" : "rooms.pay.title";
 watchEffect(() => { title.value = t(message.value === "short" ? "rooms.pay.shortTitle" : limiting.value ? "rooms.pay.limit" : both.value ? "rooms.pay.method" : actionOf(mode.value)); });
 
-/** 沒收到回應時用同一把鍵重送，不會重複開始；伺服器明確拒絕、或改了內容就換新的。 */
-let key = "", keyFor = "", gone = false;
+/** 沒收到回應時用同一把鍵重送，不會重複開始；每種內容各記一把，換去試別的再換回來也一樣。伺服器明確拒絕才換新的。 */
+const keys = new Map<string, string>();
+let gone = false;
 onBeforeUnmount(() => { gone = true; });
 const wait = (ms: number) => new Promise((done) => { setTimeout(done, ms); });
 async function submit() {
@@ -57,7 +58,8 @@ async function submit() {
   if (sending.value || wanted === undefined || tooLow.value) return;
   sending.value = true;
   message.value = "";
-  if (!key || keyFor !== same) { key = crypto.randomUUID(); keyFor = same; }
+  const key = keys.get(same) ?? crypto.randomUUID();
+  keys.set(same, key);
   try {
     for (let tries = 0; ; tries++) {
       try {
@@ -76,7 +78,7 @@ async function submit() {
   } catch (err) {
     if (gone) return;
     const code = fundingCode(err);
-    if (err instanceof FundingError && err.status >= 400 && err.status < 500) key = "";
+    if (err instanceof FundingError && err.status >= 400 && err.status < 500) keys.delete(same);
     if (FUNDING_GONE.has(code) || code === "room_funding_taken") emit("gone", FUNDING_GONE.has(code));
     else message.value = code === "insufficient_credits" ? "short" : code === "room_funding_terms_changed" ? "terms" : code === "room_funding_limit_locked" ? "locked" : "failed";
   } finally { sending.value = false; }
@@ -132,7 +134,7 @@ function arrow(e: KeyboardEvent) {
         </template>
         <div v-if="hasLimit(m)" class="pay__limit">
           <label class="pay__field">{{ $t("rooms.pay.limitField") }}
-            <input v-model="typed" class="input" inputmode="numeric" maxlength="9" autocomplete="off" :data-autofocus="limiting ? '' : undefined" :aria-describedby="`room-pay-limit-${m}`" :aria-invalid="mode === m && (creditLimit === undefined || locked)" data-testid="pay-limit" @change="left = true" />
+            <input v-model="typed" class="input" inputmode="numeric" maxlength="9" autocomplete="off" :readonly="sending" :data-autofocus="limiting ? '' : undefined" :aria-describedby="`room-pay-limit-${m}`" :aria-invalid="mode === m && (creditLimit === undefined || locked)" data-testid="pay-limit" @change="left = true" />
           </label>
           <p v-if="m === 'split' && mode === m && locked" :id="`room-pay-limit-${m}`" class="pay__error" role="alert" data-testid="pay-limit-locked">{{ $t("rooms.pay.limitLocked") }}</p>
           <p v-else :id="`room-pay-limit-${m}`" class="muted">{{ $t(m === "split" ? "rooms.pay.ruleLimit" : "rooms.pay.limitNote") }}</p>

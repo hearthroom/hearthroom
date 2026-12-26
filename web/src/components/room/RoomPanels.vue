@@ -261,6 +261,8 @@ watch([stake, canPay], ([mine, can]) => {
   const from = stack.value.find((v) => v.name === "pay" && v.from);
   if (from?.name === "pay" ? mine !== from.from : stack.value.some((v) => v.name === "payment") ? !mine : view.value?.name === "pay" && !can) void closeAll();
 });
+// 停止後再存上限會變成重新加入：正在改的表單收回，要加入得他自己按
+watch(() => money.value?.mine?.status, (now) => { if (now === "stopping" && view.value?.name === "pay" && view.value.limit !== undefined) void show([...stack.value.slice(0, -1).filter((v) => v.name !== "payment"), { name: "payment" }]); });
 /** 伺服器收下了。改上限、從分攤改過來的回到上一張；剛加入分攤的留在這裡，看得到自己已經在分攤。 */
 function paid(now: FundingState) {
   const under = stack.value[stack.value.length - 2];

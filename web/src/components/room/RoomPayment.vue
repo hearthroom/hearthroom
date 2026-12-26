@@ -46,16 +46,16 @@ const canLimit = computed(() => !props.off && (!props.split || (!stopping.value 
     <div v-if="mine.latestEndAt"><dt>{{ $t("rooms.pay.until") }}</dt><dd>{{ monthDayTime(mine.latestEndAt) }}</dd></div>
   </dl>
   <div class="payment__more">
-    <RoomRow :action="canLimit" :title="$t('rooms.pay.limit')" :note="mine.creditLimit === null ? $t('rooms.pay.limitNone') : $t('rooms.pay.credits', { n: whole(mine.creditLimit) })" data-testid="payment-limit" @click="canLimit && emit('limit')" />
-    <RoomRow v-if="split && modes.includes('host') && short !== 'credits'" action :title="$t('rooms.pay.title')" data-testid="payment-takeover" @click="emit('pay', 'host')" />
+    <RoomRow :action="canLimit" :disabled="busy" :title="$t('rooms.pay.limit')" :note="mine.creditLimit === null ? $t('rooms.pay.limitNone') : $t('rooms.pay.credits', { n: whole(mine.creditLimit) })" data-testid="payment-limit" @click="canLimit && emit('limit')" />
+    <RoomRow v-if="split && modes.includes('host') && short !== 'credits'" action :disabled="busy" :title="$t('rooms.pay.title')" data-testid="payment-takeover" @click="emit('pay', 'host')" />
     <!-- 說明頁還沒寫分攤，寫好後兩種都放 -->
     <RoomRow v-if="!split" :to="aboutHref" :title="$t('rooms.pay.about')" data-testid="payment-about" />
   </div>
   <div v-if="!stopping || short === 'credits' || modes.includes('split')" class="modal__actions">
     <button v-if="!stopping" type="button" class="btn" :disabled="busy" data-testid="payment-stop" @click="emit('stop')">{{ $t(split ? "rooms.pay.stopSplit" : "rooms.pay.stop") }}</button>
-    <button v-else-if="modes.includes('split')" type="button" class="btn" data-testid="payment-rejoin" @click="emit('pay', 'split')">{{ $t("rooms.pay.split") }}</button>
+    <button v-else-if="modes.includes('split')" type="button" class="btn" :disabled="busy" data-testid="payment-rejoin" @click="emit('pay', 'split')">{{ $t("rooms.pay.split") }}</button>
     <a v-if="why && short === 'credits'" class="btn btn--primary" :href="topUpUrl()" target="_blank" rel="noopener" data-testid="payment-topup">{{ $t("rooms.pay.topUp") }}</a>
-    <button v-else-if="split && short === 'limit' && canLimit" type="button" class="btn btn--primary" data-testid="payment-adjust" @click="emit('limit')">{{ $t("rooms.pay.adjust") }}</button>
+    <button v-else-if="split && short === 'limit' && canLimit" type="button" class="btn btn--primary" :disabled="busy" data-testid="payment-adjust" @click="emit('limit')">{{ $t("rooms.pay.adjust") }}</button>
   </div>
 </template>
 

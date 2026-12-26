@@ -964,6 +964,42 @@ describe("AI 積分", () => {
       expect(byId("payment-limit")!.textContent).toContain("未設定");
     });
 
+    it("停止還在路上時不能改上限或改付法；換一台裝置停了，開著的上限表單也收回，免得存一次就又加入", async () => {
+      const { push } = await payment(sharing(1));
+      const real = globalThis.fetch;
+      let answer = () => {};
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => { if (String(url).includes("/stop")) await new Promise<void>((done) => { answer = done; }); return real(url, init); });
+      replies["POST /room-funding/stop"] = () => ({ body: stopping(2) });
+      await click("payment-stop");
+      expect([byId("payment-limit"), byId("payment-takeover")].map((b) => (b as HTMLButtonElement).disabled)).toEqual([true, true]);
+      answer(); await flush();
+      expect(byId("payment-stopping")).not.toBeNull();
+      await push(sharing(3));
+      await click("payment-limit");
+      expect(byId("pay-limit")).not.toBeNull();
+      await push(stopping(4));
+      expect(byId("pay-limit")).toBeNull();
+      expect(byId("payment-stopping")).not.toBeNull();
+    });
+
+    it("送出途中欄位鎖住，看到的就是送出的；沒收到回應時，換另一種試過再換回來仍用原本那把鍵", async () => {
+      await payment(open);
+      await click("pay-mode-split");
+      await type("500");
+      const keys: string[] = [], real = globalThis.fetch;
+      let answer = () => {};
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => { const k = new Headers(init?.headers).get("Idempotency-Key"); if (k) { keys.push(k); if (keys.length === 1) await new Promise<void>((done) => { answer = done; }); } return real(url, init); });
+      replies["POST /room-funding/start"] = () => ({ status: 503, body: { error: "temporarily_unavailable" } });
+      await click("pay-submit");
+      expect((byId("pay-limit") as HTMLInputElement).readOnly).toBe(true);
+      answer(); await flush();
+      expect((byId("pay-limit") as HTMLInputElement).readOnly).toBe(false);
+      await click("pay-mode-host"); await click("pay-submit");
+      await click("pay-mode-split"); await click("pay-submit");
+      expect(keys[1]).not.toBe(keys[0]);
+      expect(keys[2]).toBe(keys[0]);
+    });
+
     it("沒設過上限的人重新加入：不給上限欄位", async () => {
       await payment(stopping(1, { creditLimit: null }));
       await click("payment-rejoin");
