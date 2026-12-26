@@ -74,6 +74,7 @@ export function roomCodeOf(raw: unknown): string | null {
 export interface RoomPanelsRef {
   open(panel: RoomPanelName, memberId?: string | null): boolean;
   showRestricted(until: number): void;
+  showBlockedExtensions?(names: string[]): void;
   showWithdrawn(): void;
   /** 本人提問問得怎樣，只有他自己這一頁知道。 */
   asked?(notice: RoomAskNotice): void;
@@ -144,6 +145,12 @@ export function createPlayRoom(gate: RoomGate) {
       const code = (err as { code?: unknown }).code;
       if (!(err instanceof ApiError)) throw code === "NOT_ALLOWED" ? err : failure("NETWORK");
       if (typeof told.until === "number") tell((ref) => ref.showRestricted(told.until as number));
+      if (Array.isArray(told.blockedExtensions)) {
+        const names = told.blockedExtensions
+          .map((x) => (x && typeof x === "object" && typeof (x as { name?: unknown }).name === "string" ? (x as { name: string }).name.trim() : ""))
+          .filter(Boolean);
+        if (names.length) tell((ref) => ref.showBlockedExtensions?.(names));
+      }
       throw failure(typeof code === "string" && KNOWN.has(code) ? code : err.status === 429 ? "RATE_LIMITED" : err.status >= 500 ? "NETWORK" : "NOT_SUPPORTED", told);
     }
   }

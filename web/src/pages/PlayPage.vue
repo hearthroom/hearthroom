@@ -508,7 +508,7 @@ onMounted(() => {
         error.value = t('play.conversationMissing');
         return;
       }
-      if (roomCode && status === 404) { toInvite(roomCode); return; }
+      if (roomCode && (status === 404 || (status === 403 && code === "room_card_not_supported"))) { toInvite(roomCode); return; }
       if (isRegionUnavailable(err)) { regionBlocked.value = true; return; }
       if (status === 403 && code === "adult_content") { gateUnrated.value = reason === 'unrated'; gated.value = true; cardNumber.value ||= routeId.value; return; }
       if (isRetryableServerError(err)) {

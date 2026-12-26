@@ -113,7 +113,7 @@ it("代理層依 room_ai 開關與原開房者擋 start／ask（含 /rooms/:code
   };
   const snapshotJson = JSON.stringify({
     schema: 2,
-    roleDetail: { roleId: "rev-1", roleName: "測試卡" },
+    roleDetail: { roleId: "rev-1", roleName: "測試卡", roomFunding: { modes: ["host"] } },
     authorAsset: {},
     workshopOpenings: [],
     workshopDlc: { items: [] },

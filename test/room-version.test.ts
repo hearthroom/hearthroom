@@ -582,7 +582,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
     state.approvedRoleId = v2RoleId;
     state.approvedSet.add(v2RoleId);
     state.epoch = 2;
-    state.details.set(v2RoleId, { characterRoleId: v2RoleId, roleName: "Wolf v2", roleWelcome: "Welcome to v2" });
+    state.details.set(v2RoleId, { characterRoleId: v2RoleId, roleName: "Wolf v2", roleWelcome: "Welcome to v2", roomFunding: { modes: ["personal"] } });
     state.baseAssets.set(v2RoleId, {
       rules: [{ id: "r2", name: "v2-rule", find: "x", replace: "y", enabled: true }],
       mountTrigger: "v2-script",
@@ -1019,7 +1019,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect(r1.versionToken.startsWith("snap:")).toBe(true);
     expect(r1.versionToken.length).toBeLessThanOrEqual(64);
 
-    state.details.set(sourceRoleId, { characterRoleId: sourceRoleId, roleName: "Wolf Unlisted v2" });
+    state.details.set(sourceRoleId, { characterRoleId: sourceRoleId, roleName: "Wolf Unlisted v2", roomFunding: { modes: ["host"] } });
     state.baseAssets.set(sourceRoleId, {
       rules: [],
       mountTrigger: "unlisted-v2-script",
@@ -1341,7 +1341,7 @@ describe("multiplayer room card version & host extension snapshot", () => {
     state.approvedRoleId = v2RoleId;
     state.approvedSet.add(v2RoleId);
     state.epoch = 2;
-    state.details.set(v2RoleId, { characterRoleId: v2RoleId, roleName: "Wolf v2" });
+    state.details.set(v2RoleId, { characterRoleId: v2RoleId, roleName: "Wolf v2", roomFunding: { modes: ["host"] } });
     state.baseAssets.set(v2RoleId, { rules: [], mountTrigger: "v2-script", pageMode: "sandbox", workshopHash: "" });
     await env.DB.batch([
       env.DB.prepare("UPDATE managed_work_access SET approved_role_id = ?, epoch = 2 WHERE work_id = ?").bind(v2RoleId, workId),

@@ -650,7 +650,7 @@ async function resolvePinnedExtensionsMetadata(
       const state = byId.get(item.workshopId);
       const releaseId = state?.publishedReleaseId || state?.publication?.releaseId || "";
       const name = state?.sealed?.name || item.name;
-      if (!state || state.moderationState !== "approved" || !releaseId) {
+      if (!state || state.moderationState !== "approved" || state.ownerState !== "visible" || !releaseId) {
         blocked.push({ id: item.workshopId, name, reason: "extension_unavailable" });
         continue;
       }
@@ -693,7 +693,7 @@ async function resolvePinnedExtensionsMetadata(
 
   const placeholders = ids.map((_, idx) => `?${idx + 1}`).join(",");
   const rows = await env.DB.prepare(
-    `SELECT id, name, kinds, rating, version_no, approved_release_id, content_hash, moderation_state
+    `SELECT id, name, kinds, rating, version_no, approved_release_id, content_hash, moderation_state, owner_state
      FROM workshops
      WHERE id IN (${placeholders})`,
   )
@@ -707,6 +707,7 @@ async function resolvePinnedExtensionsMetadata(
       approved_release_id: string | null;
       content_hash: string;
       moderation_state: string;
+      owner_state: string;
     }>();
   const byId = new Map(rows.results.map((r) => [r.id, r]));
 
@@ -714,7 +715,7 @@ async function resolvePinnedExtensionsMetadata(
   const blocked: Array<{ id: string; name: string; reason: RoomExtensionUnusableReason }> = [];
   for (const item of activeItems) {
     const row = byId.get(item.workshopId);
-    if (!row || row.moderation_state !== "approved" || !row.approved_release_id) {
+    if (!row || row.moderation_state !== "approved" || row.owner_state !== "visible" || !row.approved_release_id) {
       blocked.push({ id: item.workshopId, name: row?.name || item.name, reason: "extension_unavailable" });
       continue;
     }
@@ -1321,6 +1322,12 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
     }
   }
 
+  // 非作者測試房須在卡片清冊明確宣告支援房間（roomFunding.modes 非空，或只宣告 personal）；單人舊卡一律拒開房
+  if (accessMode !== "author_only" && !declaresRoomSupport(bundle.roleDetail)) {
+    await bumpOp(env.DB, "room_card_version", "capture", "denied");
+    throw new HttpError(403, "room_card_not_supported");
+  }
+
   // 房主開房時也核對自己對這些擴充的分級與地區資格（避免繞過成人或地區限制）
   if (bundle.extensions.length > 0) {
     const hostExtCheck = checkViewerExtensionRatings(bundle.extensions, {
@@ -1687,7 +1694,7 @@ export async function evaluateRoomExtensionsPolicy(
 
   const placeholders = ids.map((_, idx) => `?${idx + 1}`).join(",");
   const dbRows = await env.DB.prepare(
-    `SELECT id, name, rating, moderation_state, approved_release_id
+    `SELECT id, name, rating, moderation_state, owner_state, approved_release_id
      FROM workshops
      WHERE id IN (${placeholders})`,
   )
@@ -1697,6 +1704,7 @@ export async function evaluateRoomExtensionsPolicy(
       name: string;
       rating: string | null;
       moderation_state: string;
+      owner_state: string;
       approved_release_id: string | null;
     }>();
   const dbById = new Map(dbRows.results.map((r) => [r.id, r]));
@@ -1706,7 +1714,7 @@ export async function evaluateRoomExtensionsPolicy(
     if (row) {
       if (row.rating) ext.rating = row.rating;
       if (row.name) ext.name = row.name;
-      if (row.moderation_state !== "approved" || !row.approved_release_id) {
+      if (row.moderation_state !== "approved" || row.owner_state !== "visible" || !row.approved_release_id) {
         safetyBlockedIds.add(ext.workshopId);
       }
     }
@@ -1735,7 +1743,7 @@ export async function evaluateRoomExtensionsPolicy(
     for (const ext of effective) {
       const live = liveById.get(ext.workshopId);
       const liveReleaseId = live?.publishedReleaseId || live?.publication?.releaseId || "";
-      if (!live || live.moderationState !== "approved" || !liveReleaseId) {
+      if (!live || live.moderationState !== "approved" || live.ownerState !== "visible" || !liveReleaseId) {
         safetyBlockedIds.add(ext.workshopId);
         continue;
       }
@@ -1843,6 +1851,12 @@ export async function checkRoomJoinCardEligibility(
   if ((isAdult(decision.card) || isUnlisted) && !viewer.allowAdult) {
     return { ok: false, status: 403, error: "adult_content" };
   }
+  if (accessMode !== "author_only" && env.ROOM_SNAPSHOTS) {
+    const snap = await readRoomSnapshot(env, room.snapshot_hash).catch(() => null);
+    if (snap && !declaresRoomSupport(snap.roleDetail)) {
+      return { ok: false, status: 403, error: "room_card_not_supported" };
+    }
+  }
   const extDecision = await evaluateRoomExtensionsPolicy(env, room, viewer, { cardAccess: decision.access });
   if (!extDecision.allowed) {
     if (await closing(extDecision.status)) {
@@ -1898,6 +1912,17 @@ const declaresHostPay = (roleDetail: Record<string, unknown>): boolean => {
   const modes = (roleDetail.roomFunding as { modes?: unknown } | null | undefined)?.modes;
   return Array.isArray(modes) && modes.includes("host");
 };
+
+/** 卡片是否明確宣告支援多人房間：roomFunding.modes 非空，或只宣告 personal 皆算。 */
+export function declaresRoomSupport(roleDetail: Record<string, unknown>): boolean {
+  const rf = roleDetail.roomFunding as { modes?: unknown; personal?: unknown } | null | undefined;
+  if (!rf || typeof rf !== "object") return false;
+  const hasModes = Array.isArray(rf.modes) && rf.modes.some((m) => typeof m === "string" && m.trim().length > 0);
+  const hasPersonal = rf.personal === true
+    || (typeof rf.personal === "string" && rf.personal.trim().length > 0)
+    || (Array.isArray(rf.personal) && rf.personal.some((p) => typeof p === "string" && p.trim().length > 0));
+  return hasModes || hasPersonal;
+}
 
 /**
  * 房間共同 AI 開局所需資訊，全部取自房間鎖住的那一版（快照＋pinned_role_id），不讀卡片現在的狀態。
@@ -2175,6 +2200,10 @@ async function authorizeRoomMemberRead(
   }
 
   const snapshot = await readRoomSnapshot(c.env, room.snapshot_hash);
+  if (accessMode !== "author_only" && !declaresRoomSupport(snapshot.roleDetail)) {
+    await bumpOp(c.env.DB, "room_card_version", "read", "denied");
+    throw new HttpError(403, "room_card_not_supported");
+  }
   await bumpOp(c.env.DB, "room_card_version", "read", "allowed");
   return { room, snapshot, extensions: extDecision.extensions };
 }

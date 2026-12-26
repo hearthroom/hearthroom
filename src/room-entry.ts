@@ -57,7 +57,7 @@ export interface RoomPageVersion { version?: string; roleId?: string; workshopHa
 export interface RoomCard { id: number; name: string; coverUrl: string | null }
 export type RoomCardCheck =
   | { ok: true; card: RoomCard; /** 原稿的角色編號；還沒登記的草稿沒有卡號，網頁認得的是它。 */ sourceRoleId?: string; version: string; extensions: RoomExtensionView[] }
-  | { ok: false; reason: "gone" | "adult" | "region" | "closed" }
+  | { ok: false; reason: "gone" | "adult" | "region" | "closed" | "unsupported" }
   | { ok: false; reason: "extensions"; card: RoomCard; extensions: RoomExtensionView[] };
 /** 房間鎖住的那一版卡片。capture 不行就丟 HttpError。 */
 export interface RoomCards {
@@ -229,7 +229,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     if (!preview) return c.json({ kind: "unavailable" });
     const card = await deps.cards.check(c, id.toString(), await viewerOf(c), !inside);
     // 過了這一關，回應才能帶卡名與房裡的人
-    if (!card.ok && card.reason !== "extensions") return c.json({ kind: ({ gone: "unavailable", closed: "card_closed", adult: "adult", region: "region" } as const)[card.reason] });
+    if (!card.ok && card.reason !== "extensions") return c.json({ kind: ({ gone: "unavailable", closed: "card_closed", adult: "adult", region: "region", unsupported: "unsupported" } as const)[card.reason] });
     const self = await roomFace(c.env, member.id, id.toString());
     return c.json({
       kind: "open", cardName: card.card.name, coverUrl: card.card.coverUrl, hostName: preview.host.name, members: preview.people, memberCount: preview.people.length,
@@ -249,6 +249,7 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
     const person = await personOf(c, member, id.toString());
     const join = { text: await textRules(c), join: { spectator: b.spectator === true, resume: b.resume as number | undefined } };
     if (!card.ok) {
+      if (card.reason === "unsupported") throw refuse("NOT_ALLOWED", { reason: "room_card_not_supported" });
       // 進不去的房間不說是卡片的問題，跟沒有這間一樣
       if (card.reason !== "gone") throw refuse(await room.preview(member.id) ? "NOT_ALLOWED" : "ROOM_UNAVAILABLE");
       // 這一間結束了，原本的成員可能還有開好的下一間：由房間回答。沒有這個版本，進不去任何房間

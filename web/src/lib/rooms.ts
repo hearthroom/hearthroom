@@ -230,6 +230,7 @@ export type RoomInvite =
   | { kind: "adult" }
   | { kind: "region" }
   | { kind: "card_closed" }
+  | { kind: "unsupported" }
   /** 被處分的這段時間；until 是結束的毫秒時間。不說是誰檢舉、為了什麼。 */
   | { kind: "restricted"; until: number };
 

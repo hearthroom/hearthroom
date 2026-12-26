@@ -64,6 +64,7 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
       if (kept("region_unavailable")) return { ok: false, reason: "region" };
       if (kept("adult_content")) return { ok: false, reason: "adult" };
       if (found.error === "extension_unusable" && found.card) return { ok: false, reason: "extensions", card: shown(c, found.card), extensions: found.extensions ?? [] };
+      if (found.error === "room_card_not_supported") return { ok: false, reason: "unsupported" };
       return { ok: false, reason: found.error === "adult_content" ? "adult" : found.error === "region_unavailable" ? "region" : found.error === "card_private_unavailable" ? "closed" : "gone" };
     },
     openAi: (c, roomId, room, declared) => openRoomAi(c.env, roomId, room, lang(c), declared),
