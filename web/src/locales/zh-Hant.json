@@ -7599,6 +7599,8 @@
   "visibility.event.public": "審核通過後先不公開，到賽事公開卡片的時間才公開。",
   "visibility.event.keep": "這張卡仍在「{title}」的參賽名單上。需要重新送審並通過審核才能發布。",
   "visibility.event.giveUp": "禁止更新期間需要更新機會才能再次送審「{title}」的參賽卡。",
+  "visibility.event.released": "這張卡正在參加「{title}」，目前禁止更新。公開範圍可以改為僅自己，內容沒改就能再恢復公開。",
+  "visibility.event.comeBack": "這張卡仍在「{title}」的參賽名單上，內容沒改就能直接恢復公開。",
   "events.error.event_signup_not_open": "這一屆還沒開始報名，請等報名開始再來。",
   "events.error.event_signup_closed": "這一屆已停止報名，不能再報名、換卡或退出。可以等下一屆。",
   "events.error.event_entry_removed": "這張卡已被移出這一屆，不能再報名。請換一張卡。",

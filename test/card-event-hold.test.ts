@@ -701,6 +701,93 @@ describe("live event release", () => {
     expect((await env.DB.prepare("SELECT published_at FROM rank_publications").all()).results).toEqual([{published_at:start}, {published_at:start}]);
   });
 
+  describe("bringing a released card back", () => {
+    /** 替身後端預設不比對內容；這裡讓核准過、沒有存過新內容的卡回報「跟核准版相同」。 */
+    let edited: Set<string>;
+    beforeEach(() => {
+      edited = new Set();
+      const owner = workPolicyGateway.owner;
+      vi.spyOn(workPolicyGateway, "owner").mockImplementation(async (...args) => {
+        const view = await owner(...args);
+        if (!view.approvedRoleId) return view;
+        return edited.has(args[2]) ? { ...view, restorable: false, revisionState: "changed", restoreReason: "content_changed" }
+          : { ...view, restorable: view.restriction === "none", revisionState: "same", restoreReason: "none" };
+      });
+    });
+    async function setAccess(source: string, targetAccess: string, on: typeof env = env) {
+      const { json } = await call("GET", `/v1/me/cards/${source}/visibility`);
+      const ctx = createExecutionContext();
+      const res = await worker.fetch(new Request(`https://e.test/v1/me/cards/${source}/visibility`, {
+        method: "POST", headers: { ...bearer("author"), "Content-Type": "application/json" },
+        body: JSON.stringify({ operationId: crypto.randomUUID(), targetAccess, expectedPolicyRevision: json.workVisibility.policyRevision, expectedApprovalRevision: json.workVisibility.approvalRevision }),
+      }), on, ctx);
+      await waitOnExecutionContext(ctx);
+      return { status: res.status, json: (await res.json().catch(() => null)) as any };
+    }
+    const row = () => first("SELECT group_no,entered_at,update_credits,state FROM card_event_entries WHERE source_role_id=?", A);
+    /** 隨賽事放出，然後作者改成僅自己。 */
+    async function releasedThenPrivate() {
+      const clock = vi.spyOn(Date, "now").mockReturnValue(start - 2 * DAY_MS);
+      await liveCup();
+      await hold(A);
+      clock.mockReturnValue(start + HOUR);
+      await env.DB.prepare("UPDATE card_events SET content_resume_at=? WHERE id='cup'").bind(start + 5 * DAY_MS).run();
+      await releaseEventCards(env, start + HOUR);
+      await releaseEventCards(env, start + HOUR);
+      expect(await visible()).toBe(1);
+      expect((await setAccess(A, "private")).status).toBe(200);
+      expect(await visible()).toBe(0);
+      return clock;
+    }
+
+    it("goes back to public by itself when nothing changed, during the pause and after the event", async () => {
+      const clock = await releasedThenPrivate();
+      const before = [await row(), (await card(A))!.registered_at];
+      expect((await setAccess(A, "public")).json).toMatchObject({ workVisibility: { access: "public" } });
+      expect(await visible()).toBe(1);
+      expect([await row(), (await card(A))!.registered_at]).toEqual(before);
+      clock.mockReturnValue(start + 60 * DAY_MS);
+      await setEvent("settled");
+      expect((await setAccess(A, "private")).status).toBe(200);
+      expect((await setAccess(A, "public")).status).toBe(200);
+    });
+
+    it("still needs a review for changed content, and stays closed to link holders", async () => {
+      await releasedThenPrivate();
+      await refused(setAccess(A, "unlisted"), 409, "event_entry_locked");
+      edited.add(A);
+      await refused(setAccess(A, "public"), 409, "review_required");
+      expect(await visible()).toBe(0);
+      edited.delete(A); // 改回核准過的內容
+      expect((await setAccess(A, "public")).status).toBe(200);
+    });
+
+    it("does not undo a moderation restriction", async () => {
+      await releasedThenPrivate();
+      await env.DB.prepare("UPDATE cards SET public_blocked=1 WHERE source_role_id=?").bind(A).run();
+      expect((await setAccess(A, "public")).status).toBe(409);
+      expect(await visible()).toBe(0);
+    });
+
+    it.each([
+      ["a rehearsal", "UPDATE card_events SET rehearsal=1 WHERE id='cup'"],
+      ["a group whose time has not come", `UPDATE card_event_groups SET release_at=${start + DAY_MS} WHERE event_id='cup'`],
+      ["a card that never went public", "UPDATE cards SET last_public_version_id=NULL"],
+    ])("stays locked for %s", async (_name, change) => {
+      await releasedThenPrivate();
+      await env.DB.prepare(change).run();
+      await refused(setAccess(A, "public"), 409, "event_entry_locked");
+      expect(await visible()).toBe(0);
+    });
+
+    it("is refused when the release stops counting between the check and the write", async () => {
+      await releasedThenPrivate();
+      const late = racing(/INSERT OR IGNORE INTO author_visibility_operations/, () => env.DB.prepare("UPDATE card_events SET rehearsal=1 WHERE id='cup'").run());
+      expect((await setAccess(A, "public", late)).status).toBe(409);
+      expect(await visible()).toBe(0);
+    });
+  });
+
   it("labels entered cards in the review queue and detail, keeping regular submissions separate", async () => {
     await env.DB.prepare("UPDATE card_events SET intro=? WHERE id='cup'")
       .bind(JSON.stringify({ en: "Submit an original story.", "zh-Hant": "請繳交原創故事。" })).run();

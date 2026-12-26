@@ -7599,6 +7599,8 @@
   "visibility.event.public": "After approval the card stays private until the event releases its cards.",
   "visibility.event.keep": "The card stays entered in {title}. Submit it for review again to publish it.",
   "visibility.event.giveUp": "While updates are paused, resubmitting to {title} requires an update credit.",
+  "visibility.event.released": "This card is competing in {title} and updates are paused. You can set it to Only me and make it public again as long as nothing changes.",
+  "visibility.event.comeBack": "The card stays entered in {title}. You can make it public again right away as long as nothing changes.",
   "events.error.event_signup_not_open": "Entries for this event haven’t opened yet. Come back when they do.",
   "events.error.event_signup_closed": "Entries for this event have closed, so cards can’t be entered, swapped or withdrawn. You can enter the next one.",
   "events.error.event_entry_removed": "This card was removed from this event and can’t enter it again. Choose another card.",

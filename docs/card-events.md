@@ -78,7 +78,11 @@ Entered cards must never have been public and must be set to Only me
   capture read that column. At release, a card under a draft-transfer gate stays queued until
   the gate is released; the rest of its group goes out on time.
   Each held approval bumps `hearthroom_card_event_total{operation="hold",outcome="held"}`.
-- **Share lock.** An entered card can't be shared by link (`event_entry_locked`).
+- **Share lock.** An entered card can't be shared by link (`event_entry_locked`), because a link
+  serves the latest saved draft and would bypass the update pause. Once the card has gone public
+  with its group, an author who set it to Only me can make it public again under the same rules as
+  any other card: unchanged content comes back at once, changed content needs a review. This holds
+  during the update pause and after the edition ends. Scoring time keeps running while it is private.
 - **Automatic review.** Entrants complete a missing rating questionnaire at signup.
   At signup close the minute job sends eligible private drafts to the managed seal queue.
   It uses the saved rating, the normal quota and the sealed contents, without saving login
@@ -121,7 +125,7 @@ ranks only apply to a single edition.
 | `event_card_shared` | 409 | author, entering a card not set to Only me |
 | `event_card_taken` | 409 | author, entering a card already in another edition |
 | `event_replace_invalid` | 409 | author, swapping out a card that is no longer entered |
-| `event_entry_locked` | 409 | author, sharing an entered card |
+| `event_entry_locked` | 409 | author, sharing an entered card, or making it public before it was released |
 | `event_content_locked` | 409 | author, editing or submitting during a pause with no update credits |
 | `event_operation_repeated` | 409 | staff, reusing an operation id with different content (status change, entry removal) |
 | `event_entry_unmanaged` | 409 | reviewer, approving an entered card where it can't be held |

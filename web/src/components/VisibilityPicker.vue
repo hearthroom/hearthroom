@@ -38,15 +38,17 @@ const quotaBlocked=computed(()=>props.value?.restriction==='none'&&!pending.valu
 const waitNote=computed(()=>quotaWaitNote(props.event));
 /** 禁止更新期間沒有額外次數的卡片不能重新送審。 */
 const eventLocked=computed(()=>!!props.event?.contentLocked);
+/** 隨賽事公開過、內容也沒改：改成僅自己之後可以直接設回公開。 */
+const eventReturn=computed(()=>!!props.event?.released&&!!props.value?.actions.includes('restore_public'));
 const started=computed(()=>!!props.event&&!props.event.rehearsal&&['running','ended'].includes(props.event.phase));
-const eventNotice=computed(()=>started.value&&!eventLocked.value?t("events.editor.fixed"):props.event?t(`visibility.event.${eventLocked.value?'locked':(props.event.phase==='signup'?'signup':'closed')+(props.event.rehearsal?'.trial':'')}`,{title:props.event.title}):'');
+const eventNotice=computed(()=>started.value&&!eventLocked.value?t("events.editor.fixed"):props.event?t(`visibility.event.${eventLocked.value?(eventReturn.value?'released':'locked'):(props.event.phase==='signup'?'signup':'closed')+(props.event.rehearsal?'.trial':'')}`,{title:props.event.title}):'');
 /** 參賽卡審核通過後先不公開；已經放出的就照一般的說明 */
 const eventPublic=computed(()=>props.event&&!eventLocked.value&&!started.value&&props.value?.access!=='public'?t(props.event.rehearsal?'events.trial':'visibility.event.public'):'');
 function disabled(access:WorkAccess){
  if(props.newCard||busy.value||!props.value||props.value.syncState!=='complete')return true;
  if(access===props.value.access&&access!=='public')return false;
- // 參賽期間伺服器不讓卡片打開給別人，只剩「改為僅自己」與送審
- if(props.event&&(access==='unlisted'||(access==='public'&&(eventLocked.value||props.value.actions.includes('restore_public')))))return true;
+ // 參賽期間伺服器不讓卡片打開給別人，只剩「改為僅自己」與送審；隨賽事公開過、內容沒改的可以設回公開
+ if(props.event&&(access==='unlisted'||(access==='public'&&(props.value.actions.includes('restore_public')?!props.event.released:eventLocked.value))))return true;
  if(access==='private')return !props.value.actions.includes('set_private');
  if(access==='unlisted')return !props.value.actions.includes('set_unlisted');
  return pending.value||(props.value.restriction!=='none'&&!delistedReview.value)||props.dirty||!!props.missing||registrationQuotaFull.value||(!props.value.actions.includes('restore_public')&&!canSubmit.value);
@@ -113,7 +115,7 @@ async function copy(){try{await navigator.clipboard.writeText(props.shareUrl??''
    <button v-if="value?.actions.includes('cancel_review')" type="button" class="btn btn--ghost" :disabled="busy" @click="cancel=true;selected=value?.access??null">{{ t('visibility.action.cancelReview') }}</button>
    <div v-if="changed&&value" class="notice visibility-effect" role="status">
     <p v-if="pending&&!cancel&&value.review==='pending'">{{ t('visibility.review.cancelling') }}</p><p>{{ effect }}</p>
-    <p v-if="event&&(cancel||selected==='private')">{{ t(`visibility.event.${eventLocked?'giveUp':'keep'}`,{title:event.title}) }}</p>
+    <p v-if="event&&(cancel||selected==='private')">{{ t(`visibility.event.${eventReturn&&!cancel?'comeBack':eventLocked?'giveUp':'keep'}`,{title:event.title}) }}</p>
     <p v-if="selected==='unlisted'&&!cancel">{{ t('visibility.link.savedContent') }}</p>
     <p v-if="dirty&&!cancel&&selected!=='public'">{{ t('visibility.change.unsaved') }}</p>
     <p v-if="value.update==='pending'&&!cancel&&selected!=='public'">{{ t('visibility.review.cancelUpdate') }}</p>

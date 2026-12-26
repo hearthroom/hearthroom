@@ -7599,6 +7599,8 @@
   "visibility.event.public": "审核通过后先不公开，到赛事公开卡片的时间才公开。",
   "visibility.event.keep": "这张卡仍在“{title}”的参赛名单上。需要重新送审并通过审核才能发布。",
   "visibility.event.giveUp": "禁止更新期间需要更新机会才能再次送审“{title}”的参赛卡。",
+  "visibility.event.released": "这张卡正在参加“{title}”，目前禁止更新。可见范围可以改为仅自己，内容没改就能再恢复公开。",
+  "visibility.event.comeBack": "这张卡仍在“{title}”的参赛名单上，内容没改就能直接恢复公开。",
   "events.error.event_signup_not_open": "这一届还没开始报名，请等报名开始再来。",
   "events.error.event_signup_closed": "这一届已停止报名，不能再报名、换卡或退出。可以等下一届。",
   "events.error.event_entry_removed": "这张卡已被移出这一届，不能再报名。请换一张卡。",

@@ -7599,6 +7599,8 @@
   "visibility.event.public": "審査に通ってもすぐには公開されず、大会のカード公開日に公開されます。",
   "visibility.event.keep": "「{title}」の参加登録は残ります。公開には再提出と承認が必要です。",
   "visibility.event.giveUp": "「{title}」の更新停止中は、再提出に更新許可が必要です。",
+  "visibility.event.released": "このカードは「{title}」に参加中で、現在は更新停止中です。「自分のみ」に変更しても、内容が同じなら公開に戻せます。",
+  "visibility.event.comeBack": "「{title}」の参加登録は残ります。内容が同じなら、そのまま公開に戻せます。",
   "events.error.event_signup_not_open": "この大会の受付はまだ始まっていません。受付開始後にもう一度お試しください。",
   "events.error.event_signup_closed": "この大会の受付は終了したため、エントリー、入れ替え、辞退はできません。次回の開催をお待ちください。",
   "events.error.event_entry_removed": "このカードはこの大会から外されたため、再エントリーできません。別のカードを選んでください。",

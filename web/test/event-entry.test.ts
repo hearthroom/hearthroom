@@ -1281,6 +1281,47 @@ describe("refusals while a card is entered", () => {
     expect(box.querySelector(".visibility-effect")!.textContent).toContain(T("visibility.event.giveUp", { title: "織夢杯" }));
   });
 
+  describe("a card the event has already released", () => {
+    const restorable = { everPublic: true, restorable: true, revisionState: "same", restoreReason: "none", actions: ["set_private", "set_unlisted", "restore_public"] };
+    const panel = async (visibility: Record<string, unknown>, o: Partial<Entry> = {}, event: Record<string, unknown> = {}) => {
+      events = [cup({ phase: "running", contentUntil: NOW - DAY, contentResumeAt: NOW + DAY, groups: [{ no: 1, releaseAt: NOW - DAY }], ...event })];
+      entries.cup = [entry("r1", { review: "approved", group: 1, published: true, ...o })];
+      m.visibility.mockResolvedValue({ workVisibility: policy(visibility) });
+      await mount(CardOwnerActions, "/cards/100021", { card });
+      await press(one(".author-visibility > button"));
+      return one(".visibility-picker")!;
+    };
+    const choices = (box: HTMLElement) => [...box.querySelectorAll<HTMLInputElement>("input[type=radio]")].map((i) => [i.value, i.disabled]);
+
+    it("offers public again while updates are paused, and sends only the visibility change", async () => {
+      const box = await panel(restorable);
+      expect(choices(box)).toEqual([["private", false], ["unlisted", true], ["public", false]]);
+      expect(box.textContent).toContain(T("visibility.event.released", { title: "織夢杯" }));
+      expect(box.textContent).toContain(T("visibility.public.restore"));
+      m.change.mockResolvedValue({ workVisibility: PUBLIC, operation: { operationId: "o", state: "complete" } });
+      await press(one('.visibility-picker input[value="public"]'));
+      await press(one("[data-visibility-apply]"));
+      expect(m.change.mock.calls[0]).toEqual(expect.arrayContaining([expect.objectContaining({ targetAccess: "public" })]));
+    });
+
+    it("says before going private that it can come back unchanged", async () => {
+      const box = await panel({ ...restorable, access: "public", effectiveAccess: "everyone" });
+      await press(one('.visibility-picker input[value="private"]'));
+      expect(box.querySelector(".visibility-effect")!.textContent).toContain(T("visibility.event.comeBack", { title: "織夢杯" }));
+      expect(box.querySelector(".visibility-effect")!.textContent).not.toContain(T("visibility.event.giveUp", { title: "織夢杯" }));
+    });
+
+    it("keeps public locked for changed content without an update credit", async () => {
+      const changed = await panel({ everPublic: true, revisionState: "changed", restoreReason: "content_changed", actions: ["set_private", "set_unlisted", "submit_review"] });
+      expect(choices(changed)).toEqual([["private", false], ["unlisted", true], ["public", true]]);
+      expect(changed.textContent).toContain(T("visibility.event.locked", { title: "織夢杯" }));
+    });
+
+    it("keeps public locked for a card the event has not released", async () => {
+      expect(choices(await panel(restorable, { published: undefined }))).toEqual([["private", false], ["unlisted", true], ["public", true]]);
+    });
+  });
+
   it("before it, cancelling says the card stays on the list and has to pass again", async () => {
     entries.cup = [entry("r1", { review: "pending" })];
     m.visibility.mockResolvedValue({ workVisibility: policy({ review: "pending", actions: ["set_private", "set_unlisted", "cancel_review"] }) });

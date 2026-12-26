@@ -88,14 +88,15 @@ export const myEvents = (items: EventSummary[], token: string): Promise<MyEvent[
   Promise.all(items.filter((e) => e.entryMode === "signup" && LIVE.includes(e.phase))
     .map(async (event) => ({ event, ...(await fetchMyEntries(event.id, token)) })));
 /** 預發布已核准的審核單在上架前仍是 pending，對作者要顯示真實的審核進度。 */
-export type EnteredEvent = EventSummary & { heldApproval?: boolean; contentLocked?: boolean; updateCredits?: number; autoStatus?: string; waitsUntil?: number };
+/** released：這張卡已經隨賽事公開過，改成僅自己之後可以照一般卡設回公開。 */
+export type EnteredEvent = EventSummary & { heldApproval?: boolean; released?: boolean; contentLocked?: boolean; updateCredits?: number; autoStatus?: string; waitsUntil?: number };
 /** 首批公開取決於放出時間，內容截止可以更晚。 */
 export const firstBatchDeadline = (e: EventSummary) => e.groups[0]?.releaseAt ?? e.contentUntil!;
 export function entryStatus(m: MyEvent | undefined, roleId: string, now: number): EnteredEvent | null {
   if (!m) return null;
   const e = m.entries.find(e => e.roleId === roleId && !e.removed);
   if (!e) return null;
-  return { ...m.event, heldApproval: e.review === "approved" && !e.published, updateCredits: e.updateCredits, autoStatus: e.autoStatus, waitsUntil: e.waitsUntil, contentLocked: !e.updateCredits && eventContentLocked(m.event.phase, m.event.contentUntil, now, m.event.contentResumeAt) };
+  return { ...m.event, heldApproval: e.review === "approved" && !e.published, released: !!e.published && !m.event.rehearsal, updateCredits: e.updateCredits, autoStatus: e.autoStatus, waitsUntil: e.waitsUntil, contentLocked: !e.updateCredits && eventContentLocked(m.event.phase, m.event.contentUntil, now, m.event.contentResumeAt) };
 }
 /** 已通過、還沒公開的卡要顯示的字，以卡片代號查。審核單在公開前仍是 pending，只看單子會說成審核中。 */
 export async function heldApprovals(token: string): Promise<Record<string, string>> {

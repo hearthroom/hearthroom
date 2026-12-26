@@ -343,6 +343,18 @@ export async function activeEntry(db: D1Database, provider: ProviderId, roleId: 
 }
 
 /**
+ * 這張參賽卡已經隨賽事公開過：它那一組放出了，它自己也上架過。之後設回公開照一般卡的判斷（裁決 D-20261226-09）；
+ * 恢復的是核准版，不會繞過禁止更新。只看這張卡，不等同組其他還沒處理完的。依序綁供應商、卡片代號、現在時間。
+ */
+export const EVENT_RELEASED = `EXISTS (SELECT 1 FROM card_event_entries e JOIN card_events ev ON ev.id = e.event_id
+  JOIN card_event_groups g ON g.event_id = e.event_id AND g.no = e.group_no
+  JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
+  WHERE e.provider = ? AND e.source_role_id = ? AND e.state = 'entered' AND ev.rehearsal = 0 AND ev.state IN ('open','settled')
+    AND g.release_at <= ? AND c.last_public_version_id IS NOT NULL AND c.event_release_held = 0)`;
+export const eventReleased = async (db: D1Database, provider: ProviderId, roleId: string, now: number): Promise<boolean> =>
+  !!(await db.prepare(`SELECT ${EVENT_RELEASED} AS ok`).bind(provider, roleId, now).first("ok"));
+
+/**
  * 內容截止前允許原卡更新送審，與報名截止和開賽分開判斷。沒參賽的卡只付一次索引查詢。
  * 帶了 memberId 而卡片不是他報的就放行，由呼叫端照原本的規則拒絕，不先透露這張卡在參賽。
  */

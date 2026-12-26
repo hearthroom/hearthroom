@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "title": {
+    "zh-Hant": "參賽卡公開後改成僅自己，只要內容沒改，就能直接恢復公開。",
+    "zh-Hans": "参赛卡公开后改成仅自己，只要内容没改，就能直接恢复公开。",
+    "en": "An event card you set to Only me after its release can go public again right away if nothing changed.",
+    "ja": "公開後に「自分のみ」にした参加カードも、内容が同じならそのまま公開に戻せます。",
+    "ko": "공개된 뒤 ‘나만 보기’로 바꾼 참가 카드도 내용이 그대로면 바로 다시 공개할 수 있어요."
+  }
+}
