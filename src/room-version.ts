@@ -221,7 +221,7 @@ export interface CapturedRoomCardVersion {
   reused: boolean;
   pinnedExtensions: PinnedRoomExtension[];
   extensions: RoomExtensionSummary[];
-  /** 這一版卡片宣告了房間共同 AI 可以由房裡的一個人支付。 */
+  /** 舊版計費端未提供 roomSupported 時，從請客或分攤宣告判斷是否開啟房間共同 AI。 */
   hostPay: boolean;
   roomSupported?: boolean;
 }
@@ -1918,7 +1918,7 @@ export async function listActiveRoomIdsByCard(
 const roomAiDeclaration = (roleDetail: Record<string, unknown>) => {
   const { modes } = (roleDetail.roomFunding as { modes?: unknown } | null) ?? {};
   return {
-    hostPay: Array.isArray(modes) && modes.includes("host"),
+    hostPay: Array.isArray(modes) && (modes.includes("host") || modes.includes("split")),
     ...("roomSupported" in roleDetail ? { roomSupported: roleDetail.roomSupported === true } : {}),
   };
 };

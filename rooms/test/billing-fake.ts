@@ -16,7 +16,7 @@ export const secrets = env as unknown as Required<Pick<Env, "BILLING_SECRET" | "
 type Wire = Record<string, unknown>;
 export type Sent = { path: string; body: Wire & WireRoster };
 const ROSTER = ["action", "roomId", "revision", "leaderTerm", "ended", "members"];
-const ROSTER_MAY = ["sleeping", "sleepCount"];
+const ROSTER_MAY = ["sleeping", "sleepCount", "roundEnded"];
 const CALL = [...ROSTER, "ai", "step", "vars", "to", "unwatchedSeconds", "idleSeconds"];
 const CALL_MAY = [...ROSTER_MAY, "by", "byConfirmed", "retryId", "worldbooks", "tool", "label", "messages"];
 const fits = (body: Wire, must: string[], may: string[] = []) => must.every((k) => k in body) && Object.keys(body).every((k) => must.includes(k) || may.includes(k));
@@ -25,7 +25,9 @@ const goodRoster = (b: Wire & WireRoster) => {
   const hasSleep = "sleeping" in b || "sleepCount" in b;
   const sleepOk = !hasSleep || (typeof b.sleeping === "boolean" && whole(b.sleepCount));
   return sleepOk && whole(b.revision) && b.revision > 0 && whole(b.leaderTerm) && typeof b.ended === "boolean"
-    && b.members.every((m) => fits(m as unknown as Wire, ["memberId", "accountNumId", "status"]) && whole(m.accountNumId) && ["present", "offline", "left", "removed"].includes(m.status))
+    && (b.roundEnded === undefined || typeof b.roundEnded === "boolean")
+    && b.members.every((m) => fits(m as unknown as Wire, ["memberId", "accountNumId", "status"], ["offlineSince"]) && whole(m.accountNumId) && ["present", "offline", "left", "removed"].includes(m.status)
+      && (m.offlineSince === undefined || (m.status === "offline" && typeof m.offlineSince === "string" && Number.isFinite(Date.parse(m.offlineSince)))))
     && new Set(b.members.map((m) => m.accountNumId)).size === b.members.length;
 };
 
@@ -73,7 +75,7 @@ export function fakeBilling(write: LocalRoomAi, touched: () => void = () => {}, 
     const hasSleep = "sleeping" in body || "sleepCount" in body;
     if (room.keepDays === 0 && hasSleep) { problems.push(`unexpected sleep fields on normal room: ${raw.slice(0, 200)}`); return refused("invalid_request", 400); }
     if (body.revision < room.roster.revision) return refused("room_report_stale", 409);
-    const rosterKeys = hasSleep ? [...ROSTER, ...ROSTER_MAY] : ROSTER;
+    const rosterKeys = [...ROSTER, ...ROSTER_MAY.filter((key) => key in body)];
     const { action: _a, ...roster } = Object.fromEntries(rosterKeys.map((k) => [k, body[k]])) as unknown as WireRoster & { action: string };
     const nextSleepCount = hasSleep ? (body.sleepCount as number) : room.sleepCount;
     if (nextSleepCount < room.sleepCount) return refused("room_report_conflict", 409);

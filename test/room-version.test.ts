@@ -1954,6 +1954,28 @@ describe("multiplayer room card version & host extension snapshot", () => {
     expect(v1RoleId).toBeTruthy();
   }, T);
 
+  it("opens room AI when card declares split-only roomFunding mode", async () => {
+    const managed = await seedManagedCard({ access: "public" });
+    managed.state.details.set(managed.v1RoleId, {
+      characterRoleId: managed.v1RoleId,
+      roleName: "Split Card v1",
+      accountNumId: 11,
+      revisionHash: "rev-split-v1",
+      roomFunding: { modes: ["split"] },
+    });
+    installProviderMock(managed.sourceRoleId, managed.workId, managed.state);
+    const now = Date.now();
+    const res = await captureRoomCardVersion(env, {
+      roomId: "rid_split_only_1",
+      cardRef: String(managed.card.id),
+      viewerAllowAdult: true,
+      now,
+    });
+    expect(res.hostPay).toBe(true);
+    const row = (await readActiveRoomCardVersion(env.DB, "rid_split_only_1", now + 1000))!;
+    expect(await roomDeclaresAi(env, row)).toBe(true);
+  }, T);
+
   it("uses indexed query plans (zero table scans) for all new D1 queries", async () => {
     const queries = [
       ["SELECT * FROM room_card_versions WHERE room_id = ?", ["rid_room_0001"]],

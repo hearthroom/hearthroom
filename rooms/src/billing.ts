@@ -9,13 +9,18 @@ import { ROOM_AI_REFUSALS, type RoomAiAnswer, type RoomAiFunding, type RoomAiOrd
 export interface BillingReply { status: number; body: Record<string, unknown> }
 export const record = (v: unknown): v is Record<string, unknown> => !!v && typeof v === "object" && !Array.isArray(v);
 
-export interface WireRoster { roomId: string; revision: number; leaderTerm: number; ended: boolean; sleeping?: boolean; sleepCount?: number; members: Array<{ memberId: string; accountNumId: number; status: string }> }
+export interface WireRoster { roomId: string; revision: number; leaderTerm: number; ended: boolean; roundEnded?: boolean; sleeping?: boolean; sleepCount?: number; members: Array<{ memberId: string; accountNumId: number; status: string; offlineSince?: string }> }
 /** 引擎只認成員代號，帳號在這裡才換上。換不到的不寫：名單上沒有的人就當作不在，不能支付。一般房不帶 sleeping 與 sleepCount。 */
-export const wireRoster = (roomId: string, { revision, leaderTerm, ended, sleeping, sleepCount, members }: RoomRoster, accounts: ReadonlyMap<string, number>): WireRoster => ({
+export const wireRoster = (roomId: string, { revision, leaderTerm, ended, roundEnded, sleeping, sleepCount, members }: RoomRoster, accounts: ReadonlyMap<string, number>): WireRoster => ({
   roomId, revision, leaderTerm, ended,
+  ...(roundEnded && !ended ? { roundEnded: true } : {}),
   ...(sleeping !== undefined ? { sleeping } : {}),
   ...(sleepCount !== undefined ? { sleepCount } : {}),
-  members: members.flatMap(({ memberId, status }) => { const accountNumId = accounts.get(memberId); return accountNumId === undefined ? [] : [{ memberId, accountNumId, status }]; }),
+  members: members.flatMap(({ memberId, status, offlineSince }) => {
+    const accountNumId = accounts.get(memberId);
+    if (accountNumId === undefined) return [];
+    return [{ memberId, accountNumId, status, ...(!ended && status === "offline" && typeof offlineSince === "number" ? { offlineSince: new Date(offlineSince).toISOString() } : {}) }];
+  }),
 });
 
 type Call = Extract<RoomAiOrder, { act: "call" }>;
