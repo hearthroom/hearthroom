@@ -76,13 +76,17 @@ roomModerationRoutes.get("/v1/moderation/room-reports", async (c) => {
   try {
     const s = await staff(c);
     humanOnly(s.agent);
-    const tab = (c.req.query("tab") ?? "open") as "open" | "closed";
-    if (tab !== "open" && tab !== "closed") throw new HttpError(400, "invalid_arguments");
+    const tab = (c.req.query("tab") ?? "open") as "open" | "closed" | "all";
+    if (tab !== "open" && tab !== "closed" && tab !== "all") throw new HttpError(400, "invalid_arguments");
+    const rawQ = c.req.query("q");
+    if (rawQ !== undefined && rawQ.length > 100) throw new HttpError(400, "invalid_arguments");
+    const q = (rawQ ?? "").trim();
+    if (tab === "all" && !q) throw new HttpError(400, "invalid_arguments");
     const offset = Number(c.req.query("offset") ?? 0);
     const limit = c.req.query("limit") !== undefined ? Number(c.req.query("limit")) : undefined;
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 30_000) throw new HttpError(400, "invalid_arguments");
     if (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1 || limit > 50)) throw new HttpError(400, "invalid_arguments");
-    const out = await listRoomReportQueue(c.env.DB, s.member.id, { tab, offset, limit, now: Date.now() });
+    const out = await listRoomReportQueue(c.env.DB, s.member.id, { tab, q: q || undefined, offset, limit, now: Date.now() });
     outcome = "success";
     return c.json(out);
   } catch (err) {

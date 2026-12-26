@@ -1,5 +1,6 @@
 import { auditStmtIfChanged } from "./audit";
 import { bumpOp } from "./ops-metrics";
+import { isUuid, normalizeGroupUuid, normalizeRoomReportShortCode } from "./room-report-code";
 import { HttpError } from "./types";
 
 /**
@@ -65,6 +66,16 @@ const DETAIL_REPORTS_MAX = 50;
 
 const RESTRICTED_LIVE_SQL =
   "(g.restricted = 1 OR (g.card_id IS NOT NULL AND EXISTS (SELECT 1 FROM cards c WHERE c.id = g.card_id AND c.rating = 'R')))";
+
+const ROOM_REPORT_VISIBILITY_SQL = `
+  g.target_member_id <> ?1
+  AND g.target_account_class = ?3
+  AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
+  AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
+  AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
+  AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
+  AND (?2 = 1 OR NOT ${RESTRICTED_LIVE_SQL})
+`;
 
 export function isRoomMuteDuration(v: unknown): v is RoomMuteDuration {
   return typeof v === "string" && (ROOM_MUTE_DURATIONS as readonly string[]).includes(v);
@@ -203,6 +214,7 @@ function parseJsonObj(raw: string | null | undefined): Record<string, unknown> {
 
 type GroupRow = {
   id: string;
+  short_code: string | null;
   room_code: string;
   target_member_id: string;
   target_account_class: "normal" | "test";
@@ -305,33 +317,87 @@ async function assertNotRecusedForMember(db: D1Database, actorId: string, target
   if (groupConflict || reverseConflict || sharedRoom) throw new HttpError(403, "moderation_self_review");
 }
 
+/**
+ * Resolves a room-report group for read-only detail lookup by canonical full UUID `id` OR exact
+ * stored unique `short_code` (`RR-XXXX-XXXX`), enforcing recusal, account-class isolation, and R18.
+ * Mutations (`claim`, `close`) MUST NOT use short codes and look up strictly by canonical full UUID.
+ */
+async function resolveDetailRoomReportGroup(
+  db: D1Database,
+  idOrCode: string,
+  actorId: string,
+): Promise<{ group: GroupRow; isRestricted: boolean }> {
+  const selectSql = `
+    SELECT g.*,
+           CASE WHEN ${RESTRICTED_LIVE_SQL} THEN 1 ELSE 0 END AS live_restricted,
+           c.names AS card_names,
+           tm.handle AS target_handle,
+           COALESCE(NULLIF(tm.display_name, ''), tm.handle) AS target_display_name,
+           am.handle AS assignee_handle
+    FROM room_report_groups g
+    LEFT JOIN cards c ON c.id = g.card_id
+    LEFT JOIN members tm ON tm.id = g.target_member_id
+    LEFT JOIN members am ON am.id = g.assigned_to
+  `;
+
+  const shortCode = normalizeRoomReportShortCode(idOrCode);
+  const g = shortCode
+    ? await db.prepare(`${selectSql} WHERE g.short_code = ?`).bind(shortCode).first<GroupRow>()
+    : await db.prepare(`${selectSql} WHERE g.id = ?`).bind(normalizeGroupUuid(idOrCode)).first<GroupRow>();
+  if (!g) throw new HttpError(404, "room_report_not_found");
+  const isRestricted = await assertReviewerCanAccessGroup(db, g, actorId);
+  return { group: g, isRestricted };
+}
+
 export async function listRoomReportQueue(
   db: D1Database,
   actorId: string,
-  opts: { tab: "open" | "closed"; offset?: number; limit?: number; now: number },
+  opts: { tab: "open" | "closed" | "all"; q?: string; offset?: number; limit?: number; now: number },
 ) {
+  const q = (opts.q ?? "").trim();
+  if (opts.tab === "all" && !q) {
+    throw new HttpError(400, "invalid_arguments");
+  }
+  const offset = Math.max(0, Math.min(30_000, Math.floor(opts.offset ?? 0)));
+  const pageSize = Math.max(1, Math.min(PAGE_MAX, Math.floor(opts.limit ?? PAGE_DEFAULT)));
+
+  let qSql = "";
+  const qBinds: unknown[] = [];
+  if (q) {
+    const normalizedCode = normalizeRoomReportShortCode(q);
+    if (normalizedCode) {
+      qSql = " AND g.short_code = ?4";
+      qBinds.push(normalizedCode);
+    } else if (isUuid(q)) {
+      qSql = " AND g.id = ?4";
+      qBinds.push(q.toLowerCase());
+    } else {
+      return { items: [], total: 0, hasNext: false };
+    }
+  }
+
   const [allowRestricted, actorClass] = await Promise.all([
     reviewerCanReadRestricted(db, actorId),
     accountClassOf(db, actorId),
   ]);
-  const offset = Math.max(0, Math.min(30_000, Math.floor(opts.offset ?? 0)));
-  const pageSize = Math.max(1, Math.min(PAGE_MAX, Math.floor(opts.limit ?? PAGE_DEFAULT)));
 
-  const recusalSql = `
-    g.target_member_id <> ?1
-    AND g.target_account_class = ?5
-    AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
-    AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
-    AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
-    AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
-    AND (?2 = 1 OR NOT ${RESTRICTED_LIVE_SQL})
-  `;
-  const whereSql = opts.tab === "open"
-    ? `g.closed_at IS NULL AND ${recusalSql}`
-    : `g.closed_at IS NOT NULL AND ${recusalSql}`;
-  const orderSql = opts.tab === "open"
-    ? "ORDER BY g.due_at ASC, g.created_at ASC"
-    : "ORDER BY g.closed_at DESC, g.id ASC";
+  const statusSql = opts.tab === "open"
+    ? "g.closed_at IS NULL AND "
+    : opts.tab === "closed"
+      ? "g.closed_at IS NOT NULL AND "
+      : "";
+  const whereSql = `${statusSql}${ROOM_REPORT_VISIBILITY_SQL}${qSql}`;
+  // Exact unique-key lookups (`q` by short_code or UUID) match at most 1 row, so ordering by `g.id ASC`
+  // avoids TEMP B-TREE while open/closed listings follow their dedicated partial indexes.
+  const orderSql = q
+    ? "ORDER BY g.id ASC"
+    : opts.tab === "open"
+      ? "ORDER BY g.due_at ASC, g.created_at ASC"
+      : "ORDER BY g.closed_at DESC, g.id ASC";
+
+  const baseBinds: unknown[] = [actorId, allowRestricted ? 1 : 0, actorClass, ...qBinds];
+  const limitParam = baseBinds.length + 1;
+  const offsetParam = baseBinds.length + 2;
 
   // LEFT JOIN members & cards so deleted accounts/cards NEVER vanish from the queue!
   const [{ results }, totalRow] = await Promise.all([
@@ -348,13 +414,13 @@ export async function listRoomReportQueue(
       LEFT JOIN members am ON am.id = g.assigned_to
       WHERE ${whereSql}
       ${orderSql}
-      LIMIT ?3 OFFSET ?4
-    `).bind(actorId, allowRestricted ? 1 : 0, pageSize + 1, offset, actorClass).all<GroupRow>(),
+      LIMIT ?${limitParam} OFFSET ?${offsetParam}
+    `).bind(...baseBinds, pageSize + 1, offset).all<GroupRow>(),
     db.prepare(`
       SELECT COUNT(*) AS n
       FROM room_report_groups g
       WHERE ${whereSql}
-    `).bind(actorId, allowRestricted ? 1 : 0, 0, 0, actorClass).first<{ n: number }>(),
+    `).bind(...baseBinds).first<{ n: number }>(),
   ]);
 
   const parseCardNames = (raw: string | null | undefined): Record<string, string> | null => {
@@ -372,6 +438,7 @@ export async function listRoomReportQueue(
   const hasNext = results.length > pageSize;
   const items = results.slice(0, pageSize).map((g) => ({
     id: g.id,
+    shortCode: g.short_code ?? null,
     cardId: g.card_id,
     cardNames: parseCardNames(g.card_names),
     cardVersion: g.card_version,
@@ -405,22 +472,7 @@ export async function getRoomReportDetail(
     now: number;
   },
 ) {
-  const g = await db.prepare(`
-    SELECT g.*,
-           CASE WHEN ${RESTRICTED_LIVE_SQL} THEN 1 ELSE 0 END AS live_restricted,
-           c.names AS card_names,
-           tm.handle AS target_handle,
-           COALESCE(NULLIF(tm.display_name, ''), tm.handle) AS target_display_name,
-           am.handle AS assignee_handle
-    FROM room_report_groups g
-    LEFT JOIN cards c ON c.id = g.card_id
-    LEFT JOIN members tm ON tm.id = g.target_member_id
-    LEFT JOIN members am ON am.id = g.assigned_to
-    WHERE g.id = ?
-  `).bind(input.groupId).first<GroupRow>();
-  if (!g) throw new HttpError(404, "room_report_not_found");
-
-  const isRestricted = await assertReviewerCanAccessGroup(db, g, input.actorId);
+  const { group: g, isRestricted } = await resolveDetailRoomReportGroup(db, input.groupId, input.actorId);
   const offset = Math.max(0, Math.min(30_000, Math.floor(input.offset ?? 0)));
   const pageSize = Math.max(1, Math.min(DETAIL_REPORTS_MAX, Math.floor(input.limit ?? DETAIL_REPORTS_DEFAULT)));
 
@@ -513,6 +565,7 @@ export async function getRoomReportDetail(
 
   return {
     id: g.id,
+    shortCode: g.short_code ?? null,
     cardId: g.card_id,
     cardNames,
     cardVersion: g.card_version,
@@ -543,14 +596,17 @@ export async function claimRoomReportGroup(
   db: D1Database,
   input: { groupId: string; actorId: string; revision: number; operationId: string; now: number },
 ) {
-  const g = await db.prepare("SELECT * FROM room_report_groups WHERE id = ?").bind(input.groupId).first<GroupRow>();
+  // Mutations always require canonical full UUID `id` (never shortCode).
+  const g = await db.prepare("SELECT * FROM room_report_groups WHERE id = ?")
+    .bind(normalizeGroupUuid(input.groupId))
+    .first<GroupRow>();
   if (!g) throw new HttpError(404, "room_report_not_found");
   await assertReviewerCanAccessGroup(db, g, input.actorId);
 
   const prior = await findAuditByOperation(db, input.actorId, input.operationId);
   if (prior) {
     if (prior.subject_kind === "room_report" && prior.subject_id === g.id && (prior.action === "claimed" || prior.action === "reclaimed")) {
-      return { id: g.id, revision: g.revision, claimed: true, replay: true };
+      return { id: g.id, shortCode: g.short_code ?? null, revision: g.revision, claimed: true, replay: true };
     }
     throw new HttpError(409, "moderation_conflict");
   }
@@ -563,7 +619,7 @@ export async function claimRoomReportGroup(
     throw new HttpError(409, "moderation_conflict");
   }
   if (g.assigned_to === input.actorId) {
-    return { id: g.id, revision: g.revision, claimed: true };
+    return { id: g.id, shortCode: g.short_code ?? null, revision: g.revision, claimed: true };
   }
 
   let results: D1Result[];
@@ -592,7 +648,7 @@ export async function claimRoomReportGroup(
       const raced = await findAuditByOperation(db, input.actorId, input.operationId);
       if (raced && raced.subject_kind === "room_report" && raced.subject_id === g.id && (raced.action === "claimed" || raced.action === "reclaimed")) {
         const cur = await db.prepare("SELECT revision FROM room_report_groups WHERE id = ?").bind(g.id).first<{ revision: number }>();
-        return { id: g.id, revision: cur?.revision ?? g.revision, claimed: true, replay: true };
+        return { id: g.id, shortCode: g.short_code ?? null, revision: cur?.revision ?? g.revision, claimed: true, replay: true };
       }
       throw new HttpError(409, "moderation_conflict");
     }
@@ -600,7 +656,7 @@ export async function claimRoomReportGroup(
   }
 
   if (!results[0]?.meta.changes) throw new HttpError(409, "moderation_conflict");
-  return { id: g.id, revision: g.revision + 1, claimed: true };
+  return { id: g.id, shortCode: g.short_code ?? null, revision: g.revision + 1, claimed: true };
 }
 
 export async function closeRoomReportGroup(
@@ -631,7 +687,10 @@ export async function closeRoomReportGroup(
   }
   if (abusiveIds.length > 50) throw new HttpError(400, "invalid_arguments");
 
-  const g = await db.prepare("SELECT * FROM room_report_groups WHERE id = ?").bind(input.groupId).first<GroupRow>();
+  // Mutations always require canonical full UUID `id` (never shortCode).
+  const g = await db.prepare("SELECT * FROM room_report_groups WHERE id = ?")
+    .bind(normalizeGroupUuid(input.groupId))
+    .first<GroupRow>();
   if (!g) throw new HttpError(404, "room_report_not_found");
   await assertReviewerCanAccessGroup(db, g, input.actorId);
 
@@ -654,6 +713,7 @@ export async function closeRoomReportGroup(
     }
     return {
       id: g.id,
+      shortCode: g.short_code ?? null,
       result: input.result,
       disposition: input.disposition,
       evidencePurged: true,
@@ -821,6 +881,7 @@ export async function closeRoomReportGroup(
   }
   return {
     id: g.id,
+    shortCode: g.short_code ?? null,
     result: input.result,
     disposition: input.disposition,
     evidencePurged: true,

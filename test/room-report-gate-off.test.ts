@@ -343,6 +343,7 @@ describe("rooms gate OFF: reporting carve-out & permission boundary", () => {
     expect(items[0]).toEqual({
       id: submitted.json!.id,
       groupId,
+      shortCode: submitted.json!.shortCode,
       cardName: "已結束房",
       reason: "abuse",
       createdAt: expect.any(Number),

@@ -73,6 +73,12 @@ it('reads author visibility and operation absence from primary even without a pr
   expect(startsAtPrimary('GET','/v1/me/cards/100076')).toBe(false);
 });
 
+it('reads room-report moderation queue and detail from primary so pending tabs never miss new reports due to replica lag', () => {
+  for (const path of ['/v1/moderation/room-reports', '/v1/moderation/room-reports/RR-ABCD-EFGH']) {
+    expect(startsAtPrimary('GET', path)).toBe(true);
+  }
+});
+
 it('opens the session from the bookmark the browser brings back, and ignores malformed ones',()=>{
   const r=recorder();
   const bookmark='00000000-0000002d-00000000-00000000000000000000000000000000';
