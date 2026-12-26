@@ -171,6 +171,7 @@
   "rooms.pay.timeUp": "已滿 6 小時，停止支付",
   "rooms.pay.otherRoom": "你正在另一個房間支付，這裡已停止支付",
   "rooms.pay.detail": "查看明細",
+  "rooms.ask.mine": "提問的積分由你支付",
   "rooms.spending.title": "積分明細",
   "rooms.spending.total": "總共",
   "rooms.spending.reply": "AI 回覆",

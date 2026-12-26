@@ -86,6 +86,15 @@ export const postRoomAsk = (token: string, path: "/ask" | "/ask/stop", roomId: s
 /** 舞台說本人提問問得怎樣。started：真的問了新的一次，會扣自己的積分；拿回舊答案什麼都不說。 */
 export type RoomAskNotice = { kind: "started" } | { kind: "refused"; reason: "credits" | "busy" | "unavailable" | "network" } | { kind: "ended" };
 
+/** 這台裝置上在哪些房間問過（最近 20 間）：說過一次由誰支付就不再說，成員面板也才給明細。 */
+const ASKED_KEY = "hr.rooms.asked";
+export function askedRooms(): string[] {
+  try { const list: unknown = JSON.parse(localStorage.getItem(ASKED_KEY) ?? "[]"); return Array.isArray(list) ? list.filter((id) => typeof id === "string") : []; } catch { return []; }
+}
+export function rememberAsked(rooms: string[]) {
+  try { localStorage.setItem(ASKED_KEY, JSON.stringify(rooms.slice(-20))); } catch { /* 存不了：重新整理後再說一次 */ }
+}
+
 /** 這間房沒有支付這回事：沒開放、卡片不支援、已經離開。畫面整個不出現。 */
 export const FUNDING_GONE: ReadonlySet<string> = new Set(["room_funding_unavailable", "room_funding_unsupported"]);
 

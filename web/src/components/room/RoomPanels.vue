@@ -4,6 +4,7 @@
  *
  * 由站台畫在卡片之上，卡片關不掉、也不能代按。宿主交進 RoomPanelHost，並用露出的方法開面板：
  *   open(panel, memberId?, anchor?)  卡片要求打開面板時叫；開不了回 false
+ *   asked(notice)  本人提問問得怎樣（誰問誰付），只有他自己這一頁會叫
  *   showWithdrawn()  房間因為這張卡不能再玩而結束時叫；別的結束原因不要叫
  * 倒數的那一條看 info.closingAt 自己出現。
  * 停住的那一條只給旁觀的人：玩家在畫面前時系統一定已經挑了人接手，閃一下反而嚇到人。
@@ -18,7 +19,7 @@ import { useSession } from "@/lib/session";
 import { mainSiteLinks } from "@/lib/site";
 import { topUpUrl } from "@/lib/topup";
 import { dateTime, whole } from "@/lib/format";
-import { stopFunding, useRoomFunding, type FundingEvent } from "@/lib/room-funding";
+import { askedRooms, rememberAsked, stopFunding, useRoomFunding, type FundingEvent, type RoomAskNotice } from "@/lib/room-funding";
 import { useLocalePath } from "@/lib/use-locale";
 import { useRoomsMessages } from "@/lib/games-messages";
 import { installPrompt } from "@/lib/pwa";
@@ -46,7 +47,7 @@ type View =
   | { name: "invite" | "members" | "end" | "payment" }
   /** 有 limit 就是改上限。 */
   | { name: "pay"; roomId: string; limit?: number | null }
-  | { name: "spending"; roomId: string; total: number }
+  | { name: "spending"; roomId: string; total?: number }
   | { name: "member" | "remove"; who: Person }
   | { name: "blocksFull"; who: Person; room: RoomRef }
   | { name: "report"; who: Person; room: RoomRef; anchor?: RoomAnchor };
@@ -106,7 +107,7 @@ const roomRef = (): RoomRef | null => state.value ? { code: state.value.code, ca
 /** 被處分的人想開房或進房時，由宿主叫。 */
 const showRestricted = (until: number) => { void show([{ name: "restricted", until }]); };
 const showWithdrawn = () => { withdrawn.value = true; };
-defineExpose({ open, showRestricted, showWithdrawn });
+defineExpose({ open, showRestricted, showWithdrawn, asked });
 
 watch(state, (now) => {
   if (now) { withdrawn.value = false; return; }
@@ -250,6 +251,24 @@ function toldFunding(event: FundingEvent) {
   else if (reason === "time_limit") toast.value = { message: t("rooms.pay.timeUp") };
   else if (reason === "other_room") toast.value = { message: t("rooms.pay.otherRoom") };
 }
+
+// ---- 本人提問：誰問誰付 ----
+const askedIn = ref(askedRooms());
+/** 問過的人看得到自己的明細；「AI 積分」那一列已經通到明細時不重複。 */
+const askedRoom = computed(() => { const id = state.value?.funding?.roomId; return id && askedIn.value.includes(id) && payStep.value?.name !== "spending" ? id : null; });
+/** 別人支付房間 AI 時剛說過「你不用付」，所以第一次提問由站上說清楚，不靠卡片。忙線、斷線、不能用由卡片說。 */
+function asked(notice: RoomAskNotice) {
+  const roomId = state.value?.funding?.roomId;
+  if (notice.kind === "ended") { void session.refreshWallet?.(); return; }
+  if (notice.kind === "refused") {
+    if (notice.reason === "credits") toast.value = { message: t("rooms.pay.creditsShort"), label: t("rooms.pay.topUp"), act: () => { toast.value = null; window.open(topUpUrl(), "_blank", "noopener"); } };
+    return;
+  }
+  if (!roomId || askedIn.value.includes(roomId)) return;
+  askedIn.value = [...askedIn.value, roomId];
+  rememberAsked(askedIn.value);
+  toast.value = { message: t("rooms.ask.mine") };
+}
 async function stopPaying() {
   const roomId = state.value?.funding?.roomId, paymentId = money.value?.mine?.paymentId;
   if (busy.value || !roomId || !paymentId) return;
@@ -338,8 +357,9 @@ const title = computed(() => {
           <div class="room-panel__rows">
             <RoomRow v-for="m in state.members" :key="m.id" person :title="display(m)" :avatar="m.avatarUrl" :note="memberNote(m)" :action="m.id !== state.info.self" @click="m.id !== state.info.self && push({ name: 'member', who: person(m) })" />
           </div>
-          <div v-if="payNote" class="room-panel__rows room-panel__host">
-            <RoomRow :title="$t('rooms.pay.method')" :note="payNote" :action="!!payStep" data-testid="room-payment" @click="payStep && push(payStep)" />
+          <div v-if="payNote || askedRoom" class="room-panel__rows room-panel__host">
+            <RoomRow v-if="payNote" :title="$t('rooms.pay.method')" :note="payNote" :action="!!payStep" data-testid="room-payment" @click="payStep && push(payStep)" />
+            <RoomRow v-if="askedRoom" action :title="$t('rooms.spending.title')" data-testid="room-asked" @click="push({ name: 'spending', roomId: askedRoom })" />
           </div>
           <button v-if="closing === null" type="button" class="btn btn--lg" data-testid="room-invite" @click="push({ name: 'invite' })">{{ $t("rooms.invite.title") }}</button>
           <div v-if="isHost" class="room-panel__rows room-panel__host">

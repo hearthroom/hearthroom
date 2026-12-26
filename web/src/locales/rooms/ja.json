@@ -171,6 +171,7 @@
   "rooms.pay.timeUp": "6時間たったため、負担を終了しました",
   "rooms.pay.otherRoom": "別のルームで負担を始めたため、ここでの負担は終了しました",
   "rooms.pay.detail": "明細を見る",
+  "rooms.ask.mine": "質問のポイントはあなたが負担します",
   "rooms.spending.title": "ポイントの明細",
   "rooms.spending.total": "合計",
   "rooms.spending.reply": "AIの返信",

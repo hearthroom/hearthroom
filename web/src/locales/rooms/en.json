@@ -171,6 +171,7 @@
   "rooms.pay.timeUp": "6 hours are up. Your credits are no longer in use",
   "rooms.pay.otherRoom": "Your credits are now used in another room, not here",
   "rooms.pay.detail": "View details",
+  "rooms.ask.mine": "Your questions use your own credits",
   "rooms.spending.title": "Credits used",
   "rooms.spending.total": "Total",
   "rooms.spending.reply": "AI reply",
