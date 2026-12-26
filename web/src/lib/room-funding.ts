@@ -127,6 +127,7 @@ export type FundingEvent =
   /** 停的時候還有一則在寫，寫完後數字多了。 */
   | { kind: "recounted"; spent: number };
 
+export const FUNDING_WAIT_MS = 4_000;
 const NOT_READY_TRIES = 5, NOT_READY_MS = 1_000, LAST_MS = 3_000, LAST_TRIES = 20, RETRY_MS = [3_000, 10_000, 30_000];
 
 /**
@@ -151,11 +152,11 @@ export function useRoomFunding(deps: {
   const synced = shallowRef<RoomFundingLink | null>(null);
   const disposed = shallowRef(false);
   const current = () => !disposed.value && !!synced.value && deps.link() === synced.value;
-  function waitFunding(): Promise<boolean> {
+  function waitFunding(ms = FUNDING_WAIT_MS): Promise<boolean> {
     if (current() || disposed.value) return Promise.resolve(current());
     const identity = deps.identity?.(), roomId = deps.link()?.roomId;
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => { unwatch(); reject(new FundingError("network")); }, 4000);
+      const timeout = setTimeout(() => { unwatch(); reject(new FundingError("network")); }, ms);
       const unwatch = watch([synced, disposed, deps.link, () => deps.identity?.()], () => {
         const same = identity === deps.identity?.() && (!roomId || roomId === deps.link()?.roomId);
         if (!disposed.value && same && !current()) return;

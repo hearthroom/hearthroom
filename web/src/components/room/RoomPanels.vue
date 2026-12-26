@@ -93,13 +93,7 @@ function open(panel: RoomPanelName, memberId?: string | null, anchor?: RoomAncho
   if (!now) return false;
   if (panel === "payment") {
     if (!now.funding && now.aiOff === undefined) return false;
-    if (funding.current()) return showPayment();
-    if (!openingPayment) {
-      const before = stack.value;
-      openingPayment = waitFunding().then(ok => ok && before === stack.value && showPayment())
-        .finally(() => { openingPayment = null; });
-    }
-    return openingPayment;
+    return openPayment(false);
   }
   if (panel === "invite" || panel === "members") { void show([{ name: panel }]); return true; }
   // 舞台認得、這一版還沒有的面板：說做不到，不開一張空的
@@ -207,13 +201,21 @@ const funding = useRoomFunding({
   personal: (link, ids) => props.host.personal?.(link, ids),
 });
 let openingPayment: Promise<boolean> | null = null;
-function showPayment() {
-  if (!funding.current() || !payStep.value) return false;
-  void show([payStep.value]);
-  return true;
+function openPayment(fromMembers: boolean): boolean | Promise<boolean> {
+  const before = stack.value;
+  const showPayment = () => {
+    if (before !== stack.value || !funding.current() || !payStep.value) return false;
+    void show(fromMembers ? [...before, payStep.value] : [payStep.value]);
+    return true;
+  };
+  if (funding.current()) return showPayment();
+  if (!openingPayment) {
+    openingPayment = waitFunding().then(ok => ok && showPayment()).finally(() => { openingPayment = null; });
+  }
+  return openingPayment;
 }
-async function waitFunding() {
-  try { return await funding.waitFunding() && funding.current(); }
+async function waitFunding(ms?: number) {
+  try { return await funding.waitFunding(ms) && funding.current(); }
   catch { toast.value = { message: t("rooms.actionFailed") }; return false; }
 }
 async function beforePay(mode: FundingMode, id?: string) {
@@ -464,7 +466,7 @@ const title = computed(() => {
             <RoomRow v-for="m in state.members" :key="m.id" person :title="display(m)" :avatar="m.avatarUrl" :note="memberNote(m)" :action="m.id !== state.info.self" @click="m.id !== state.info.self && push({ name: 'member', who: person(m) })" />
           </div>
           <div v-if="payNote || askedRoom" class="room-panel__rows room-panel__host">
-            <RoomRow v-if="payNote" :title="$t('rooms.pay.method')" :note="payNote" :action="!!payStep" data-testid="room-payment" @click="payStep && push(payStep)" />
+            <RoomRow v-if="payNote" :title="$t('rooms.pay.method')" :note="payNote" :action="!!payStep" data-testid="room-payment" @click="payStep && openPayment(true)" />
             <RoomRow v-if="askedRoom" action :title="$t('rooms.spending.title')" data-testid="room-asked" @click="push({ name: 'spending', roomId: askedRoom })" />
           </div>
           <button v-if="closing === null" type="button" class="btn btn--lg" data-testid="room-invite" @click="push({ name: 'invite' })">{{ $t("rooms.invite.title") }}</button>

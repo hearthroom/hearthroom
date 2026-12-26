@@ -69,6 +69,45 @@ describe("本人提問", () => {
     expect(waitFunding).toHaveBeenCalledOnce();
   });
 
+  it("面板逾時才掛上，舊的支付與提問不再執行", async () => {
+    const { room, port, panels, tell } = await enter();
+    tell({ t: "ai", ai: { status: "ready" } });
+    room.setPanels(null);
+    vi.useFakeTimers();
+    try {
+      const open = port!.panel("payment", null), wait = port!.waitFunding!();
+      await vi.advanceTimersByTimeAsync(4500);
+      room.setPanels({ ...panels, waitFunding: async () => true });
+      expect(await Promise.all([open, wait])).toEqual([false, false]);
+      expect(panels.open).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("拿登入時重連，等本人資格重驗，未受理不能送，已受理仍能續讀", async () => {
+    const { room, port, panels, page, tell, line } = await enter();
+    tell({ t: "ai", ai: { status: "ready" } });
+    tell({ t: "pay", roomId: ROOM, revision: 1 });
+    room.host.personal!(room.host.state!.funding!, ["advisor"]);
+    const body = { ai: { id: "advisor" }, step: "one" };
+    let release!: () => void;
+    const waiting = new Promise<boolean>((done) => { release = () => done(true); });
+    const waitFunding = vi.fn(() => waiting);
+    room.setPanels({ ...panels, waitFunding });
+    const token = vi.spyOn(page, "token").mockImplementationOnce(async () => { line("reconnecting"); return "tok"; });
+    replies["/room-ai/ask"] = { body: { ok: 1 } };
+    const pending = port!.askPost!("/ask", body, signal);
+    await Promise.resolve(); await Promise.resolve();
+    expect(asked.some(x => x.path === "/room-ai/ask")).toBe(false);
+    line("online"); tell({ ...sync(CODE), ai: { status: "ready" } } as RoomFrame);
+    room.host.personal!(room.host.state!.funding!, []);
+    release();
+    expect((await pending).status).toBe(404);
+    expect(waitFunding).toHaveBeenCalledOnce();
+    expect((await port!.askPost!("/ask", body, signal, true)).ok).toBe(true);
+    expect(asked.filter(x => x.path === "/room-ai/ask")).toHaveLength(1);
+    token.mockRestore();
+  });
+
   it("只採自己當前房間的 personal，關掉、重開、404 及離開都不沿用舊資格", async () => {
     const { port, tell, seen, room: { host } } = await enter();
     const off = { status: "off", siteOpen: true as const };

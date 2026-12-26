@@ -10,7 +10,7 @@ import { ROOM_CODE_RE, roomApiProxyBase } from "../../../shared/room-proxy";
 import { ApiError } from "./api";
 import { communityRequest } from "./community";
 import { roomAiOpen, roomsDecided, roomsOpen, roomsPending } from "./features";
-import { postRoomAsk, type RoomAskNotice } from "./room-funding";
+import { FUNDING_WAIT_MS, postRoomAsk, type RoomAskNotice } from "./room-funding";
 import type { RoomPass } from "./room-invite";
 import type { RoomPanelHost, RoomPanelInfo, RoomPanelMember, RoomPanelName, RoomPanelState } from "./rooms";
 
@@ -44,7 +44,7 @@ export interface RoomPort {
   /** 本人提問：補上房間編號與登入送到計費伺服器。 */
   personal?(context?: string): boolean;
   waitFunding?(): Promise<boolean>;
-  askPost?(path: "/ask" | "/ask/stop", body: Record<string, unknown>, signal: AbortSignal): Promise<Response>;
+  askPost?(path: "/ask" | "/ask/stop", body: Record<string, unknown>, signal: AbortSignal, accepted?: boolean): Promise<Response>;
   asked?(notice: RoomAskNotice): void;
 }
 type PlatformFrame = { t: "room"; act: "end" } | { t: "room"; act: "remove"; to: string } | { t: "room"; act: "update"; set: { locked: boolean } };
@@ -75,7 +75,7 @@ export function roomCodeOf(raw: unknown): string | null {
 /** 平台面板露出來的方法（RoomPanels.vue）。 */
 export interface RoomPanelsRef {
   open(panel: RoomPanelName, memberId?: string | null): boolean | Promise<boolean>;
-  waitFunding?(): Promise<boolean>;
+  waitFunding?(ms?: number): Promise<boolean>;
   showRestricted(until: number): void;
   showBlockedExtensions?(names: string[]): void;
   showWithdrawn(): void;
@@ -131,6 +131,7 @@ export function createPlayRoom(gate: RoomGate) {
   let siteOpen = false;
   let personalSink: RoomSink | null = null;
   let personal = new Set<string>();
+  let personalLink: RoomPanelState["funding"] = null;
   function updatePersonal(ids: string[]) {
     const next = new Set(ids.filter(id => typeof id === "string" && id.trim()));
     if (next.size === personal.size && [...next].every(id => personal.has(id))) return;
@@ -139,7 +140,7 @@ export function createPlayRoom(gate: RoomGate) {
   }
   function clearRoom() {
     state.value = null; roomHasAi = siteOpen = false;
-    personalSink = null;
+    personalSink = null; personalLink = null;
     personal.clear();
   }
 
@@ -148,7 +149,26 @@ export function createPlayRoom(gate: RoomGate) {
   /** 卡片開始用房間了，才載入平台面板；沒用到房間的卡不多下載。 */
   const wanted = shallowRef(false);
   let arrived: Array<{ done(ref: RoomPanelsRef): void; fail(err: Error): void }> = [];
-  const panel = () => panels.value ? Promise.resolve(panels.value) : new Promise<RoomPanelsRef>((done, fail) => { arrived.push({ done, fail }); wanted.value = true; });
+  const panel = (ms?: number) => panels.value ? Promise.resolve(panels.value) : new Promise<RoomPanelsRef>((done, fail) => {
+    const entry = { done: (ref: RoomPanelsRef) => { clearTimeout(timer); done(ref); },
+      fail: (err: Error) => { clearTimeout(timer); fail(err); } };
+    const timer = ms === undefined ? undefined : setTimeout(() => {
+      arrived = arrived.filter(one => one !== entry);
+      fail(failure("NETWORK"));
+    }, ms);
+    arrived.push(entry);
+    wanted.value = true;
+  });
+  /** 面板下載和本人狀態共用一段等待時間，逾時就撤掉這次動作。 */
+  async function readyPanel() {
+    const code = state.value?.code, round = shown;
+    if (!code) return null;
+    const until = Date.now() + FUNDING_WAIT_MS;
+    const ref = await panel(FUNDING_WAIT_MS).catch(() => null);
+    const left = until - Date.now();
+    if (!ref || left <= 0 || shown !== round || state.value?.code !== code || !await ref.waitFunding?.(left)) return null;
+    return panels.value === ref && shown === round && state.value?.code === code ? ref : null;
+  }
   /** 面板在畫面上才做；載不到就算了。 */
   const tell = (act: (ref: RoomPanelsRef) => void) => { void panel().then(act, () => {}); };
 
@@ -253,8 +273,7 @@ export function createPlayRoom(gate: RoomGate) {
       link: (code) => at.link(code),
       panel: (name, memberId) => {
         if (name !== "payment" || panels.value) return panels.value?.open(name, memberId) ?? false;
-        const code = state.value?.code;
-        return panel().then(ref => !!code && state.value?.code === code && ref.open(name, memberId), () => false);
+        return readyPanel().then(ref => ref?.open(name, memberId) ?? false);
       },
       async enter(request, resume): Promise<RoomPass> {
         if ("create" in request) {
@@ -292,12 +311,7 @@ export function createPlayRoom(gate: RoomGate) {
       ai: () => gate.ai() || roomHasAi,
       goSolo: () => load(at, null),
       personal: context => siteOpen && (context === undefined ? personal.size > 0 : personal.has(context)),
-      async waitFunding() {
-        const code = state.value?.code;
-        if (!siteOpen || !code) return false;
-        const ref = await panel();
-        return state.value?.code === code && !!ref.waitFunding && await ref.waitFunding();
-      },
+      waitFunding: async () => siteOpen && !!await readyPanel(),
       askPost,
       asked: (notice) => tell((ref) => ref.asked?.(notice)),
       async open(request, sink, admitted) {
@@ -334,13 +348,21 @@ export function createPlayRoom(gate: RoomGate) {
   }
 
   /** 計費伺服器還不認得這間房時，請主站補開局再試。 */
-  async function askPost(path: "/ask" | "/ask/stop", body: Record<string, unknown>, signal: AbortSignal): Promise<Response> {
-    const code = state.value?.code;
+  async function askPost(path: "/ask" | "/ask/stop", body: Record<string, unknown>, signal: AbortSignal, accepted?: boolean): Promise<Response> {
+    const code = state.value?.code, round = shown;
+    const context = (body.ai as { id?: string } | undefined)?.id;
     for (let tries = 0; ; tries += 1) {
       const now = state.value;
-      const link = now && now.code === code ? now.funding : null;
+      let link = now && now.code === code ? now.funding : null;
       const token = link && await page?.token();
-      if (signal.aborted || code !== state.value?.code || (link && link.roomId !== state.value?.funding?.roomId)) throw failure("NETWORK");
+      // 取登入或重試時可能又斷線。尚未受理的每次送出都要核對當前資格，已受理的只續讀或停筆。
+      if (path === "/ask" && !accepted && context) {
+        if (siteOpen && personalLink !== state.value?.funding && !await readyPanel()) return new Response(null, { status: 408 });
+        if (!siteOpen || !personal.has(context)) return new Response(JSON.stringify({ error: "room_funding_unavailable" }), { status: 404 });
+        if (!personalLink || personalLink !== state.value?.funding) return new Response(null, { status: 408 });
+        link = personalLink;
+      }
+      if (signal.aborted || shown !== round || code !== state.value?.code || (link && link.roomId !== state.value?.funding?.roomId)) throw failure("NETWORK");
       const res = link && token ? await postRoomAsk(token, path, link.roomId, body, signal) : null;
       if (path === "/ask" && res?.status === 404 && link && state.value?.funding === link &&
           (await res.clone().json().catch(() => null))?.error === "room_funding_unavailable" && state.value?.funding === link) {
@@ -363,7 +385,7 @@ export function createPlayRoom(gate: RoomGate) {
     remove: (memberId: string) => ask({ t: "room", act: "remove", to: memberId }),
     end: () => ask({ t: "room", act: "end" }),
     personal(link, ids) {
-      if (siteOpen && state.value?.funding === link) updatePersonal(ids);
+      if (siteOpen && state.value?.funding === link) { personalLink = link; updatePersonal(ids); }
     },
     openFunding: () => call(`/rooms/${state.value?.code}/ai`, {}),
   };

@@ -863,6 +863,17 @@ describe("AI 積分", () => {
       return release;
     }
 
+    it("成員面板也等重連，再按最新狀態進付款明細", async () => {
+      const { panels, push } = await start(open);
+      panels.value.open("members"); await flush();
+      const release = delayRead();
+      await push(sharing(2));
+      await click("room-payment");
+      expect(byId("pay-submit")).toBeNull();
+      release(); await flush();
+      expect(byId("payment-stop")).not.toBeNull();
+    });
+
     it("重連早按支付：等本人狀態後直接進分攤，重複點擊只開一次", async () => {
       const release = delayRead();
       const { panels } = await start(sharing(2));
