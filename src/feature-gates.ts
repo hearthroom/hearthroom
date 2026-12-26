@@ -20,6 +20,8 @@ export type GateMode = { mode: "off" | "group" | "on"; group: string | null };
 type Ctx = Pick<Context<{ Bindings: Env }>, "env" | "req">;
 
 const MODE_TTL_MS = 30_000;
+/** 房間共同 AI 開關快取上限（5 秒，確保關掉後全房 30 秒內停止）。 */
+export const ROOM_AI_GATE_TTL_MS = 5_000;
 const modeCache = new Map<Feature, { value: GateMode; at: number }>();
 const OFF: GateMode = { mode: "off", group: null };
 

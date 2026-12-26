@@ -93,17 +93,40 @@ describe("本人提問", () => {
 });
 
 describe("AI 積分", () => {
-  it("站方關掉房間裡的 AI 時面板知道；打開後、重新連上都跟著房間說的", async () => {
+  it("站方關掉房間裡的 AI 時面板知道；關掉時保留 funding 讓付款人能停止支付；重開後給新物件觸發重讀；非分組好友進分組房也能用房間 AI", async () => {
     const { room: { host }, open, tell } = rig();
     await open(create);
     tell(sync(CODE));
+    tell({ t: "pay", roomId: "f".repeat(64), revision: 2 });
+    const beforeOff = host.state!.funding;
     expect(host.state?.aiOff).toBe(false);
     tell({ t: "ai", ai: { status: "off", running: [] } } as unknown as RoomFrame);
     expect(host.state?.aiOff).toBe(true);
+    // 關掉時維持 funding 不為 null，付款人才能看到「停止支付」
+    expect(host.state?.funding).toBe(beforeOff);
+    // 重新打開時換一個新的 funding 物件，讓 useRoomFunding 自動重讀 /state
     tell({ t: "ai", ai: { status: "needs_payer", running: [] } } as unknown as RoomFrame);
     expect(host.state?.aiOff).toBe(false);
+    expect(host.state?.funding).toEqual(beforeOff);
+    expect(host.state?.funding).not.toBe(beforeOff);
+    const afterReopen = host.state!.funding;
+    // 重連同步收到 off 後再同步恢復，同樣換新物件
     tell({ ...sync(CODE), ai: { status: "off", running: [] } } as unknown as RoomFrame);
     expect(host.state?.aiOff).toBe(true);
+    expect(host.state?.funding).toBe(afterReopen);
+    tell({ ...sync(CODE), ai: { status: "ready", running: [] } } as unknown as RoomFrame);
+    expect(host.state?.aiOff).toBe(false);
+    expect(host.state?.funding).toEqual(afterReopen);
+    expect(host.state?.funding).not.toBe(afterReopen);
+
+    // 非分組好友（gate.ai() === false）進房前為 false；收到該房 sync.ai 後為 true；離房後回到 false
+    const friend = rig({ room: { code: CODE, version: "v1", invited: true } }, undefined, true, undefined, false);
+    expect(friend.port!.ai!()).toBe(false);
+    await friend.open(join(null));
+    friend.tell({ ...sync(CODE), ai: { status: "needs_payer", running: [] } } as unknown as RoomFrame);
+    expect(friend.port!.ai!()).toBe(true);
+    friend.tell({ t: "end", reason: "ended" });
+    expect(friend.port!.ai!()).toBe(false);
   });
 
   it("支付通知留給平台面板，不往卡片送；重新連上換一個新的物件，換到別間就不留舊的", async () => {

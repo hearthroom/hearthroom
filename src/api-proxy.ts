@@ -2,8 +2,10 @@ import { CARD_ASSET_HEADERS, cardAssetHeaders, isCardAssetRead, readerKind } fro
 import { clientIp } from './client-ip';
 import { API_PROXY_PREFIX } from '../shared/api-proxy';
 import { siteRootOf } from '../shared/site-hosts';
+import { everyoneHas, gateMode, ROOM_AI_GATE_TTL_MS } from './feature-gates';
 import type { Env } from './types';
 import { ARKOLINK_OPEN_API, edgeSecretOf, openApiOrigin, previousApiOrigin } from './providers';
+import { roomsOf } from './room-cards';
 import { handleRoomApiProxy } from './room-version';
 
 export function apiProxyRequestPath(pathname: string): { path: string } | null {
@@ -89,6 +91,86 @@ export function allowedApiProxyRequest(request: Request): ReturnType<typeof apiP
     ? proxy : null;
 }
 
+const ROOM_AI_PROXY_MAX_BODY_BYTES = 2 * 1024 * 1024;
+const roomFundingUnavailable = () => Response.json(
+  { error: 'room_funding_unavailable' },
+  { status: 403, headers: { 'Cache-Control': 'no-store' } },
+);
+
+function isGatedRoomAiProxyPath(path: string): boolean {
+  let decoded: string;
+  try { decoded = decodeURIComponent(path); } catch { return true; }
+  const norm = decoded.replace(/\/+/g, '/').replace(/\/$/, '');
+  return norm === '/open/v1/room-funding/quote'
+    || norm === '/open/v1/room-funding/start'
+    || norm === '/open/v1/room-ai/ask';
+}
+
+async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
+  const declared = request.headers.get('Content-Length');
+  if (declared !== null && /^\d+$/.test(declared) && Number(declared) > maxBytes) {
+    await request.body?.cancel();
+    return null;
+  }
+  if (!request.body) return '';
+  const reader = request.body.getReader();
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (!value) continue;
+      total += value.byteLength;
+      if (total > maxBytes) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  const merged = new Uint8Array(total);
+  let offset = 0;
+  for (const chunk of chunks) { merged.set(chunk, offset); offset += chunk.byteLength; }
+  return new TextDecoder().decode(merged);
+}
+
+/**
+ * 站方關掉 room_ai，或分組測試時該房原開房者不在名單內：擋下開始支付／報價／個人提問（403 room_funding_unavailable）。
+ * state／limits／stop／spending／ask/stop 一律放行，讓已付款人可查詢、調低上限或停止支付。
+ */
+async function enforceRoomAiProxyGate(request: Request, env: Env, effectivePath: string): Promise<{ body?: string } | Response> {
+  if (request.method !== 'POST' || !isGatedRoomAiProxyPath(effectivePath)) return {};
+  let gate: Awaited<ReturnType<typeof gateMode>>;
+  try {
+    gate = await gateMode(env.DB, 'room_ai', Date.now(), ROOM_AI_GATE_TTL_MS);
+  } catch {
+    return roomFundingUnavailable();
+  }
+  if (gate.mode === 'on') return {};
+  if (gate.mode === 'off') return roomFundingUnavailable();
+  const rawBody = await readBoundedText(request, ROOM_AI_PROXY_MAX_BODY_BYTES);
+  if (rawBody === null) return roomFundingUnavailable();
+  let parsed: unknown;
+  try { parsed = JSON.parse(rawBody); } catch { return roomFundingUnavailable(); }
+  const roomId = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+    ? (parsed as Record<string, unknown>).roomId
+    : undefined;
+  if (typeof roomId !== 'string' || !roomId || roomId.length > 128) return roomFundingUnavailable();
+  const at = roomsOf(env);
+  if (!at) return roomFundingUnavailable();
+  try {
+    const hostKey = await at.get(at.idFromString(roomId)).aiHostKey?.();
+    if (typeof hostKey !== 'string' || !hostKey) return roomFundingUnavailable();
+    const ok = await everyoneHas(env.DB, 'room_ai', [hostKey], ROOM_AI_GATE_TTL_MS);
+    return ok ? { body: rawBody } : roomFundingUnavailable();
+  } catch {
+    return roomFundingUnavailable();
+  }
+}
+
 /** Bearer-only public transport. Console routes stay outside the proxy. */
 export async function proxyApi(request: Request, env: Env): Promise<Response> {
   const proxy = allowedApiProxyRequest(request);
@@ -107,6 +189,8 @@ export async function proxyApi(request: Request, env: Env): Promise<Response> {
   const upload = openingPageUploadBody(request, path);
   if (upload instanceof Response) return upload;
   const review=reviewTarget(path);
+  const gateCheck = await enforceRoomAiProxyGate(request, env, review?.path ?? path);
+  if (gateCheck instanceof Response) return gateCheck;
   // Existing browser grants still use their original issuer for refresh and revocation.
   const target = new URL(targetOrigin);
   target.pathname = review?.path??path;
@@ -131,7 +215,7 @@ export async function proxyApi(request: Request, env: Env): Promise<Response> {
   try {
     const upstream = await fetch(new Request(target, {
       method: request.method, headers, redirect: 'manual', signal: request.signal,
-      body: request.method === 'GET' || request.method === 'HEAD' ? undefined : upload ? upload.body : request.body,
+      body: request.method === 'GET' || request.method === 'HEAD' ? undefined : upload ? upload.body : gateCheck.body !== undefined ? gateCheck.body : request.body,
     }));
     const responseHeaders = new Headers(upstream.headers);
     responseHeaders.delete('Set-Cookie');

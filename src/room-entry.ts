@@ -41,6 +41,8 @@ export interface RoomStub {
   expel(accountKey: string): Promise<boolean>;
   textRules(rules: RoomTextRulesSnapshot): Promise<boolean>;
   membership(accountKey: string): Promise<{ roomId: string; memberId: string; version: string; from: string | null; sleeping?: boolean; played?: boolean } | null>;
+  /** 原開房者的站內帳號鍵（分組開關以房間為單位查這一位）；房間不存在或帳號已清除是 null。 */
+  aiHostKey?(): Promise<string | null>;
   /** 房間共同 AI 開局要附的名單與房主（保留房附 keepDays）；沒接計費伺服器是 null。 */
   aiRoster(): Promise<{ host: number; roster: Record<string, unknown>; keepDays?: number } | null>;
   /** 開局成功後，計費伺服器的回應原樣交過去。 */

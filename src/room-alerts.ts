@@ -1,6 +1,6 @@
 import { WorkerEntrypoint } from "cloudflare:workers";
 import { auditStmt } from "./audit";
-import { everyoneHas } from "./feature-gates";
+import { everyoneHas, ROOM_AI_GATE_TTL_MS } from "./feature-gates";
 import { flushMetrics } from "./metrics-buffer";
 import { bumpOp } from "./ops-metrics";
 import { HttpError, type Env } from "./types";
@@ -17,7 +17,6 @@ import { HttpError, type Env } from "./types";
  *    `hearthroom_room_alert_firing{signal="..."}` 輸出給既有 Harbor Prometheus → Alertmanager → Discord。
  */
 
-const ROOM_AI_GATE_TTL_MS = 5_000;
 /** 一間房最多 32 位玩家加 32 位觀戰。 */
 const ROOM_PEOPLE_MAX = 64;
 
@@ -269,7 +268,7 @@ export class RoomTelemetryEntrypoint extends WorkerEntrypoint<Env> {
    * 這裡最多用 5 秒前的，關掉後才停得夠快。不記是誰問的。
    */
   async roomAiOpen(people: unknown): Promise<boolean> {
-    if (!Array.isArray(people) || people.length > ROOM_PEOPLE_MAX || !people.every((p) => typeof p === "string")) return false;
+    if (!Array.isArray(people) || people.length === 0 || people.length > ROOM_PEOPLE_MAX || !people.every((p) => typeof p === "string" && p.length > 0)) return false;
     return everyoneHas(this.env.DB, "room_ai", people, ROOM_AI_GATE_TTL_MS);
   }
 }

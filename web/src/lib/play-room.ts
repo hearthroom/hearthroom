@@ -122,6 +122,8 @@ export function createPlayRoom(gate: RoomGate) {
   const onwards = new Set<string>();
   /** 這一次進房拿到的；重連拿的不算，它可能在換房間的途中才回來。 */
   let lastPass: RoomPass | null = null;
+  /** 這一間房本身開了共同 AI（分組測試中非分組好友進到分組房主的房間也能用）。 */
+  let roomHasAi = false;
 
   const state = shallowRef<RoomPanelState | null>(null);
   const panels = shallowRef<RoomPanelsRef | null>(null);
@@ -163,7 +165,7 @@ export function createPlayRoom(gate: RoomGate) {
     return {
       connection(now) {
         // 被別的視窗接手：這一頁不能再管這間房，面板收起來；拿回來時會收到完整狀態
-        if (mine === shown && now === "replaced") state.value = null;
+        if (mine === shown && now === "replaced") { state.value = null; roomHasAi = false; }
         sink.connection(now);
       },
       frame(frame: RoomFrame) {
@@ -171,14 +173,30 @@ export function createPlayRoom(gate: RoomGate) {
           if (frame.t === "sync") {
             skew = frame.now - Date.now();
             const { code } = frame.info;
+            const prev = state.value?.code === code ? state.value : null;
+            const nextAiOff = frame.ai?.status === "off";
+            roomHasAi = frame.ai !== undefined || prev?.funding != null;
+            // 重連後 AI 從關恢復為開時給新的 funding 物件，觸發支付面板重讀最新狀態
+            const funding = prev?.funding ? (prev.aiOff && !nextAiOff ? { ...prev.funding } : prev.funding) : null;
             // 房間裡還不能存檔，不請玩家存
-            state.value = { code, url: page?.link(code) ?? null, cardName: page?.cardName ?? "", hasSaves: false, info: frame.info, members: frame.members, leadId: frame.lead.id, funding: state.value?.code === code ? state.value.funding : null, aiOff: frame.ai?.status === "off" };
+            state.value = { code, url: page?.link(code) ?? null, cardName: page?.cardName ?? "", hasSaves: false, info: frame.info, members: frame.members, leadId: frame.lead.id, funding, aiOff: nextAiOff };
           } else if (frame.t === "room") set({ info: frame.info, members: frame.members });
-          else if (frame.t === "pay") set({ funding: { roomId: frame.roomId, revision: frame.revision } });
-          else if (frame.t === "ai") set({ aiOff: frame.ai.status === "off" });
-          else if (frame.t === "lead") set({ leadId: frame.lead.id });
+          else if (frame.t === "pay") {
+            roomHasAi = true;
+            set({ funding: { roomId: frame.roomId, revision: frame.revision } });
+          } else if (frame.t === "ai") {
+            roomHasAi = true;
+            const wasOff = state.value?.aiOff === true;
+            const nextOff = frame.ai.status === "off";
+            // 關掉時維持 funding 不清掉（付款人仍看得到「停止支付」）；重新打開時給新物件讓面板重讀 /state
+            set({
+              aiOff: nextOff,
+              ...(wasOff && !nextOff && state.value?.funding ? { funding: { ...state.value.funding } } : {}),
+            });
+          } else if (frame.t === "lead") set({ leadId: frame.lead.id });
           else if (frame.t === "end") {
             state.value = null;
+            roomHasAi = false;
             if (!moving) {
               bind(null);
               if (frame.reason === "withdrawn") tell((ref) => ref.showWithdrawn());
@@ -232,7 +250,7 @@ export function createPlayRoom(gate: RoomGate) {
       pending: line.pending, link: line.link, panel: line.panel, post: line.post, next: line.next, stalled: line.stalled,
       // 還沒問到答案就先當沒有：寧可這次不出現，也不讓沒開放的人看到按了沒用的按鈕
       offered: () => gate.open() === true,
-      ai: () => gate.ai(),
+      ai: () => gate.ai() || roomHasAi,
       goSolo: () => load(at, null),
       askPost,
       asked: (notice) => tell((ref) => ref.asked?.(notice)),
@@ -256,16 +274,17 @@ export function createPlayRoom(gate: RoomGate) {
             }
             shown = mine;
             state.value = null;
+            roomHasAi = false;
             bind(pass.code);
             invited = false;
           });
         } catch (err) {
           // 已經離開原本那一間、新的卻沒連上：人還在新的那一間的名單上，留著網址讓他重新整理回得去
-          if (left) state.value = null;
+          if (left) { state.value = null; roomHasAi = false; }
           throw err;
         } finally { moving = false; }
       },
-      close() { state.value = null; line.close(); },
+      close() { state.value = null; roomHasAi = false; line.close(); },
     };
   }
 
@@ -312,7 +331,7 @@ export function createPlayRoom(gate: RoomGate) {
       document.removeEventListener("visibilitychange", visible);
       socket?.stop();
       socket = null; page = null; bound = null; version = null; invited = false;
-      state.value = null; this.panelsFailed();
+      state.value = null; roomHasAi = false; this.panelsFailed();
     },
     setPanels(ref: RoomPanelsRef | null) {
       panels.value = ref;

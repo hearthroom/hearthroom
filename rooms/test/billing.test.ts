@@ -291,14 +291,16 @@ describe("站方的開關", () => {
 
   it("進行中關掉：正在寫的照寫完，新的叫不出去；全房看到 off，真人照玩；打開後不用重進，同一步再叫", async () => {
     let write!: () => void;
-    const { rooms, people: [a, b], billing } = await table(["A", "B"], ({ step }) => (step === "1" ? new Promise((resolve) => { write = () => resolve({ text: "one" }); }) : { text: `said ${step}` }));
+    const { rooms, code, people: [a, b], billing } = await table(["A", "B"], ({ step }) => (step === "1" ? new Promise((resolve) => { write = () => resolve({ text: "one" }); }) : { text: `said ${step}` }));
+    const hostKey = await stubOf(code).aiHostKey();
+    expect(hostKey).toBeTruthy();
     const asked: string[][] = [];
     let open = true;
     outside.gate = async (people) => { asked.push(people); return open; };
     const first = a.sdk.room.ai.run("dm", {}, { step: "1", to: "everyone" });
     await rooms.settle();
     expect(asked).toHaveLength(1);
-    expect(asked[0]).toHaveLength(2);
+    expect(asked[0]).toEqual([hostKey]);
     open = false;
     expect(await closed(a.sdk.room.ai.run("dm", {}, { step: "2" }))).toEqual(off);
     await rooms.settle();
@@ -463,6 +465,67 @@ describe("站方的開關", () => {
     expect(await run).toBe("NOT_ALLOWED");
     await rooms.settle();
     expect(paths(billing.sent)).toEqual([]);
+  });
+
+  it("分組開關一律以原開房者為準：原房主離開移交後仍查原房主；不存在的房 aiHostKey 回 null；關掉期間 preview 不顯示支付者", async () => {
+    const { rooms, code, people: [a, b] } = await table(["A", "B"]);
+    const hostKey = await stubOf(code).aiHostKey();
+    expect(hostKey).toBeTruthy();
+    expect(await stubOf("ZZZZZZZZZZ").aiHostKey()).toBe(null);
+    expect(await tables("ZZZZZZZZZZ")).toEqual([]);
+
+    // 站方開著且有支付者時，preview 帶支付者
+    rooms.ai.setPayer(code, a);
+    await rooms.settle();
+    const beforePreview = await stubOf(code).preview("outsider-c");
+    expect(beforePreview?.funding).toMatchObject({ mode: "host", payers: [{ name: "A" }] });
+
+    // 站方關掉後，preview 不再顯示支付者；重開後恢復
+    outside.gate = async () => false;
+    await rooms.advance(21_000);
+    await rooms.settle();
+    expect((await stubOf(code).preview("outsider-c"))?.funding).toBe(null);
+    outside.gate = async () => true;
+    await rooms.advance(21_000);
+    await rooms.settle();
+    expect((await stubOf(code).preview("outsider-c"))?.funding).toMatchObject({ mode: "host", payers: [{ name: "A" }] });
+
+    // 原房主 A 離開、房主移交給 B 後，開關詢問仍只送原開房者 A（不送 B）
+    await a.sdk.room.leave();
+    await rooms.settle();
+    expect(b.sdk.room.info()!.host).toBe(b.sdk.room.info()!.self);
+    expect(await stubOf(code).aiHostKey()).toBe(hostKey);
+    const asked: string[][] = [];
+    outside.gate = async (people) => { asked.push(people); return people.includes(hostKey!); };
+    expect(await b.sdk.room.ai.run("dm", {}, { step: "after-leave" })).toMatchObject({ status: "complete" });
+    expect(asked).toEqual([[hostKey]]);
+  });
+
+  it("原開房者帳號紀錄不存在時直接當關，不送空名單去問主站", async () => {
+    const { rooms, code, people: [a, b] } = await table(["A", "B"]);
+    await a.sdk.room.leave();
+    await rooms.settle();
+    // 模擬帳號刪除後原開房者 accountKey 清空，重建物件後再問開關
+    const hostMemberId = a.sdk.room.info()?.self ?? (await runInDurableObject(stubOf(code), (o) => {
+      const sql = (o as unknown as { ctx: DurableObjectState }).ctx.storage.sql;
+      const meta = JSON.parse(sql.exec<{ json: string }>("SELECT json FROM meta").toArray()[0]!.json) as { creator?: string; host: string };
+      return meta.creator ?? meta.host;
+    }));
+    await runInDurableObject(stubOf(code), (o) => {
+      const sql = (o as unknown as { ctx: DurableObjectState }).ctx.storage.sql;
+      const row = sql.exec<{ json: string }>("SELECT json FROM members WHERE id = ?", hostMemberId).toArray()[0]!;
+      const member = JSON.parse(row.json) as { accountKey: string };
+      member.accountKey = "";
+      sql.exec("UPDATE members SET json = ? WHERE id = ?", JSON.stringify(member), hostMemberId);
+    });
+    await evictDurableObject(stubOf(code)).catch(() => {});
+    expect(await stubOf(code).aiHostKey()).toBe(null);
+
+    let gateCalls = 0;
+    outside.gate = async () => { gateCalls += 1; return true; };
+    expect(await closed(b.sdk.room.ai.run("dm", {}, { step: "after-delete" }))).toEqual(off);
+    expect(gateCalls).toBe(0);
+    expect(b.sdk.room.ai.status()).toBe("off");
   });
 });
 
