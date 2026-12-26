@@ -61,7 +61,7 @@ export type RoomCardCheck =
   | { ok: false; reason: "extensions"; card: RoomCard; extensions: RoomExtensionView[] };
 /** 房間鎖住的那一版卡片。capture 不行就丟 HttpError。 */
 export interface RoomCards {
-  capture(c: Ctx, input: { roomId: string; card: { ref: string } | { sameAs: string }; viewer: RoomViewer; page: RoomPageVersion; keepDays?: number }): Promise<{ version: string; card: RoomCard; hostPay?: boolean; personal?: boolean }>;
+  capture(c: Ctx, input: { roomId: string; card: { ref: string } | { sameAs: string }; viewer: RoomViewer; page: RoomPageVersion; keepDays?: number }): Promise<{ version: string; card: RoomCard; hostPay?: boolean; roomSupported?: boolean }>;
   /** joining：第一次進來。已經在房裡的人（重新整理）只擋被撤回的卡，不擋作者後來改的公開設定。 */
   check(c: Ctx, roomId: string, viewer: RoomViewer, joining: boolean): Promise<RoomCardCheck>;
   /** 成員經 /enter 進入或喚醒房間後更新活躍時間與保留房到期日。 */
@@ -183,12 +183,12 @@ export function createRoomEntryRoutes(deps: RoomEntryDeps) {
   const opening = async <T,>(c: Ctx, at: RoomNamespace, which: { ref: string } | { sameAs: string }, viewer: RoomViewer, page: RoomPageVersion, open: (code: string, roomId: string, version: string, card: RoomCard) => Promise<{ kept: boolean; value: T }>, keepDays = 0): Promise<T> => {
     const code = deps.newCode();
     const roomId = at.idFromName(code).toString();
-    const { version, card, hostPay, personal } = await deps.cards.capture(c, { roomId, card: which, viewer, page, ...(keepDays > 0 ? { keepDays } : {}) });
+    const { version, card, hostPay, roomSupported } = await deps.cards.capture(c, { roomId, card: which, viewer, page, ...(keepDays > 0 ? { keepDays } : {}) });
     let kept = false;
     try {
       const made = await open(code, roomId, version, card); kept = made.kept;
       // 不讓開房等它：開成了房間會自己通知大家
-      if (kept && (hostPay || personal)) later(c, deps.cards.openAi(c, roomId, at.get(at.idFromName(code)), true));
+      if (kept && (roomSupported ?? hostPay)) later(c, deps.cards.openAi(c, roomId, at.get(at.idFromName(code)), true));
       return made.value;
     }
     finally { if (!kept) await deps.cards.release(c, roomId).catch(() => undefined); }

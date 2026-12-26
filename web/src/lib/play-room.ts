@@ -16,15 +16,15 @@ import type { RoomPanelHost, RoomPanelInfo, RoomPanelMember, RoomPanelName, Room
 
 // ---- 舞台那一側的型別（上游 common/room.ts、room-socket.ts），只寫這裡用得到的 ----
 export type RoomFrame =
-  | { t: "sync"; now: number; info: RoomPanelInfo & { code: string }; members: RoomPanelMember[]; lead: { id: string | null }; ai?: { status: string } }
+  | { t: "sync"; now: number; info: RoomPanelInfo & { code: string }; members: RoomPanelMember[]; lead: { id: string | null }; ai?: { status: string; siteOpen?: true } }
   | { t: "room"; info: RoomPanelInfo & { code: string }; members: RoomPanelMember[] }
   | { t: "lead"; lead: { id: string | null } }
   | { t: "end"; reason: string; next?: string }
   /** 支付狀態變了；只有平台收得到，不交給卡片。 */
   | { t: "pay"; roomId: string; revision: number }
-  | { t: "ai"; ai: { status: string } }
+  | { t: "ai"; ai: { status: string; siteOpen?: true } }
   | { t: "re" | "data" | "msg" };
-export interface RoomSink { frame(frame: RoomFrame): void; connection(now: "online" | "reconnecting" | "replaced"): void }
+export interface RoomSink { personal?(): void; frame(frame: RoomFrame): void; connection(now: "online" | "reconnecting" | "replaced"): void }
 export type RoomRequest = { create: unknown } | { join: { code: string | null; spectator: boolean } };
 export interface RoomPort {
   pending(): "invite" | "rejoin" | null;
@@ -42,6 +42,7 @@ export interface RoomPort {
   /** 重新載入平常的這一頁。 */
   goSolo?(): void;
   /** 本人提問：補上房間編號與登入送到計費伺服器。 */
+  personal?(context?: string): boolean;
   askPost?(path: "/ask" | "/ask/stop", body: Record<string, unknown>, signal: AbortSignal): Promise<Response>;
   asked?(notice: RoomAskNotice): void;
 }
@@ -125,6 +126,20 @@ export function createPlayRoom(gate: RoomGate) {
   let lastPass: RoomPass | null = null;
   /** 這一間房本身開了共同 AI（分組測試中非分組好友進到分組房主的房間也能用）。 */
   let roomHasAi = false;
+  let siteOpen = false;
+  let personalSink: RoomSink | null = null;
+  let personal = new Set<string>();
+  function updatePersonal(ids: string[]) {
+    const next = new Set(ids.filter(id => typeof id === "string" && id.trim()));
+    if (next.size === personal.size && [...next].every(id => personal.has(id))) return;
+    personal = next;
+    personalSink?.personal?.();
+  }
+  function clearRoom() {
+    state.value = null; roomHasAi = siteOpen = false;
+    personalSink = null;
+    personal.clear();
+  }
 
   const state = shallowRef<RoomPanelState | null>(null);
   const panels = shallowRef<RoomPanelsRef | null>(null);
@@ -172,7 +187,7 @@ export function createPlayRoom(gate: RoomGate) {
     return {
       connection(now) {
         // 被別的視窗接手：這一頁不能再管這間房，面板收起來；拿回來時會收到完整狀態
-        if (mine === shown && now === "replaced") { state.value = null; roomHasAi = false; }
+        if (mine === shown && now === "replaced") { clearRoom(); }
         sink.connection(now);
       },
       frame(frame: RoomFrame) {
@@ -181,6 +196,9 @@ export function createPlayRoom(gate: RoomGate) {
             skew = frame.now - Date.now();
             const { code } = frame.info;
             const prev = state.value?.code === code ? state.value : null;
+            personalSink = sink;
+            personal.clear();
+            siteOpen = !!frame.ai && (frame.ai.status !== "off" || frame.ai.siteOpen === true);
             const nextAiOff = frame.ai?.status === "off";
             roomHasAi = frame.ai !== undefined || prev?.funding != null;
             // 重連後 AI 從關恢復為開時給新的 funding 物件，觸發支付面板重讀最新狀態
@@ -193,17 +211,19 @@ export function createPlayRoom(gate: RoomGate) {
             set({ funding: { roomId: frame.roomId, revision: frame.revision } });
           } else if (frame.t === "ai") {
             roomHasAi = true;
+            const wasOpen = siteOpen;
+            siteOpen = frame.ai.status !== "off" || frame.ai.siteOpen === true;
+            if (!siteOpen) personal.clear();
             const wasOff = state.value?.aiOff === true;
             const nextOff = frame.ai.status === "off";
             // 關掉時維持 funding 不清掉（付款人仍看得到「停止支付」）；重新打開時給新物件讓面板重讀 /state
             set({
               aiOff: nextOff,
-              ...(wasOff && !nextOff && state.value?.funding ? { funding: { ...state.value.funding } } : {}),
+              ...(((wasOff && !nextOff) || (!wasOpen && siteOpen)) && state.value?.funding ? { funding: { ...state.value.funding } } : {}),
             });
           } else if (frame.t === "lead") set({ leadId: frame.lead.id });
           else if (frame.t === "end") {
-            state.value = null;
-            roomHasAi = false;
+            clearRoom();
             if (!moving) {
               bind(null);
               if (frame.reason === "withdrawn") tell((ref) => ref.showWithdrawn());
@@ -259,6 +279,7 @@ export function createPlayRoom(gate: RoomGate) {
       offered: () => gate.open() === true,
       ai: () => gate.ai() || roomHasAi,
       goSolo: () => load(at, null),
+      personal: context => siteOpen && (context === undefined ? personal.size > 0 : personal.has(context)),
       askPost,
       asked: (notice) => tell((ref) => ref.asked?.(notice)),
       async open(request, sink, admitted) {
@@ -280,18 +301,17 @@ export function createPlayRoom(gate: RoomGate) {
               await new Promise(() => {});
             }
             shown = mine;
-            state.value = null;
-            roomHasAi = false;
+            clearRoom();
             bind(pass.code);
             invited = false;
           });
         } catch (err) {
           // 已經離開原本那一間、新的卻沒連上：人還在新的那一間的名單上，留著網址讓他重新整理回得去
-          if (left) { state.value = null; roomHasAi = false; }
+          if (left) { clearRoom(); }
           throw err;
         } finally { moving = false; }
       },
-      close() { state.value = null; roomHasAi = false; line.close(); },
+      close() { clearRoom(); line.close(); },
     };
   }
 
@@ -303,6 +323,11 @@ export function createPlayRoom(gate: RoomGate) {
       const link = now && now.code === code ? now.funding : null;
       const token = link && await page?.token();
       const res = link && token ? await postRoomAsk(token, path, link.roomId, body, signal) : null;
+      if (path === "/ask" && res?.status === 404 && link && state.value?.funding === link &&
+          (await res.clone().json().catch(() => null))?.error === "room_funding_unavailable" && state.value?.funding === link) {
+        updatePersonal([]);
+        state.value = { ...state.value, funding: { ...link } };
+      }
       const early = res ? !res.ok && ((await res.clone().json().catch(() => null)) as { error?: unknown } | null)?.error === "room_funding_not_ready" : !link && !!now;
       if (!early || tries >= ASK_TRIES || path === "/ask/stop") return res ?? new Response(JSON.stringify({ error: "room_funding_unavailable" }), { status: 404 });
       if (!tries) await host.openFunding?.().catch(() => {});
@@ -318,6 +343,9 @@ export function createPlayRoom(gate: RoomGate) {
     setLocked: (on: boolean) => ask({ t: "room", act: "update", set: { locked: on } }),
     remove: (memberId: string) => ask({ t: "room", act: "remove", to: memberId }),
     end: () => ask({ t: "room", act: "end" }),
+    personal(link, ids) {
+      if (siteOpen && state.value?.funding === link) updatePersonal(ids);
+    },
     openFunding: () => call(`/rooms/${state.value?.code}/ai`, {}),
   };
 
@@ -338,7 +366,7 @@ export function createPlayRoom(gate: RoomGate) {
       document.removeEventListener("visibilitychange", visible);
       socket?.stop();
       socket = null; page = null; bound = null; version = null; invited = false;
-      state.value = null; roomHasAi = false; this.panelsFailed();
+      clearRoom(); this.panelsFailed();
     },
     setPanels(ref: RoomPanelsRef | null) {
       panels.value = ref;

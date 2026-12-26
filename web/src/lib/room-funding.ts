@@ -16,6 +16,8 @@ export const FUNDING_TERMS = "2026-12-26";
 export type FundingAi = "ready" | "needs_payer" | "payer_short" | "card_unavailable" | "off";
 export interface FundingPayer { memberId: string; isSelf: boolean }
 export interface FundingState {
+  /** 只屬於目前登入者，與共同支付是否可用無關。 */
+  personal?: string[];
   revision: number;
   available: boolean;
   ai: { status: FundingAi };
@@ -117,6 +119,7 @@ export function useRoomFunding(deps: {
   /** 計費伺服器還不認得這間房時，請主站補開局。 */
   reopen(): Promise<unknown>;
   told(event: FundingEvent): void;
+  personal?(link: RoomFundingLink, ids: string[]): void;
 }) {
   const state = shallowRef<FundingState | null>(null);
   /** 看著支付停下來的：這時才請人接著付。還沒有人付過的房間由卡片的等待室說；自己按停的不用再請他。 */
@@ -142,19 +145,27 @@ export function useRoomFunding(deps: {
 
   async function refresh(): Promise<void> {
     const mine = ++run;
+    const link = deps.link();
+    const updatePersonal = (ids: string[]) => {
+      if (mine === run && link && deps.link() === link) deps.personal?.(link, ids);
+    };
     clearTimeout(timer);
     if (!room || document.hidden) return;
     const again = (ms: number) => { timer = setTimeout(() => { void refresh(); }, ms); };
     try {
       const token = await deps.token();
-      if (!token) return;
+      if (!token || mine !== run) { updatePersonal([]); return; }
       const next = await fetchFundingState(token, room);
       if (mine !== run) return;
       notReady = failures = 0;
+      if (next.revision >= (state.value?.revision ?? 0) && next.revision >= (link?.revision ?? 0)) {
+        updatePersonal(Array.isArray(next.personal) ? next.personal : []);
+      }
       apply(next);
       if (!deps.link()) { if (untold() && ++lastTries <= LAST_TRIES) again(LAST_MS); else leave(""); }
     } catch (err) {
       if (mine !== run) return;
+      updatePersonal([]);
       const code = fundingCode(err);
       if (FUNDING_GONE.has(code)) state.value = null;
       else if (code === "room_funding_not_ready") {

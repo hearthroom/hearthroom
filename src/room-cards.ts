@@ -44,7 +44,7 @@ export function roomCards(lang: (c: Ctx) => string): RoomCards {
           viewerMemberId: member?.id, viewerExternalId: member?.externalId, viewerProvider: member?.provider,
           expectedVersion: page.version, expectedRoleId: page.roleId, expectedWorkshopHash: page.workshopHash, expectedAssetVersion: page.assetVersion,
         });
-        return { version: made.versionToken, card: shown(c, made.card), hostPay: made.hostPay, personal: made.personal };
+        return { version: made.versionToken, card: shown(c, made.card), hostPay: made.hostPay, roomSupported: made.roomSupported };
       } catch (e) {
         throw refusedCard(e);
       }

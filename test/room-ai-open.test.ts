@@ -15,7 +15,7 @@ let steps: string[] = [];
 const room = { aiRoster: async () => { steps.push("roster"); return { host: 51001, roster }; }, aiOpened: async (body: Record<string, unknown>) => { steps.push(`opened ${(body.ai as { status: string }).status}`); return true; } };
 const roomWithHost = (hostKey: string | null) => ({ ...room, aiHostKey: async () => { steps.push("hostKey"); return hostKey; } });
 const configured = (more: Partial<Env> = {}) => ({ ...env, ROOM_BILLING_URL: "https://billing.test/open/v1/hosting/rooms", ROOM_BILLING_SECRET: "site-key", ...more }) as unknown as Env;
-const snapshot = (roomFunding?: unknown) => ({ get: async () => ({ json: async () => ({ schema: 2, roleDetail: { roomFunding }, authorAsset: {} }) }) }) as never;
+const snapshot = (roomFunding?: unknown, roomSupported?: boolean) => ({ get: async () => ({ json: async () => ({ schema: 2, roleDetail: { roomFunding, ...(roomSupported !== undefined ? { roomSupported } : {}) }, authorAsset: {} }) }) }) as never;
 
 beforeEach(async () => {
   await resetDb();
@@ -52,12 +52,12 @@ it("沒設定、沒宣告、還不支援的版本：都不叫計費伺服器，�
 
 it("純本人提問也能補開，總開關關閉時不接觸計費", async () => {
   await listed();
-  const e = configured({ ROOM_SNAPSHOTS: snapshot({ personal: ["advisor"] }) });
+  const e = configured({ ROOM_SNAPSHOTS: snapshot(undefined, true) });
   await roomAiGate("off");
   expect(await openRoomAi(e, ROOM, room, "en")).toBe(false);
   expect([sent, steps]).toEqual([[], []]);
   await roomAiGate("on");
-  for (const personal of [[], [""], "advisor", [false]]) {
+  for (const personal of [[], [""], "advisor", [false], ["advisor"]]) {
     expect(await openRoomAi(configured({ ROOM_SNAPSHOTS: snapshot({ personal }) }), ROOM, room, "en")).toBe(false);
   }
   reply = () => Response.json({ revision: 1, ai: { status: "off" }, funding: null });

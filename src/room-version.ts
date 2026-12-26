@@ -198,7 +198,7 @@ export interface RoomCardSnapshotPayload {
 
 export interface RoomAiOpeningInfo {
   hostPay: boolean;
-  personal?: true;
+  roomSupported?: boolean;
   workId: string | null;
   versionId: string;
   expectedRevisionHash: string | null;
@@ -223,7 +223,7 @@ export interface CapturedRoomCardVersion {
   extensions: RoomExtensionSummary[];
   /** 這一版卡片宣告了房間共同 AI 可以由房裡的一個人支付。 */
   hostPay: boolean;
-  personal?: true;
+  roomSupported?: boolean;
 }
 
 export interface CaptureRoomCardInput {
@@ -331,7 +331,12 @@ function sanitizeRoleDetail(raw: Record<string, unknown>): Record<string, unknow
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw)) {
     if (PRIVATE_DETAIL_KEYS.has(k)) continue;
-    out[k] = k === "world" ? sanitizeWorldObject(v) : v;
+    if (k === "roomFunding" && v && typeof v === "object") {
+      // 可用的個人 AI 依登入者而定，只能在進房後向計費端查詢。
+      const funding = { ...v as Record<string, unknown> };
+      delete funding.personal;
+      out[k] = funding;
+    } else out[k] = k === "world" ? sanitizeWorldObject(v) : v;
   }
   return out;
 }
@@ -1911,10 +1916,10 @@ export async function listActiveRoomIdsByCard(
 }
 
 const roomAiDeclaration = (roleDetail: Record<string, unknown>) => {
-  const { modes, personal } = (roleDetail.roomFunding as { modes?: unknown; personal?: unknown } | null) ?? {};
+  const { modes } = (roleDetail.roomFunding as { modes?: unknown } | null) ?? {};
   return {
     hostPay: Array.isArray(modes) && modes.includes("host"),
-    ...(Array.isArray(personal) && personal.some(id => typeof id === "string" && id.trim()) ? { personal: true as const } : {}),
+    ...("roomSupported" in roleDetail ? { roomSupported: roleDetail.roomSupported === true } : {}),
   };
 };
 
@@ -1925,7 +1930,7 @@ const roomAiDeclaration = (roleDetail: Record<string, unknown>) => {
  * - 僅在 `roomSupported` 缺席（舊伺服器）時，退回檢查 `roomFunding.modes` 非空字串陣列（不看 `personal`）。
  */
 export function declaresRoomSupport(roleDetail: Record<string, unknown>): boolean {
-  if (typeof roleDetail.roomSupported === "boolean") return roleDetail.roomSupported;
+  if ("roomSupported" in roleDetail) return roleDetail.roomSupported === true;
   const modes = (roleDetail.roomFunding as { modes?: unknown } | null | undefined)?.modes;
   return Array.isArray(modes) && modes.some((m) => typeof m === "string" && m.trim().length > 0);
 }
@@ -1957,8 +1962,8 @@ export const roomDeclaresAi = async (
   env: Env,
   room: Pick<RoomCardVersionRow, "pinned_role_id" | "snapshot_hash">,
 ): Promise<boolean> => {
-  const { hostPay, personal } = await roomAiOpening(env, room);
-  return hostPay || !!personal;
+  const { hostPay, roomSupported } = await roomAiOpening(env, room);
+  return roomSupported ?? hostPay;
 };
 
 async function readRoomSnapshot(env: Env, snapshotHash: string): Promise<RoomCardSnapshotPayload> {
@@ -1991,7 +1996,7 @@ async function readRoomSnapshot(env: Env, snapshotHash: string): Promise<RoomCar
       ...(typeof parsed.authorNumId === "number" ? { authorNumId: parsed.authorNumId } : {}),
       ...(typeof parsed.authorMemberId === "string" ? { authorMemberId: parsed.authorMemberId } : {}),
       ...(parsed.cardRating !== undefined ? { cardRating: parsed.cardRating } : {}),
-      roleDetail: parsed.roleDetail,
+      roleDetail: sanitizeRoleDetail(parsed.roleDetail),
       authorAsset: parsed.authorAsset,
       ...(parsed.openingHtml !== undefined ? { openingHtml: parsed.openingHtml } : {}),
       extensions: Array.isArray(parsed.extensions) ? parsed.extensions : [],

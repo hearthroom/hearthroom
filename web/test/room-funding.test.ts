@@ -21,13 +21,26 @@ beforeEach(() => {
 });
 afterEach(() => { scope.stop(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 const settle = async (ms = 0) => { await vi.advanceTimersByTimeAsync(ms); await nextTick(); };
-const start = async () => {
+const start = async (personal = vi.fn()) => {
   scope = effectScope();
-  const funding = scope.run(() => useRoomFunding({ link: () => link.value, token: async () => "tok", reopen: reopen as () => Promise<void>, told: (e) => told.push(e) }))!;
+  const funding = scope.run(() => useRoomFunding({ personal, link: () => link.value, token: async () => "tok", reopen: reopen as () => Promise<void>, told: (e) => told.push(e) }))!;
   await settle();
   return funding;
 };
 const changed = async (next: FundingState) => { reply = () => ({ body: next }); link.value = { ...link.value!, revision: next.revision }; await settle(); };
+
+it("請客未開也只用登入者的 personal，重讀同一版可收回且不沿用遲到結果", async () => {
+  const personal = vi.fn();
+  reply = () => ({ body: at(3, { available: false, ai: { status: "off" }, personal: ["advisor"] }) });
+  await start(personal);
+  expect(personal).toHaveBeenLastCalledWith(link.value, ["advisor"]);
+  await changed(at(3, { personal: [] }));
+  expect(personal).toHaveBeenLastCalledWith(link.value, []);
+  await changed(at(2, { personal: ["old"] }));
+  expect(personal).not.toHaveBeenCalledWith(expect.anything(), ["old"]);
+  await changed(at(4));
+  expect(personal).toHaveBeenLastCalledWith(link.value, []);
+});
 
 it("房間說變了就重讀；晚回來的舊資料丟掉", async () => {
   reply = () => ({ body: at(5) });

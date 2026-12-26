@@ -60,6 +60,7 @@ export interface RoomPanelHost {
   end(): Promise<unknown>;
   /** 計費伺服器還不認得這間房時，請主站補開局。 */
   openFunding?(): Promise<unknown>;
+  personal?(link: RoomFundingLink, ids: string[]): void;
 }
 
 /** 房間結束後聊天留幾小時供檢舉；跟房間服務的 ROOM_KEEP_MS 同一個數字，隱私頁照它寫。 */

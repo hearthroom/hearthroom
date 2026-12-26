@@ -39,7 +39,7 @@ function rig(over: Partial<PlayRoomPage> = {}, loaded: LoadedPage = { workshopHa
   const port = room.connect((given) => { deps = given; return { ...socket, pending: deps.pending, link: deps.link, panel: deps.panel, next: (options) => deps.next(CODE, options),
     async open(request, sink, admitted) { await deps.enter(request); await admitted(); now = sink; await dial(); sink.connection("online"); } }; }, "role", () => loaded, readdress);
   const seen: unknown[] = [];
-  const sink = { frame: (f: RoomFrame) => { seen.push(f.t); }, connection: (c: string) => { seen.push(c); } };
+  const sink = { personal: () => seen.push("personal"), frame: (f: RoomFrame) => { seen.push(f.t); }, connection: (c: string) => { seen.push(c); } };
   const open = (request: RoomRequest, admitted = async () => {}) => port!.open(request, sink, admitted);
   return { room, port, page, panels, socket, dial, seen, open, enter: (request: RoomRequest, resume?: number) => deps.enter(request, resume), tell: (frame: RoomFrame) => now!.frame(frame), line: (c: "online" | "reconnecting" | "replaced") => now!.connection(c) };
 }
@@ -50,6 +50,37 @@ describe("本人提問", () => {
   const ROOM = "f".repeat(64);
   const signal = new AbortController().signal;
   const enter = async () => { const r = rig(); await r.open(create); r.tell(sync(CODE)); return r; };
+
+  it("只採自己當前房間的 personal，關掉、重開、404 及離開都不沿用舊資格", async () => {
+    const { port, tell, seen, room: { host } } = await enter();
+    const off = { status: "off", siteOpen: true as const };
+    tell({ t: "ai", ai: off });
+    tell({ t: "pay", roomId: ROOM, revision: 2 });
+    const initial = host.state!.funding!;
+    host.personal!(initial, ["advisor"]);
+    expect(port!.personal!("advisor")).toBe(true);
+    expect(port!.personal!("other")).toBe(false);
+    expect(seen.at(-1)).toBe("personal");
+    tell({ t: "ai", ai: { status: "off" } });
+    expect(port!.personal!()).toBe(false);
+    tell({ t: "ai", ai: off });
+    expect(host.state!.funding).not.toBe(initial);
+    host.personal!(initial, ["advisor"]);
+    expect(port!.personal!()).toBe(false);
+    const next = host.state!.funding!;
+    host.personal!(next, ["advisor"]);
+    replies["/room-ai/ask"] = { status: 404, body: { error: "room_funding_unavailable" } };
+    const res = await port!.askPost!("/ask", { context: "advisor" }, signal);
+    expect(await res.json()).toEqual({ error: "room_funding_unavailable" });
+    expect(port!.personal!()).toBe(false);
+    expect(host.state!.funding).not.toBe(next);
+    const last = host.state!.funding!;
+    host.personal!(last, ["advisor"]);
+    expect(port!.personal!()).toBe(true);
+    tell({ t: "end", reason: "left" });
+    host.personal!(last, ["advisor"]);
+    expect(port!.personal!()).toBe(false);
+  });
 
   it("補上房間編號與登入送到計費伺服器，回應原樣交回；房間編號不經過卡片", async () => {
     const { port, tell, seen } = await enter();

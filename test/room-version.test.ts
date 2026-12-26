@@ -560,14 +560,17 @@ describe("multiplayer room card version & host extension snapshot", () => {
   it("純本人提問的卡開局與補開都依鎖定版，不要求房主支付", async () => {
     const { card, sourceRoleId, v1RoleId, workId, state } = await seedManagedCard();
     const detail = state.details.get(v1RoleId)!;
+    detail.roomSupported = true;
     detail.roomFunding = { personal: ["advisor"] };
     installProviderMock(sourceRoleId, workId, state);
     const e = makeEnv(), now = Date.now();
     const roomId = "rid_personal";
     const made = await captureRoomCardVersion(e, { roomId, cardRef: String(card.id), viewerAllowAdult: true, expectedVersion: v1RoleId, now });
-    expect(made).toMatchObject({ hostPay: false, personal: true });
+    expect(made).toMatchObject({ hostPay: false, roomSupported: true });
+    const saved = new TextDecoder().decode([...mockR2.store.values()][0].body);
+    expect(JSON.parse(saved).roleDetail.roomFunding?.personal).toBeUndefined();
     detail.roomFunding = { modes: ["host"] };
-    expect(await roomAiOpening(e, (await readActiveRoomCardVersion(env.DB, roomId, now))!)).toMatchObject({ hostPay: false, personal: true });
+    expect(await roomAiOpening(e, (await readActiveRoomCardVersion(env.DB, roomId, now))!)).toMatchObject({ hostPay: false, roomSupported: true });
   }, T);
 
   it("keeps an open room on v1 after author publishes v2; latecomer & reload stay v1; next room gets v2", async () => {
