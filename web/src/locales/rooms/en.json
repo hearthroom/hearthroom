@@ -123,6 +123,7 @@
   "rooms.credits.who.title": "Whose credits are used",
   "rooms.credits.who.p1": "When nobody’s credits are in use, anyone in the room can choose “{pay}”. Everyone else plays without using credits.",
   "rooms.credits.who.p2": "The same person’s credits stay in use if they lose connection or the room gets a new host.",
+  "rooms.credits.who.p3": "Some games let you ask the AI a question of your own, with an answer only you can see. Your questions use your own credits, whoever’s credits the room’s AI is using.",
   "rooms.credits.stop.title": "How to stop",
   "rooms.credits.stop.p1": "If your credits are in use, open “{credits}” in the list of people in the room and choose “{stop}”. This also works from another device.",
   "rooms.credits.stop.p2": "It also stops when you leave or are removed, when the room ends, once your credits have been in use for 6 hours, or when you start using them in another room.",

@@ -123,6 +123,7 @@
   "rooms.credits.who.title": "谁支付",
   "rooms.credits.who.p1": "目前没有人支付时，房间里的成员都可以点“{pay}”。其他人不用付积分也能玩。",
   "rooms.credits.who.p2": "即使支付的人暂时断线，或房间换了房主，仍由同一个人支付。",
+  "rooms.credits.who.p3": "有些游戏可以自己向 AI 提问，答案只有你看得到。提问的积分由你支付，不论房间里的 AI 由谁支付。",
   "rooms.credits.stop.title": "怎么停止",
   "rooms.credits.stop.p1": "支付的人在房间成员的“{credits}”里点“{stop}”，换一台设备也能停。",
   "rooms.credits.stop.p2": "离开房间、被移出、房间结束、支付满 6 小时，或改在另一个房间支付，也会停止。",

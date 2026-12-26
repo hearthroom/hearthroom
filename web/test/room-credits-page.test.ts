@@ -14,7 +14,7 @@ it.each(["zh-Hant", "zh-Hans", "en", "ja", "ko"])("%s：五段、沒有漏填的
   const app = createApp(RoomCreditsPage).use(i18n); app.mount(host);
   await vi.waitFor(() => expect(host.querySelector("h1")).not.toBeNull());
   expect(host.querySelectorAll("section")).toHaveLength(5);
-  expect(host.querySelectorAll("section p")).toHaveLength(12);
+  expect(host.querySelectorAll("section p")).toHaveLength(13);
   // 房間結束 24 小時後，自己付的改到積分記錄查
   expect(host.querySelector("section:last-child p:last-child")!.textContent).toContain("24");
   expect(host.textContent).not.toMatch(/[{}]|rooms\./);
