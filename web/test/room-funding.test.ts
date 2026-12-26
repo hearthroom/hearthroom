@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { effectScope, nextTick, shallowRef } from "vue";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { FundingError, stopFunding, useRoomFunding, type FundingEvent, type FundingState, type RoomFundingLink } from "../src/lib/room-funding";
+import { FundingError, fundingModes, startFunding, stopFunding, useRoomFunding, type FundingEvent, type FundingState, type RoomFundingLink } from "../src/lib/room-funding";
 
 type Mine = NonNullable<FundingState["mine"]>;
 const at = (revision: number, over: Partial<FundingState> = {}): FundingState => ({ revision, available: true, ai: { status: "needs_payer" }, funding: null, mine: null, ...over });
@@ -15,6 +15,7 @@ let reply: () => { status?: number; body: unknown };
 let asked: string[], told: FundingEvent[], reopen: ReturnType<typeof vi.fn>, scope: ReturnType<typeof effectScope>;
 const link = shallowRef<RoomFundingLink | null>(null);
 beforeEach(() => {
+  scope = effectScope();
   vi.useFakeTimers(); asked = []; told = []; reopen = vi.fn(async () => {});
   link.value = { roomId: "r1", revision: 1 };
   vi.stubGlobal("fetch", vi.fn(async (url: string) => { asked.push(String(url)); const { status = 200, body } = reply(); return new Response(JSON.stringify(body), { status }); }));
@@ -22,7 +23,6 @@ beforeEach(() => {
 afterEach(() => { scope.stop(); vi.useRealTimers(); vi.unstubAllGlobals(); });
 const settle = async (ms = 0) => { await vi.advanceTimersByTimeAsync(ms); await nextTick(); };
 const start = async (personal = vi.fn()) => {
-  scope = effectScope();
   const funding = scope.run(() => useRoomFunding({ personal, link: () => link.value, token: async () => "tok", reopen: reopen as () => Promise<void>, told: (e) => told.push(e) }))!;
   await settle();
   return funding;
@@ -113,7 +113,7 @@ it("滿 6 小時停下來，支付的人自己也會被請一次", async () => {
 });
 
 it("看不懂的支付方式當作不支援，畫面不出現", async () => {
-  reply = () => ({ body: { ...paying(1), funding: { mode: "split", payers: [] } } });
+  reply = () => ({ body: { ...paying(1), funding: { mode: "future", payers: [] } } });
   const { state } = await start();
   expect(state.value).toBeNull();
 });
@@ -225,4 +225,99 @@ it("停止支付連不上或 503 時以相同 roomId 與 paymentId 補送一次�
   );
   await expect(stopFunding("tok", { roomId: "r1", paymentId: "p1" })).rejects.toBeInstanceOf(FundingError);
   expect(sent).toHaveLength(1);
+});
+
+it.each([
+  { modes: ["host"] as const },
+  { modes: ["split"] as const },
+  { modes: ["host", "split"] as const },
+])("卡片開放 $modes，每次只送玩家確認的一種方式", async ({ modes }) => {
+  reply = () => ({ body: at(1, { modes: [...modes], personal: ["advisor"] }) });
+  const { state } = await start();
+  expect(fundingModes(state.value)).toEqual(modes);
+  for (const mode of modes) {
+    await startFunding("tok", { roomId: "r1", mode, creditLimit: 500 }, "key-" + mode);
+    const [url, init] = vi.mocked(fetch).mock.calls.at(-1)!;
+    expect(url).toMatch(/room-funding\/start$/);
+    expect(new Headers(init!.headers).get("Idempotency-Key")).toBe("key-" + mode);
+    expect(JSON.parse(String(init!.body))).toEqual({ roomId: "r1", mode, creditLimit: 500, termsVersion: "2026-12-26" });
+  }
+  expect(asked).toHaveLength(modes.length + 1);
+});
+
+it("舊計費端缺欄才沿用 host，明示關閉、未知方式與個人提問不增加共同支付選項", () => {
+  expect(fundingModes(at(1))).toEqual(["host"]);
+  expect(fundingModes(null)).toEqual([]);
+  expect(fundingModes(at(2, { modes: [], personal: ["advisor"] }))).toEqual([]);
+  expect(fundingModes(at(3, { available: false, modes: ["split"] }))).toEqual([]);
+  expect(fundingModes(at(4, { ai: { status: "off" }, modes: ["host"] }))).toEqual([]);
+  expect(fundingModes(at(5, { ai: { status: "card_unavailable" } }))).toEqual([]);
+  expect(fundingModes(at(6, { modes: JSON.parse('["unknown","split","split"]') }))).toEqual(["split"]);
+});
+
+const split = (revision: number, ids: string[], mine: FundingState["mine"] = null): FundingState => at(revision, {
+  modes: ["host", "split"], ai: { status: ids.length ? "ready" : "payer_short" },
+  funding: { mode: "split", payers: ids.map(memberId => ({ memberId, isSelf: memberId === "me" })) }, mine,
+});
+
+it("名單更新與全體暫停都保留分攤狀態，不把第一人說成全付，接手全付才說", async () => {
+  reply = () => ({ body: at(1) });
+  const { state, dropped } = await start();
+  await changed(split(2, ["yu", "chen"]));
+  expect(state.value).toEqual(split(2, ["yu", "chen"]));
+  await changed(split(3, ["chen"]));
+  await changed(split(4, []));
+  expect(state.value).toEqual(split(4, []));
+  expect(told).toEqual([]);
+  await changed(split(5, ["yu"]));
+  await changed(paying(6));
+  expect(told).toEqual([{ kind: "started", payer: { memberId: "yu", isSelf: false } }]);
+  await changed(split(7, ["chen"]));
+  expect(dropped.value).toBe(false);
+  await changed(at(8));
+  expect(dropped.value).toBe(true);
+});
+
+it("調高、停止、接手全付再停：採用回傳的本人義務，停止分攤並非立即結束", async () => {
+  const mine = own({ mode: "split", creditLimit: 100, stopRequested: false });
+  reply = () => ({ body: split(1, ["yu", "me"], mine) });
+  const { state, apply, dropped } = await start();
+  const renewed = { ...mine, paymentId: "p2", creditLimit: 200 };
+  reply = () => ({ body: split(2, ["yu", "me"], renewed) });
+  apply(await startFunding("tok", { roomId: "r1", mode: "split", creditLimit: 200 }, "new-key"));
+  expect(JSON.parse(String(vi.mocked(fetch).mock.calls.at(-1)![1]!.body))).toMatchObject({ mode: "split", creditLimit: 200 });
+  const stopping = own({ ...renewed, status: "stopping", stopRequested: true, latestEndAt: "2026-12-26T18:14:00Z" });
+  reply = () => ({ body: at(3, { mine: stopping }) });
+  apply(await stopFunding("tok", { roomId: "r1", paymentId: "p2" }));
+  expect(state.value?.mine).toEqual(stopping);
+  expect([told, dropped.value]).toEqual([[], false]);
+  reply = () => ({ body: paying(4, true) });
+  apply(await startFunding("tok", { roomId: "r1", mode: "host", creditLimit: null }, "takeover"));
+  expect(state.value?.funding?.mode).toBe("host");
+  reply = () => ({ body: at(5, { mine: stopping }) });
+  apply(await stopFunding("tok", { roomId: "r1", paymentId: "p1" }));
+  expect(state.value?.mine).toEqual(stopping);
+  await changed(at(5, { mine: stopping }));
+  expect(told[1]).toEqual({ kind: "splitRestored", roomId: "r1", latestEndAt: stopping.latestEndAt });
+  expect(told.map(e => e.kind)).toEqual(["started", "splitRestored"]);
+  await changed(ended(6, { mode: "split", endReason: "round_ended" }));
+  expect(told.map(e => e.kind)).toEqual(["started", "splitRestored", "ended"]);
+});
+
+it("接手只報全付者，舊分攤被接手不再另報停止或更新金額", async () => {
+  reply = () => ({ body: split(1, ["me", "yu"], own({ mode: "split" })) });
+  await start();
+  for (const [revision, spent] of [[2, null], [3, 50], [4, 60]] as const) {
+    await changed({ ...paying(revision), mine: own({ mode: "split", status: "ended", endReason: "taken_over", spent }) });
+  }
+  expect(told).toEqual([{ kind: "started", payer: { memberId: "yu", isSelf: false } }]);
+});
+
+it("僅本人從仍在全付轉回分攤承擔時通知，其他人或原本已停止的分攤不報", async () => {
+  reply = () => ({ body: paying(1, true) });
+  await start();
+  const mine = own({ mode: "split", status: "stopping", stopRequested: true });
+  await changed(split(2, ["me", "yu"], mine));
+  await changed(split(3, ["yu"], mine));
+  expect(told).toEqual([{ kind: "splitRestored", roomId: "r1", latestEndAt: null }]);
 });

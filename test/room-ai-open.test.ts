@@ -45,9 +45,17 @@ it("沒設定、沒宣告、還不支援的版本：都不叫計費伺服器，�
   expect(await openRoomAi(configured({ ROOM_BILLING_SECRET: undefined }), ROOM, room, "en", true)).toBe(false);
   expect(await openRoomAi(configured(), ROOM, room, "en", false)).toBe(false);
   expect(await openRoomAi(configured({ ROOM_SNAPSHOTS: snapshot() }), ROOM, room, "en")).toBe(false);
-  expect(await openRoomAi(configured({ ROOM_SNAPSHOTS: snapshot({ modes: ["split"] }) }), ROOM, room, "en")).toBe(false);
+  expect(await openRoomAi(configured({ ROOM_SNAPSHOTS: snapshot({ modes: ["unknown"] }) }), ROOM, room, "en")).toBe(false);
   expect(await openRoomAi(configured(), "e".repeat(64), room, "en", true)).toBe(false);
   expect([sent, steps]).toEqual([[], []]);
+});
+
+it.each([["host"], ["split"], ["host", "split"]].map(modes => ({ modes })))("補開共同 AI 以房內鎖定的 $modes 宣告為準", async ({ modes }) => {
+  await listed();
+  const e = configured({ ROOM_SNAPSHOTS: snapshot({ modes }) });
+  expect(await openRoomAi(e, ROOM, room, "en")).toBe(true);
+  expect(steps).toEqual(["roster", "opened needs_payer"]);
+  expect(sent).toHaveLength(1);
 });
 
 it("純本人提問也能補開，總開關關閉時不接觸計費", async () => {

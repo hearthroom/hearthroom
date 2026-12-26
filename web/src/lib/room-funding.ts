@@ -1,5 +1,5 @@
 /**
- * 多人房間由一個人支付共同 AI 的積分，回覆一則扣一則：向計費伺服器讀寫（契約 docs：2026-12-25-mp-billing/host-pay-api.md）。
+ * 多人房間共同 AI 由一個人全付或多人平均分攤，回覆一則扣一則。見 host-pay-api.md 與 split-pay-api.md。
  *
  * 房間服務只通知「支付狀態變了」，內容由這裡用玩家自己的登入重讀。這些請求只能從平台面板發出：
  * 不經卡片的橋接，roomId 也不交給卡片。金額、上限、時間一律用伺服器給的，畫面不自己算。
@@ -13,6 +13,8 @@ export interface RoomFundingLink { roomId: string; revision: number }
 
 /** 「由我支付」與「積分說明」是哪一版。改了面板或說明頁（RoomCreditsPage）的意思，要和計費伺服器一起換。 */
 export const FUNDING_TERMS = "2026-12-26";
+export type FundingMode = "host" | "split";
+export interface FundingStart { roomId: string; mode?: FundingMode; creditLimit: number | null }
 export type FundingAi = "ready" | "needs_payer" | "payer_short" | "card_unavailable" | "off";
 export interface FundingPayer { memberId: string; isSelf: boolean }
 export interface FundingState {
@@ -20,13 +22,18 @@ export interface FundingState {
   personal?: string[];
   revision: number;
   available: boolean;
+  /** 計費端按鎖定卡片與開關給的選項。舊版只有 host，省略這個欄位。 */
+  modes?: FundingMode[];
   ai: { status: FundingAi };
-  /** null：現在沒有人支付。暫停時不是 null。 */
-  funding: { mode: string; payers: FundingPayer[] } | null;
+  /** 無在場付款人時可為 null，自己的分攤義務仍以 mine 為準。 */
+  funding: { mode: FundingMode; payers: FundingPayer[] } | null;
   /** 自己在這間房最近一次支付，只有本人拿得到。 */
   mine: {
     paymentId: string;
-    status: "active" | "paused" | "ended";
+    mode?: FundingMode;
+    /** stopping 仍須分攤至本局結束。 */
+    status: "active" | "paused" | "stopping" | "ended";
+    stopRequested?: boolean;
     /** credits：積分不夠下一則。limit：自己設的上限不夠下一則。 */
     pauseReason: "credits" | "limit" | null;
     endReason: string | null;
@@ -36,6 +43,14 @@ export interface FundingState {
     latestEndAt: string | null;
   } | null;
 }
+/** 只列計費端開放的共同支付方式。個人提問有自己的資格，不能在這裡選。 */
+export function fundingModes(state: FundingState | null): FundingMode[] {
+  if (!state?.available || state.ai.status === "off" || state.ai.status === "card_unavailable") return [];
+  const modes = state.modes;
+  if (modes === undefined) return ["host"];
+  return Array.isArray(modes) ? [...new Set(modes.filter(mode => mode === "host" || mode === "split"))] : [];
+}
+
 export interface FundingSpending {
   total: number;
   payers: (FundingPayer & { charged: number })[];
@@ -67,9 +82,9 @@ const query = (params: Record<string, string>) => `?${new URLSearchParams(params
 export const fetchFundingState = (token: string, roomId: string) => call<FundingState>(token, `/state${query({ roomId })}`);
 export const fetchFundingSpending = (token: string, roomId: string, cursor = "") =>
   call<FundingSpending>(token, `/spending${query({ roomId, ...(cursor ? { cursor } : {}) })}`);
-/** 開始支付；已經在支付的人再送一次就是換上限，中間不停。 */
-export const startFunding = (token: string, input: { roomId: string; creditLimit: number | null }, key: string) =>
-  call<FundingState>(token, "/start", { roomId: input.roomId, mode: "host", termsVersion: FUNDING_TERMS, creditLimit: input.creditLimit }, key);
+/** 加入、調整上限、恢復分攤與接手都走這裡。只送本人確認的一種方式。 */
+export const startFunding = (token: string, input: FundingStart, key: string) =>
+  call<FundingState>(token, "/start", { roomId: input.roomId, mode: input.mode ?? "host", termsVersion: FUNDING_TERMS, creditLimit: input.creditLimit }, key);
 /** 停止支付以 paymentId 去重；連不上或計費暫時出錯時補送一次，不會停到別次支付。 */
 export async function stopFunding(token: string, input: { roomId: string; paymentId: string }): Promise<FundingState> {
   try {
@@ -102,6 +117,8 @@ export const FUNDING_GONE: ReadonlySet<string> = new Set(["room_funding_unavaila
 
 export type FundingEvent =
   | { kind: "started"; payer: FundingPayer }
+  /** 全付停止後本人仍須分攤，不能套用結束或花費的提示。 */
+  | { kind: "splitRestored"; roomId: string; latestEndAt: string | null; reason?: never; spent?: never }
   /** 自己的支付停了；或停的時候還不能說花費，現在能說了。 */
   | { kind: "ended"; roomId: string; reason: string; spent: number | null }
   /** 停的時候還有一則在寫，寫完後數字多了。 */
@@ -129,18 +146,26 @@ export function useRoomFunding(deps: {
   function apply(next: FundingState) {
     const before = state.value;
     if (before && next.revision < before.revision) return;
-    // 這個版本只會「由一個人支付」；看不懂的方式當作不支援
-    if (next.funding && next.funding.mode !== "host") { state.value = null; return; }
+    if (next.funding && next.funding.mode !== "host" && next.funding.mode !== "split") { state.value = null; return; }
     state.value = next;
     if (!before) return;
-    const payer = next.funding?.payers[0], last = before.funding?.payers[0], { mine } = next, was = before.mine;
+    // 分攤名單會隨付款能力變動，不把任何一位說成全付者。
+    const payer = next.funding?.mode === "host" ? next.funding.payers[0] : undefined;
+    const last = before.funding?.mode === "host" ? before.funding.payers[0] : undefined;
+    const { mine } = next, was = before.mine;
     if (payer && payer.memberId !== last?.memberId) deps.told({ kind: "started", payer });
-    // 換上限時舊的那次也會結束，不是停下來
-    if (was && mine?.status === "ended" && mine.endReason !== "renewed" && (was.status !== "ended" || (was.spent === null && mine.spent !== null)))
-      deps.told({ kind: "ended", roomId: room, reason: mine.endReason ?? "", spent: mine.spent });
-    else if (was?.status === "ended" && mine?.paymentId === was.paymentId && mine.spent !== null && mine.spent !== was.spent) deps.told({ kind: "recounted", spent: mine.spent });
-    if (payer || !next.available) dropped.value = false;
-    else if (last) dropped.value = !last.isSelf || mine?.endReason === "time_limit";
+
+    const wasHost = was && was.status !== "ended" && (was.mode ?? before.funding?.mode) === "host";
+    if (wasHost && mine?.mode === "split" && mine.status === "stopping") {
+      deps.told({ kind: "splitRestored", roomId: room, latestEndAt: mine.latestEndAt });
+    } else if (was && mine?.status === "ended" && mine.endReason !== "renewed" && mine.endReason !== "taken_over") {
+      if (was.status !== "ended" || (was.spent === null && mine.spent !== null))
+        deps.told({ kind: "ended", roomId: room, reason: mine.endReason ?? "", spent: mine.spent });
+      else if (mine.paymentId === was.paymentId && mine.spent !== null && mine.spent !== was.spent)
+        deps.told({ kind: "recounted", spent: mine.spent });
+    }
+    if (next.funding || !next.available || mine?.status === "stopping") dropped.value = false;
+    else if (before.funding) dropped.value = !last?.isSelf || mine?.endReason === "time_limit";
   }
 
   async function refresh(): Promise<void> {
