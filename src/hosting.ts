@@ -37,7 +37,8 @@ import { allowsCoverControls, hasPresetTag, PRESET_TAG_CATALOG } from '../shared
 
 export interface Receipt { workId: string; versionId: string; hostedRevisionId: string; queued?: boolean }
 /** providerRevision 是作者按下送審那一刻的草稿；截止自動送審封存的是最後存的內容，沒有這個值，由 providerEpoch 把關。 */
-export interface PublicationConsent {policyRevision:string;approvalRevision:string;providerRevision?:string;providerEpoch:number;initialAccess:WorkAccess}
+/** filled：送審沒帶版本號，由站台照當下的公開狀態補上；同一個 operation 重試時也不會帶。 */
+export interface PublicationConsent {policyRevision:string;approvalRevision:string;providerRevision?:string;providerEpoch:number;initialAccess:WorkAccess;filled?:true}
 interface VersionRow {
  state:string;
  update_kind:'minor'|'major'; update_note:string; visibility_consent:string|null;
@@ -155,7 +156,8 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
   if(!candidate.submission_id&&['cancelling','superseded'].includes(candidate.state))throw new HttpError(409,'hosting_operation_conflict');
   if(candidate.update_kind!==intent.updateKind||candidate.update_note!==intent.updateNote)throw new HttpError(409,'hosting_operation_conflict');
   const saved:PublicationConsent|null=candidate.visibility_consent?JSON.parse(candidate.visibility_consent) as PublicationConsent:null;
-  if(!!saved!==!!input.expectedVisibility||saved&&(saved.policyRevision!==input.expectedVisibility?.policyRevision||saved.approvalRevision!==input.expectedVisibility?.approvalRevision))throw new HttpError(409,'visibility_operation_conflict');
+  const named=saved?.filled?null:saved;
+  if(!!named!==!!input.expectedVisibility||named&&(named.policyRevision!==input.expectedVisibility?.policyRevision||named.approvalRevision!==input.expectedVisibility?.approvalRevision))throw new HttpError(409,'visibility_operation_conflict');
   // Pre-questionnaire operations may resume and fill their missing answers.
   if(candidate.provider!==provider||candidate.source_role_id!==input.role.roleId||(candidate.rating_answers!==null&&candidate.rating_answers!==answers))throw new HttpError(409,'hosting_operation_conflict');
   return saved;
@@ -190,13 +192,17 @@ export async function submitHosted(env:Env,input:{provider?:ProviderId;memberId:
   await db.prepare('UPDATE hosting_versions SET rating_answers=?,rating=? WHERE version_id=? AND rating_answers IS NULL').bind(answers,input.rating.rating,version.version_id).run();
  }
  const existing=await getCard(db,input.role.roleId,provider);
- if(!version&&input.expectedVisibility){
+ // 沒帶版本號的送審（舊版工具）照當下的狀態補上，之後跟帶了的走同一條路；不補的話，過審的卡會沒有公開權限紀錄。
+ const fill=!input.expectedVisibility&&provider===DEFAULT_PROVIDER&&env.WORK_SHARING_ENABLED==='true';
+ if(!version&&(input.expectedVisibility||fill)){
   const view=await readOwnerVisibility(env,input.role.roleId,input.token,existing,true);
-  if(view.workVisibility.policyRevision!==input.expectedVisibility.policyRevision||view.workVisibility.approvalRevision!==input.expectedVisibility.approvalRevision)throw new HttpError(409,'visibility_operation_conflict');
+  const expected=input.expectedVisibility??{policyRevision:view.workVisibility.policyRevision,approvalRevision:view.workVisibility.approvalRevision};
+  if(view.workVisibility.policyRevision!==expected.policyRevision||view.workVisibility.approvalRevision!==expected.approvalRevision)throw new HttpError(409,'visibility_operation_conflict');
   if(view.workVisibility.syncState!=='complete')throw new HttpError(503,'visibility_sync_pending');
   const action=view.workVisibility.access==='public'?'submit_update':'submit_review';
   if(!view.workVisibility.actions.includes(action))throw new HttpError(409,'visibility_restricted');
-  consent={...input.expectedVisibility,providerRevision:view.provider.policyRevision,providerEpoch:view.provider.epoch,initialAccess:view.workVisibility.access};
+  consent={...expected,providerRevision:view.provider.policyRevision,providerEpoch:view.provider.epoch,initialAccess:view.workVisibility.access,...(fill?{filled:true}:{})};
+  await bumpOp(db,'submission_revisions','submit',fill?'filled':'named');
  }
  if(existing&&await pendingSubmissionOf(db,existing.id)){
   const retry=await existingOperation();if(retry?.submission_id){checkVersion(retry);return receiptOf(retry);}

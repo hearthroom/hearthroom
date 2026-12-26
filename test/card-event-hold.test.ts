@@ -94,7 +94,8 @@ const withdraw = (card: string) => call("DELETE", `/v1/me/card-events/cup/entry/
 /** 照網頁的流程送審；managed=false 是沒有進入託管的舊路徑。 */
 async function submit(source: string, managed = true) {
   const view = (await readOwnerVisibility(env, source, "author", await getCard(env.DB, source, "arkolink"))).workVisibility;
-  const { versionId } = await submitHosted(env, {
+  // 現在每次送審都會納管；managed=false 造的是先前留下、沒有公開權限紀錄的待審卡
+  const { versionId } = await submitHosted(managed ? env : { ...env, WORK_SHARING_ENABLED: "false" }, {
     memberId: author, account: AUTHOR, role: role({ roleId: source, authorNumId: AUTHOR }), token: "author", rating: GENERAL_RATING, operationId: crypto.randomUUID(), now: Date.now(),
     ...(managed ? { expectedVisibility: { policyRevision: view.policyRevision, approvalRevision: view.approvalRevision } } : {}),
   });
