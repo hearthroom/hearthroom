@@ -82,6 +82,39 @@ describe("送給計費伺服器的", () => {
     await rooms.settle();
     const after = members(billing.sent).slice(before);
     expect(after.some((m) => m.roundEnded === true)).toBe(true);
+    // 最後結房時省略 roundEnded 與 offlineSince（相容舊計費讀端且能收斂）
+    const beforeEnd = members(billing.sent).length;
+    await a.sdk.room.end();
+    await rooms.settle();
+    const endedMsg = members(billing.sent).slice(beforeEnd).at(-1)!;
+    expect(endedMsg.ended).toBe(true);
+    expect(endedMsg.roundEnded).toBeUndefined();
+    expect(endedMsg.members.every((m) => m.offlineSince === undefined)).toBe(true);
+    expect(billing.problems).toEqual([]);
+  });
+
+  it("成員斷線時名單晚到 11 分鐘：送出的 offlineSince 仍是原始斷線時間，重送不會刷新", async () => {
+    const { rooms, people: [, b], billing } = await table();
+    const bId = b.sdk.room.info()!.self;
+    const disconnectAt = Date.now();
+    billing.rig.reply = ({ path }) => (path === "members" ? down() : null);
+    b.disconnect();
+    await rooms.settle();
+    // 模擬名單失敗並延遲 11 分鐘後才恢復
+    await rooms.advance(11 * 60_000);
+    billing.rig.reply = null;
+    const before = members(billing.sent).length;
+    await rooms.advance(60_000);
+    await rooms.settle();
+    const delivered = members(billing.sent).slice(before).at(-1)!;
+    const mb = delivered.members.find((m) => m.memberId === bId)!;
+    expect(mb.status).toBe("offline");
+    expect(typeof mb.offlineSince).toBe("string");
+    const parsed = Date.parse(mb.offlineSince!);
+    expect(Number.isFinite(parsed)).toBe(true);
+    // 離線起算點必須接近原始斷線時間，不可被 11 分鐘後的補送時間刷新
+    expect(Math.abs(parsed - disconnectAt)).toBeLessThan(10_000);
+    expect(Date.now() - parsed).toBeGreaterThanOrEqual(11 * 60_000);
     expect(billing.problems).toEqual([]);
   });
 

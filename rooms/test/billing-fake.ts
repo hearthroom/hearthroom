@@ -23,7 +23,8 @@ const fits = (body: Wire, must: string[], may: string[] = []) => must.every((k) 
 const whole = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
 const goodRoster = (b: Wire & WireRoster) => whole(b.revision) && b.revision > 0 && whole(b.leaderTerm) && typeof b.ended === "boolean"
   && (b.roundEnded === undefined || typeof b.roundEnded === "boolean")
-  && b.members.every((m) => fits(m as unknown as Wire, ["memberId", "accountNumId", "status"]) && whole(m.accountNumId) && ["present", "offline", "left", "removed"].includes(m.status))
+  && b.members.every((m) => fits(m as unknown as Wire, ["memberId", "accountNumId", "status"], ["offlineSince"]) && whole(m.accountNumId) && ["present", "offline", "left", "removed"].includes(m.status)
+    && (m.offlineSince === undefined || (m.status === "offline" && typeof m.offlineSince === "string" && Number.isFinite(Date.parse(m.offlineSince)))))
   && new Set(b.members.map((m) => m.accountNumId)).size === b.members.length;
 
 /** 執行環境不讓一個物件去中止另一個物件開的訊號；這裡只是同一個程式裡互相通知，用普通的就好。 */
@@ -68,7 +69,7 @@ export function fakeBilling(write: LocalRoomAi, touched: () => void = () => {}, 
     if (!room) return refused("room_not_opened", 404);
     if (body.revision < room.roster.revision) return refused("room_report_stale", 409);
     const { action: _a, ...roster } = Object.fromEntries([...ROSTER, ...(body.roundEnded !== undefined ? ["roundEnded"] : [])].map((k) => [k, body[k]])) as unknown as WireRoster & { action: string };
-    if (body.leaderTerm < room.roster.leaderTerm || (room.roster.ended && !body.ended) || (room.roster.roundEnded && !body.roundEnded) || (body.revision === room.roster.revision && JSON.stringify(roster) !== JSON.stringify(room.roster))) return refused("room_report_conflict", 409);
+    if (body.leaderTerm < room.roster.leaderTerm || (room.roster.ended && !body.ended) || (body.revision === room.roster.revision && JSON.stringify(roster) !== JSON.stringify(room.roster))) return refused("room_report_conflict", 409);
     room.roster = roster;
     if (path === "members") return Response.json(state(room));
     if (path === "stop") { room.billing.stop(body.callId as string); return Response.json(state(room)); }
