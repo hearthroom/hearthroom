@@ -58,16 +58,21 @@ export function callAnswer(reply: BillingReply, now: number): RoomAiAnswer {
   return { ok: false, reason: isNotOpened(reply) ? "not_opened" : status === 400 ? "invalid" : "unreachable", funding };
 }
 
+/** 對方超過 32 KB 就不再送，留一倍。 */
+const PROGRESS_MAX = 65_536;
 /** 計費伺服器送來的一件事。欄位不對是 null。 */
 export type BillingNotice =
   | { action: "funding"; funding: RoomAiFunding }
   | { action: "hold" | "release"; callId: string }
+  /** 正在寫的到目前為止的全部正文。 */
+  | { action: "progress"; callId: string; text: string }
   | { action: "result"; report: RoomAiResultReport };
 export function noticeOf(body: Record<string, unknown>): BillingNotice | null | "unknown" {
   const { action, callId } = body;
   if (action === "funding") { const funding = fundingOf(body); return funding ? { action, funding } : null; }
-  if (action !== "hold" && action !== "release" && action !== "result") return "unknown";
+  if (action !== "hold" && action !== "release" && action !== "progress" && action !== "result") return "unknown";
   if (typeof callId !== "string" || !callId || callId.length > 128) return null;
+  if (action === "progress") return typeof body.text === "string" && body.text.length <= PROGRESS_MAX ? { action, callId, text: body.text } : null;
   if (action !== "result") return { action, callId };
   const { ai, step, retryId, to, status, reasonCode, content, toolResult } = body;
   if (!record(ai) || typeof ai.id !== "string" || typeof step !== "string" || typeof status !== "string") return null;

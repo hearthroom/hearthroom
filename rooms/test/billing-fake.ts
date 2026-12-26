@@ -78,6 +78,7 @@ export function fakeBilling(write: LocalRoomAi, touched: () => void = () => {}, 
     const { roomId } = body;
     const answer: RoomAiAnswer = room.billing.call(order, {
       hold(callId) { void tell({ action: "hold", roomId, callId, bytes: 262_144 }); return true; },
+      progress(callId, text) { void tell({ action: "progress", roomId, callId, text }); },
       result({ callId, ref, retryId: retry, to: back, status, content, toolResult }) { void tell({ action: "result", roomId, callId, ai: { id: ref.context, instance: ref.instance, source: ref.source }, step: ref.step, retryId: retry, to: back, status, reasonCode: "", content, toolResult }); },
     });
     if (!answer.ok) return refused("room_call_refused", 409, { reason: answer.reason, ...(answer.retryAfterMs === undefined ? {} : { retryAt: Date.now() + answer.retryAfterMs }), ...state(room) });

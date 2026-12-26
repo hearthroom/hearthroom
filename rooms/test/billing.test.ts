@@ -44,8 +44,26 @@ describe("計費伺服器送來的", () => {
     expect(await say({ action: "later", roomId })).toEqual([200, {}]);
     expect(await say({ action: "funding", roomId, revision: 1, ai: { status: "ready" }, funding: null })).toEqual([200, {}]);
     expect(await say({ action: "hold", roomId, callId: "c", bytes: 1 })).toEqual([200, { held: false }]);
+    expect(await say({ action: "progress", roomId, callId: "c", text: "a" })).toEqual([200, { ended: true }]);
+    for (const text of [undefined, 1, "x".repeat(65_537)]) expect(await say({ action: "progress", roomId, callId: "c", text })).toEqual([400, null]);
     expect(await say({ action: "result", roomId, callId: "c", ai: { id: "x", source: "card" }, step: "1", retryId: null, to: "lead", status: "complete", content: "" })).toEqual([200, { ended: true }]);
     expect(await tables("DDDDDDDDDD")).toEqual([]);
+  });
+
+  it("寫到一半的字：在寫就轉給看得到的人，不存檔；寫完之後再來的說已經結束", async () => {
+    let finish = (_: { text: string }) => {};
+    const { rooms, people: [a, b], code } = await table(["A", "B"], () => new Promise((done) => { finish = done; }));
+    const run = a.sdk.room.ai.run("dm", {}, { step: "1", to: "everyone" });
+    await rooms.settle();
+    const callId = await runInDurableObject(stubOf(code), (_o, s) => (JSON.parse(String(s.storage.sql.exec("SELECT json FROM calls").one().json)) as { callId: string }).callId);
+    const says = async (text: string) => (await notify({ action: "progress", roomId: idOf(code), callId, text })).json();
+    expect(await says("雨停")).toEqual({});
+    await rooms.settle();
+    expect(b.sdk.room.ai.running()[0].text).toBe("雨停");
+    expect(await runInDurableObject(stubOf(code), (_o, s) => ["meta", "log", "calls"].flatMap((t) => s.storage.sql.exec(`SELECT json FROM ${t}`).toArray()).some((r) => String(r.json).includes("雨停")))).toBe(false);
+    finish({ text: "雨停了" });
+    await run;
+    expect(await says("雨停了，")).toEqual({ ended: true });
   });
 
   it("結果先存好才回；同一份重送只存一次", async () => {
