@@ -1,5 +1,6 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
+import { featureOn } from "./feature-gates";
 import { requireMember } from "./members";
 import {
   listRecentReportableRooms,
@@ -96,7 +97,8 @@ export function createRoomReportRoutes(getRoomBridge?: (env: Env) => RoomReportB
     if (!Number.isSafeInteger(limitRaw) || limitRaw < 1 || limitRaw > 50) {
       throw new HttpError(400, "invalid_arguments");
     }
-    return c.json({ items: await listRecentReportableRooms(c.env.DB, member.id, Date.now(), limitRaw) });
+    const roomsOpen = await featureOn(c, "rooms");
+    return c.json({ items: await listRecentReportableRooms(c.env.DB, member.id, Date.now(), limitRaw, roomsOpen) });
   });
 
   return routes;

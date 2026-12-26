@@ -139,6 +139,9 @@ export interface RecentRoomItem {
   joinedAt: number;
   endedAt: number | null;
   reportUntil: number;
+  resumable: boolean;
+  keepDays: number;
+  keepUntil: number | null;
   peers: RecentRoomPeer[];
 }
 
@@ -402,6 +405,8 @@ export async function recordMemberRoomParticipation(
     endedAt?: number | null;
     retentionMs?: number;
     reportUntil?: number | null;
+    keepDays?: number;
+    keepUntil?: number | null;
   },
 ): Promise<{ reportTarget: string }> {
   const code = normalizeRoomCode(input.roomCode);
@@ -409,11 +414,19 @@ export async function recordMemberRoomParticipation(
   const retentionMs = typeof input.retentionMs === "number" && Number.isFinite(input.retentionMs) && input.retentionMs > 0
     ? Math.min(7 * DAY, Math.round(input.retentionMs))
     : DEFAULT_ROOM_RETENTION_MS;
+  const keepDays = typeof input.keepDays === "number" && Number.isSafeInteger(input.keepDays) && input.keepDays >= 1
+    ? Math.min(90, input.keepDays)
+    : 0;
+  const keepUntil = input.keepUntil !== undefined
+    ? input.keepUntil
+    : (keepDays > 0 && input.endedAt == null ? input.now + keepDays * DAY + 25 * HOUR : null);
   const effectiveReportUntil = input.reportUntil !== undefined && input.reportUntil !== null
     ? input.reportUntil
     : (input.endedAt !== undefined && input.endedAt !== null
       ? input.endedAt + retentionMs
-      : input.now + ROOM_MAX_LIFETIME_MS + retentionMs);
+      : keepUntil !== null
+        ? keepUntil + retentionMs
+        : input.now + ROOM_MAX_LIFETIME_MS + retentionMs);
 
   const roomMemberId = clampInline(input.roomMemberId, 64);
   const roomNickname = clampInline(input.nickname, 64);
@@ -428,9 +441,9 @@ export async function recordMemberRoomParticipation(
       INSERT INTO member_recent_rooms (
         member_id, room_code, card_id, card_name,
         room_member_id, report_token, room_nickname, room_avatar,
-        joined_at, ended_at, report_until
+        joined_at, ended_at, report_until, keep_days, keep_until, last_entered_at
       )
-      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?9)
       ON CONFLICT(member_id, room_code) DO UPDATE SET
         card_id = COALESCE(excluded.card_id, member_recent_rooms.card_id),
         card_name = CASE WHEN excluded.card_name <> '' THEN excluded.card_name ELSE member_recent_rooms.card_name END,
@@ -439,8 +452,16 @@ export async function recordMemberRoomParticipation(
         room_nickname = CASE WHEN excluded.room_nickname <> '' THEN excluded.room_nickname ELSE member_recent_rooms.room_nickname END,
         room_avatar = CASE WHEN excluded.room_avatar <> '' THEN excluded.room_avatar ELSE member_recent_rooms.room_avatar END,
         ended_at = COALESCE(excluded.ended_at, member_recent_rooms.ended_at),
+        keep_days = CASE WHEN excluded.keep_days > 0 THEN excluded.keep_days ELSE member_recent_rooms.keep_days END,
+        keep_until = CASE
+          WHEN excluded.ended_at IS NOT NULL THEN member_recent_rooms.keep_until
+          WHEN excluded.keep_until IS NOT NULL THEN MAX(COALESCE(member_recent_rooms.keep_until, 0), excluded.keep_until)
+          ELSE member_recent_rooms.keep_until
+        END,
+        last_entered_at = MAX(member_recent_rooms.last_entered_at, excluded.last_entered_at),
         report_until = CASE
           WHEN excluded.ended_at IS NOT NULL THEN excluded.report_until
+          WHEN excluded.keep_until IS NOT NULL THEN MAX(COALESCE(member_recent_rooms.report_until, 0), excluded.report_until)
           ELSE MIN(COALESCE(member_recent_rooms.report_until, excluded.report_until), excluded.report_until)
         END
     `).bind(
@@ -455,6 +476,8 @@ export async function recordMemberRoomParticipation(
       input.now,
       input.endedAt ?? null,
       effectiveReportUntil,
+      keepDays,
+      keepUntil,
     ),
     db.prepare(`
       INSERT OR IGNORE INTO room_report_group_participants (group_id, member_id)
@@ -471,6 +494,61 @@ export async function recordMemberRoomParticipation(
 }
 
 /**
+ * 房間服務回傳目前成員與被移出名單後，同步 `removed_at` 並僅對未移出成員順延 `keep_until` 與 `report_until`。
+ */
+export async function syncSavedRoomParticipation(
+  db: D1Database,
+  input: {
+    roomCode: string;
+    keepDays: number;
+    removedMemberIds?: string[];
+    now: number;
+  },
+): Promise<void> {
+  const code = normalizeRoomCode(input.roomCode);
+  if (!code) return;
+  const statements: D1PreparedStatement[] = [];
+  const removed = (input.removedMemberIds ?? []).filter((id) => typeof id === "string" && id.length > 0);
+  if (removed.length > 0) {
+    statements.push(
+      db.prepare(`
+        UPDATE member_recent_rooms
+        SET removed_at = COALESCE(removed_at, ?1)
+        WHERE room_code = ?2 AND member_id IN (SELECT value FROM json_each(?3))
+      `).bind(input.now, code, JSON.stringify(removed)),
+    );
+  }
+  const keepDays = Number.isSafeInteger(input.keepDays) && input.keepDays >= 1 ? Math.min(90, input.keepDays) : 0;
+  if (keepDays > 0) {
+    const keepUntil = input.now + keepDays * DAY + 25 * HOUR;
+    const reportUntil = keepUntil + DEFAULT_ROOM_RETENTION_MS;
+    statements.push(
+      db.prepare(`
+        UPDATE member_recent_rooms
+        SET keep_days = CASE WHEN keep_days > 0 THEN keep_days ELSE ?1 END,
+            keep_until = MAX(COALESCE(keep_until, 0), ?2),
+            report_until = MAX(COALESCE(report_until, 0), ?3)
+        WHERE room_code = ?4 AND ended_at IS NULL AND removed_at IS NULL
+      `).bind(keepDays, keepUntil, reportUntil, code),
+    );
+  }
+  if (statements.length > 0) await db.batch(statements);
+}
+
+/** 僅在房間服務明確回報 `ended: true` 時標記該房於近期清單中已結束，收斂檢舉期限至結束後 24h。 */
+export async function markRoomEndedForRecentRooms(db: D1Database, roomCode: string, now: number): Promise<void> {
+  const code = normalizeRoomCode(roomCode);
+  if (!code) return;
+  const reportUntil = now + DEFAULT_ROOM_RETENTION_MS;
+  await db.prepare(`
+    UPDATE member_recent_rooms
+    SET ended_at = COALESCE(ended_at, ?1),
+        report_until = MIN(COALESCE(report_until, ?2), ?2)
+    WHERE room_code = ?3 AND ended_at IS NULL
+  `).bind(now, reportUntil, code).run();
+}
+
+/**
  * Lists rooms this member participated in that are still within their report retention window,
  * including each room's non-expired peers (`peers`: in-room nickname, avatar, and per-room opaque
  * report-only token `reportTarget`; NEVER includes self, site `handle`, or internal `member_id`).
@@ -480,10 +558,11 @@ export async function listRecentReportableRooms(
   memberId: string,
   now: number,
   limit = 20,
+  roomsOpen = true,
 ): Promise<RecentRoomItem[]> {
   const bounded = Math.max(1, Math.min(50, Math.floor(limit)));
   const { results } = await db.prepare(`
-    SELECT room_code, card_id, card_name, joined_at, ended_at, report_until
+    SELECT room_code, card_id, card_name, joined_at, ended_at, report_until, keep_days, keep_until, removed_at
     FROM member_recent_rooms
     WHERE member_id = ? AND report_until > ?
     ORDER BY joined_at DESC, room_code ASC
@@ -495,6 +574,9 @@ export async function listRecentReportableRooms(
     joined_at: number;
     ended_at: number | null;
     report_until: number;
+    keep_days: number;
+    keep_until: number | null;
+    removed_at: number | null;
   }>();
 
   const peersByRoom = new Map<string, Array<{ joinedAt: number; peer: RecentRoomPeer }>>();
@@ -535,15 +617,23 @@ export async function listRecentReportableRooms(
     }
   }
 
-  return results.map((r) => ({
-    roomCode: r.room_code,
-    cardId: r.card_id,
-    cardName: r.card_name,
-    joinedAt: r.joined_at,
-    endedAt: r.ended_at,
-    reportUntil: r.report_until,
-    peers: (peersByRoom.get(r.room_code) ?? []).map((x) => x.peer),
-  }));
+  return results.map((r) => {
+    const keepDays = r.keep_days ?? 0;
+    const keepUntil = r.keep_until ?? null;
+    const resumable = roomsOpen && keepDays > 0 && r.ended_at === null && r.removed_at === null && keepUntil !== null && keepUntil > now;
+    return {
+      roomCode: r.room_code,
+      cardId: r.card_id,
+      cardName: r.card_name,
+      joinedAt: r.joined_at,
+      endedAt: r.ended_at,
+      reportUntil: r.report_until,
+      resumable,
+      keepDays,
+      keepUntil,
+      peers: (peersByRoom.get(r.room_code) ?? []).map((x) => x.peer),
+    };
+  });
 }
 
 /**

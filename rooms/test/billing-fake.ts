@@ -16,13 +16,18 @@ export const secrets = env as unknown as Required<Pick<Env, "BILLING_SECRET" | "
 type Wire = Record<string, unknown>;
 export type Sent = { path: string; body: Wire & WireRoster };
 const ROSTER = ["action", "roomId", "revision", "leaderTerm", "ended", "members"];
+const ROSTER_MAY = ["sleeping", "sleepCount"];
 const CALL = [...ROSTER, "ai", "step", "vars", "to", "unwatchedSeconds", "idleSeconds"];
-const CALL_MAY = ["by", "byConfirmed", "retryId", "worldbooks", "tool", "label", "messages"];
+const CALL_MAY = [...ROSTER_MAY, "by", "byConfirmed", "retryId", "worldbooks", "tool", "label", "messages"];
 const fits = (body: Wire, must: string[], may: string[] = []) => must.every((k) => k in body) && Object.keys(body).every((k) => must.includes(k) || may.includes(k));
 const whole = (v: unknown) => Number.isSafeInteger(v) && (v as number) >= 0;
-const goodRoster = (b: Wire & WireRoster) => whole(b.revision) && b.revision > 0 && whole(b.leaderTerm) && typeof b.ended === "boolean"
-  && b.members.every((m) => fits(m as unknown as Wire, ["memberId", "accountNumId", "status"]) && whole(m.accountNumId) && ["present", "offline", "left", "removed"].includes(m.status))
-  && new Set(b.members.map((m) => m.accountNumId)).size === b.members.length;
+const goodRoster = (b: Wire & WireRoster) => {
+  const hasSleep = "sleeping" in b || "sleepCount" in b;
+  const sleepOk = !hasSleep || (typeof b.sleeping === "boolean" && whole(b.sleepCount));
+  return sleepOk && whole(b.revision) && b.revision > 0 && whole(b.leaderTerm) && typeof b.ended === "boolean"
+    && b.members.every((m) => fits(m as unknown as Wire, ["memberId", "accountNumId", "status"]) && whole(m.accountNumId) && ["present", "offline", "left", "removed"].includes(m.status))
+    && new Set(b.members.map((m) => m.accountNumId)).size === b.members.length;
+};
 
 /** 執行環境不讓一個物件去中止另一個物件開的訊號；這裡只是同一個程式裡互相通知，用普通的就好。 */
 class PlainAbort {
@@ -39,7 +44,8 @@ export function fakeBilling(write: LocalRoomAi, touched: () => void = () => {}, 
   const limits: LocalRoomAiLimits = { unwatchedSeconds: 600, replies: 200 };
   const calls: LocalRoomAiRecord[] = [];
   const refusals: LocalRoomAiRefuse[] = [];
-  const rooms = new Map<string, { billing: LocalRoomBilling; roster: WireRoster }>();
+  const stopReasons: Array<{ roomId: string; reason: string; sleepCount: number }> = [];
+  const rooms = new Map<string, { billing: LocalRoomBilling; roster: WireRoster; keepDays: number; sleepCount: number; sleeping: boolean }>();
   const sent: Sent[] = [];
   const problems: string[] = [];
   let n = 0;
@@ -60,13 +66,27 @@ export function fakeBilling(write: LocalRoomAi, touched: () => void = () => {}, 
     sent.push(message);
     const rigged = await rig.reply?.(message);
     if (rigged) return rigged;
-    const ok = body.action === path && goodRoster(body) && (path === "members" ? fits(body, ROSTER) : path === "stop" ? fits(body, [...ROSTER, "callId"]) : path === "call" && fits(body, CALL, CALL_MAY) && whole(body.unwatchedSeconds) && whole(body.idleSeconds));
+    const ok = body.action === path && goodRoster(body) && (path === "members" ? fits(body, ROSTER, ROSTER_MAY) : path === "stop" ? fits(body, [...ROSTER, "callId"], ROSTER_MAY) : path === "call" && fits(body, CALL, CALL_MAY) && whole(body.unwatchedSeconds) && whole(body.idleSeconds));
     if (!ok) { problems.push(`${path} ${raw.slice(0, 300)}`); return refused("invalid_request", 400); }
     const room = rooms.get(body.roomId);
     if (!room) return refused("room_not_opened", 404);
+    const hasSleep = "sleeping" in body || "sleepCount" in body;
+    if (room.keepDays === 0 && hasSleep) { problems.push(`unexpected sleep fields on normal room: ${raw.slice(0, 200)}`); return refused("invalid_request", 400); }
     if (body.revision < room.roster.revision) return refused("room_report_stale", 409);
-    const { action: _a, ...roster } = Object.fromEntries(ROSTER.map((k) => [k, body[k]])) as unknown as WireRoster & { action: string };
+    const rosterKeys = hasSleep ? [...ROSTER, ...ROSTER_MAY] : ROSTER;
+    const { action: _a, ...roster } = Object.fromEntries(rosterKeys.map((k) => [k, body[k]])) as unknown as WireRoster & { action: string };
+    const nextSleepCount = hasSleep ? (body.sleepCount as number) : room.sleepCount;
+    if (nextSleepCount < room.sleepCount) return refused("room_report_conflict", 409);
     if (body.leaderTerm < room.roster.leaderTerm || (room.roster.ended && !body.ended) || (body.revision === room.roster.revision && JSON.stringify(roster) !== JSON.stringify(room.roster))) return refused("room_report_conflict", 409);
+    if (nextSleepCount > room.sleepCount) {
+      room.sleepCount = nextSleepCount;
+      if (room.billing.payer || room.billing.funding().status === "ready") {
+        room.billing.payer = null;
+        room.billing.setStatus("needs_payer");
+        stopReasons.push({ roomId: body.roomId, reason: "room_asleep", sleepCount: nextSleepCount });
+      }
+    }
+    room.sleeping = hasSleep ? Boolean(body.sleeping) : false;
     room.roster = roster;
     if (path === "members") return Response.json(state(room));
     if (path === "stop") { room.billing.stop(body.callId as string); return Response.json(state(room)); }
@@ -87,13 +107,22 @@ export function fakeBilling(write: LocalRoomAi, touched: () => void = () => {}, 
   })());
 
   return {
-    limits, calls, refusals, sent, problems, rig, busy: () => inFlight > 0,
+    limits, calls, refusals, sent, problems, rig, stopReasons, busy: () => inFlight > 0,
     /** 主站開局。 */
-    open(roster: WireRoster): Wire {
+    open(roster: WireRoster, keepDays = 0): Wire {
       if (!goodRoster(roster as never)) problems.push("open");
-      const room = { billing: new LocalRoomBilling(write, limits, () => Date.now(), () => `${n += 1}`, (r) => { const num = room.roster.members.find((m) => m.memberId === r.by)?.accountNumId; calls.push({ ...r, by: num === undefined ? null : nameOf(num) }); }, refusals), roster };
+      if (keepDays === 0 && ("sleeping" in roster || "sleepCount" in roster)) problems.push("open unexpected sleep fields");
+      const room = { billing: new LocalRoomBilling(write, limits, () => Date.now(), () => `${n += 1}`, (r) => { const num = room.roster.members.find((m) => m.memberId === r.by)?.accountNumId; calls.push({ ...r, by: num === undefined ? null : nameOf(num) }); }, refusals), roster, keepDays, sleepCount: roster.sleepCount ?? 0, sleeping: roster.sleeping === true };
       rooms.set(roster.roomId, room);
       return state(room);
+    },
+    startFunding(roomId: string, memberId: string): { ok: true } | { ok: false; error: string } {
+      const room = rooms.get(roomId);
+      if (!room || room.sleeping) return { ok: false, error: "room_funding_not_ready" };
+      room.billing.payer = memberId;
+      room.billing.setStatus("ready");
+      void tell({ action: "funding", roomId, ...state(room) });
+      return { ok: true };
     },
     setStatus(roomId: string, status: RoomAiStatus) { const room = rooms.get(roomId)!; room.billing.setStatus(status); void tell({ action: "funding", roomId, ...state(room) }); },
     setPayer(roomId: string, memberId: string | null) { const room = rooms.get(roomId)!; room.billing.setPayer(memberId); void tell({ action: "funding", roomId, ...state(room) }); },

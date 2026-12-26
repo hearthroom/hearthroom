@@ -22,6 +22,25 @@ export const ROOM_SNAPSHOT_PREFIX = "room-snapshots/";
 export const ROOM_SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024;
 /** 房間最長存活時間（D-20261225-11 規則 11：24 小時）。 */
 export const ROOM_VERSION_MAX_TTL_MS = 24 * 60 * 60 * 1000;
+/** 保留房預設保留天數與上限（1..90 天），設定鍵為 community_settings.roomSaveKeepDays。 */
+export const ROOM_SAVE_DEFAULT_KEEP_DAYS = 30;
+export const ROOM_SAVE_MAX_KEEP_DAYS = 90;
+export const ROOM_SAVE_KEEP_DAYS_SETTING_KEY = "roomSaveKeepDays";
+/** 主站 D1 快照到期緩衝：保留房從最後有人離開才算 30 天，主站從 /enter 起算，多留 25 小時避免早於房間到期。 */
+export const ROOM_SAVE_D1_BUFFER_MS = 25 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export async function readRoomSaveKeepDays(db: D1Database): Promise<number> {
+  const row = await db.prepare("SELECT value FROM community_settings WHERE key = ?").bind(ROOM_SAVE_KEEP_DAYS_SETTING_KEY).first<{ value: string }>();
+  if (!row) return ROOM_SAVE_DEFAULT_KEEP_DAYS;
+  try {
+    const parsed: unknown = JSON.parse(row.value);
+    if (typeof parsed === "number" && Number.isInteger(parsed) && parsed >= 1) {
+      return Math.min(ROOM_SAVE_MAX_KEEP_DAYS, parsed);
+    }
+  } catch { /* 沿用預設 */ }
+  return ROOM_SAVE_DEFAULT_KEEP_DAYS;
+}
 /** 版本代號長度上限（與 SDK 線約定：64 字內，只比對是否相同）。 */
 export const ROOM_VERSION_TOKEN_MAX = 64;
 
@@ -145,6 +164,8 @@ export interface RoomCardVersionRow {
   created_at: number;
   expires_at: number;
   ended_at: number | null;
+  keep_days?: number;
+  last_active_at?: number;
 }
 
 export type RoomCardAccessMode = "public" | "unlisted" | "author_only";
@@ -210,6 +231,8 @@ export interface CaptureRoomCardInput {
   provider?: ProviderId;
   now?: number;
   ttlMs?: number;
+  /** 保留房天數（由主站依 room_save 開關注入，0 或未設代表一般 24h 房間）。 */
+  keepDays?: number;
   viewerAllowAdult: boolean;
   viewerCountryRegion?: string | null;
   /** 呼叫者本站成員 ID（作者本人測試未過審／私密／草稿卡時用於驗證作者身分）。 */
@@ -1226,7 +1249,12 @@ async function resolveCardForNewRoom(
 export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInput): Promise<CapturedRoomCardVersion> {
   const provider = input.provider ?? DEFAULT_PROVIDER;
   const now = input.now ?? Date.now();
-  const ttlMs = Math.min(Math.max(input.ttlMs ?? ROOM_VERSION_MAX_TTL_MS, 60_000), ROOM_VERSION_MAX_TTL_MS);
+  const keepDays = typeof input.keepDays === "number" && Number.isSafeInteger(input.keepDays) && input.keepDays >= 1
+    ? Math.min(ROOM_SAVE_MAX_KEEP_DAYS, input.keepDays)
+    : 0;
+  const ttlMs = keepDays > 0
+    ? keepDays * DAY_MS + ROOM_SAVE_D1_BUFFER_MS
+    : Math.min(Math.max(input.ttlMs ?? ROOM_VERSION_MAX_TTL_MS, 60_000), ROOM_VERSION_MAX_TTL_MS);
   if (!ROOM_ID_RE.test(input.roomId)) throw new HttpError(400, "invalid_room_id");
   if (!env.ROOM_SNAPSHOTS) {
     await bumpOp(env.DB, "room_card_version", "capture", "unavailable");
@@ -1374,8 +1402,8 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
       ).bind(snapshotHash, newR2Key, bytes.byteLength, now),
       env.DB.prepare(
         `INSERT INTO room_card_versions
-         (room_id, card_id, provider, source_role_id, pinned_role_id, is_unlisted, version_token, snapshot_hash, extensions_json, created_at, expires_at, ended_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL)`,
+         (room_id, card_id, provider, source_role_id, pinned_role_id, is_unlisted, version_token, snapshot_hash, extensions_json, created_at, expires_at, ended_at, keep_days, last_active_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, ?12, ?10)`,
       ).bind(
         input.roomId,
         Number(card.id),
@@ -1388,6 +1416,7 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
         extensionsJson,
         now,
         expiresAt,
+        keepDays,
       ),
       env.DB.prepare("SELECT r2_key FROM room_card_snapshots WHERE snapshot_hash = ?").bind(snapshotHash),
     ]);
@@ -1955,6 +1984,34 @@ async function cleanupSnapshotIfUnreferenced(env: Env, snapshotHash: string, now
 
   await env.ROOM_SNAPSHOTS.delete(deleted.r2_key);
   return "deleted";
+}
+
+/**
+ * 成員透過 /enter 進入或喚醒房間後更新活躍時間；若為保留房，一併延長 D1 到期日（含 +25h 緩衝）與快照最後引用時間。
+ */
+export async function touchRoomCardVersion(env: Env, roomId: string, keepDays: number, now = Date.now()): Promise<void> {
+  if (!ROOM_ID_RE.test(roomId)) return;
+  const boundedKeepDays = Number.isSafeInteger(keepDays) && keepDays >= 1 ? Math.min(ROOM_SAVE_MAX_KEEP_DAYS, keepDays) : 0;
+  if (boundedKeepDays > 0) {
+    const nextExpires = now + boundedKeepDays * DAY_MS + ROOM_SAVE_D1_BUFFER_MS;
+    const row = await env.DB.prepare(
+      `UPDATE room_card_versions
+       SET last_active_at = MAX(last_active_at, ?1),
+           expires_at = MAX(expires_at, ?2),
+           keep_days = CASE WHEN keep_days > 0 THEN keep_days ELSE ?3 END
+       WHERE room_id = ?4 AND ended_at IS NULL
+       RETURNING snapshot_hash`,
+    ).bind(now, nextExpires, boundedKeepDays, roomId).first<{ snapshot_hash: string }>();
+    if (row?.snapshot_hash) {
+      await env.DB.prepare(
+        "UPDATE room_card_snapshots SET last_referenced_at = MAX(last_referenced_at, ?1) WHERE snapshot_hash = ?2",
+      ).bind(now, row.snapshot_hash).run();
+    }
+    return;
+  }
+  await env.DB.prepare(
+    "UPDATE room_card_versions SET last_active_at = MAX(last_active_at, ?1) WHERE room_id = ?2 AND ended_at IS NULL",
+  ).bind(now, roomId).run();
 }
 
 /**

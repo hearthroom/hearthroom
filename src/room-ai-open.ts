@@ -31,7 +31,10 @@ export async function openRoomAi(env: Env, roomId: string, room: Pick<RoomStub, 
     // 名單最後才拿：拿的時候版次就往前走了
     const asked = await room.aiRoster();
     if (!asked) { outcome = "denied"; return false; }
-    const raw = JSON.stringify({ action: "open", ...asked.roster, workId: listed.work_id, versionId: row.pinned_role_id, language, host: asked.host, extensions: JSON.parse(row.extensions_json) });
+    const raw = JSON.stringify({
+      action: "open", ...asked.roster, workId: listed.work_id, versionId: row.pinned_role_id, language, host: asked.host, extensions: JSON.parse(row.extensions_json),
+      ...(asked.keepDays && asked.keepDays > 0 ? { keepDays: asked.keepDays } : {}),
+    });
     const response = await fetch(`${base.replace(/\/$/, "")}/open`, { method: "POST", headers: { "Content-Type": "application/json", [SIGNATURE]: await signBody(secret, raw, Date.now()) }, body: raw, signal: AbortSignal.timeout(OPEN_MS) });
     if (!response.ok) { if (response.status < 500) outcome = "denied"; await response.body?.cancel(); return false; }
     const opened = await room.aiOpened(await response.json());
