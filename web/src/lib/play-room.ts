@@ -16,12 +16,13 @@ import type { RoomPanelHost, RoomPanelInfo, RoomPanelMember, RoomPanelName, Room
 
 // ---- 舞台那一側的型別（上游 common/room.ts、room-socket.ts），只寫這裡用得到的 ----
 export type RoomFrame =
-  | { t: "sync"; now: number; info: RoomPanelInfo & { code: string }; members: RoomPanelMember[]; lead: { id: string | null } }
+  | { t: "sync"; now: number; info: RoomPanelInfo & { code: string }; members: RoomPanelMember[]; lead: { id: string | null }; ai?: { status: string } }
   | { t: "room"; info: RoomPanelInfo & { code: string }; members: RoomPanelMember[] }
   | { t: "lead"; lead: { id: string | null } }
   | { t: "end"; reason: string; next?: string }
   /** 支付狀態變了；只有平台收得到，不交給卡片。 */
   | { t: "pay"; roomId: string; revision: number }
+  | { t: "ai"; ai: { status: string } }
   | { t: "re" | "data" | "msg" };
 export interface RoomSink { frame(frame: RoomFrame): void; connection(now: "online" | "reconnecting" | "replaced"): void }
 export type RoomRequest = { create: unknown } | { join: { code: string | null; spectator: boolean } };
@@ -171,9 +172,10 @@ export function createPlayRoom(gate: RoomGate) {
             skew = frame.now - Date.now();
             const { code } = frame.info;
             // 房間裡還不能存檔，不請玩家存
-            state.value = { code, url: page?.link(code) ?? null, cardName: page?.cardName ?? "", hasSaves: false, info: frame.info, members: frame.members, leadId: frame.lead.id, funding: state.value?.code === code ? state.value.funding : null };
+            state.value = { code, url: page?.link(code) ?? null, cardName: page?.cardName ?? "", hasSaves: false, info: frame.info, members: frame.members, leadId: frame.lead.id, funding: state.value?.code === code ? state.value.funding : null, aiOff: frame.ai?.status === "off" };
           } else if (frame.t === "room") set({ info: frame.info, members: frame.members });
           else if (frame.t === "pay") set({ funding: { roomId: frame.roomId, revision: frame.revision } });
+          else if (frame.t === "ai") set({ aiOff: frame.ai.status === "off" });
           else if (frame.t === "lead") set({ leadId: frame.lead.id });
           else if (frame.t === "end") {
             state.value = null;

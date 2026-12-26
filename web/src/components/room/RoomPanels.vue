@@ -193,7 +193,7 @@ const funding = useRoomFunding({
   reopen: async () => props.host.openFunding?.(),
   told: toldFunding,
 });
-const money = funding.state;
+const money = computed(() => { const now = funding.state.value; return now && state.value?.aiOff ? { ...now, ai: { status: "off" as const } } : now; });
 const nameOf = (id: string) => state.value?.members.find((m) => m.id === id)?.name ?? "";
 const payer = computed(() => money.value?.funding?.payers[0] ?? null);
 const payNote = computed(() => {

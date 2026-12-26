@@ -93,6 +93,19 @@ describe("本人提問", () => {
 });
 
 describe("AI 積分", () => {
+  it("站方關掉房間裡的 AI 時面板知道；打開後、重新連上都跟著房間說的", async () => {
+    const { room: { host }, open, tell } = rig();
+    await open(create);
+    tell(sync(CODE));
+    expect(host.state?.aiOff).toBe(false);
+    tell({ t: "ai", ai: { status: "off", running: [] } } as unknown as RoomFrame);
+    expect(host.state?.aiOff).toBe(true);
+    tell({ t: "ai", ai: { status: "needs_payer", running: [] } } as unknown as RoomFrame);
+    expect(host.state?.aiOff).toBe(false);
+    tell({ ...sync(CODE), ai: { status: "off", running: [] } } as unknown as RoomFrame);
+    expect(host.state?.aiOff).toBe(true);
+  });
+
   it("支付通知留給平台面板，不往卡片送；重新連上換一個新的物件，換到別間就不留舊的", async () => {
     const { room, open, tell, seen, port } = rig();
     await open(create);

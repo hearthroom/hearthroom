@@ -45,6 +45,8 @@ export interface RoomPanelState {
   leadId: string | null;
   /** 這間房能由一個人支付 AI 的積分才有。每次通知或重新連上都換一個新的物件，面板才會重讀。 */
   funding?: RoomFundingLink | null;
+  /** 站方把房間裡的 AI 關掉了：計費伺服器不知道這件事，以房間說的為準。 */
+  aiOff?: boolean;
 }
 
 /** 動作失敗時丟帶 code 的錯誤，code 照舞台的 RoomErrorCode。 */

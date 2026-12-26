@@ -602,7 +602,8 @@ describe("AI 積分", () => {
     const { host } = fakeHost({ ...room(self), funding: { roomId: "r1", revision: 1 } });
     const panels = await mount(RoomPanels, { host });
     const push = async (next: Record<string, unknown>) => { funding = next; host.state = { ...host.state!, funding: { roomId: "r1", revision: Number(next.revision) } }; await flush(); };
-    return { panels, push };
+    const shut = async (aiOff: boolean) => { host.state = { ...host.state!, aiOff }; await flush(); };
+    return { panels, push, shut };
   }
   const type = async (value: string) => { const e = byId("pay-limit") as HTMLInputElement; e.value = value; e.dispatchEvent(new Event("input", { bubbles: true })); await flush(); };
 
@@ -612,6 +613,30 @@ describe("AI 積分", () => {
     expect(byId("room-payment")).toBeNull();
     expect(panels.value.open("payment")).toBe(false);
     expect(at("")).toEqual([]);
+  });
+
+  it("站方關掉房間裡的 AI：不能再開始支付，開著的支付面板收掉；打開後照舊", async () => {
+    const { panels, shut } = await start(none);
+    panels.value.open("members"); await flush();
+    await click("room-payment");
+    expect(byId("pay-submit")).not.toBeNull();
+    await shut(true);
+    expect(byId("pay-submit")).toBeNull();
+    panels.value.open("members"); await flush();
+    expect(byId("room-payment")!.textContent).toContain("AI 暫時不能用");
+    await click("room-payment");
+    expect(byId("pay-submit")).toBeNull();
+    await shut(false);
+    await click("room-payment");
+    expect(byId("pay-submit")).not.toBeNull();
+  });
+
+  it("站方關掉時正在支付的人：還是能停止", async () => {
+    const { panels, shut } = await start(mineNow());
+    await shut(true);
+    panels.value.open("members"); await flush();
+    await click("room-payment");
+    expect(byId("payment-stop")).not.toBeNull();
   });
 
   it("從成員面板支付：一句說明、一顆按鈕，沒有任何數字", async () => {
