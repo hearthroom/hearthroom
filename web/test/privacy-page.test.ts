@@ -14,5 +14,9 @@ it("tells how long room chat is kept, once rooms are open to the reader", async 
   expect(host.querySelector("[data-testid=privacy-rooms]")).toBeNull();
   setRoomsForTest(true); await nextTick();
   expect(host.querySelector("[data-testid=privacy-rooms]")!.textContent).toMatch(/24/);
+  // 沒有共同 AI 的站不提 AI 的內容留多久
+  expect(host.querySelector("[data-testid=privacy-room-ai]")).toBeNull();
+  setRoomsForTest(true, true); await nextTick();
+  expect(host.querySelector("[data-testid=privacy-room-ai]")!.textContent).toMatch(/10/);
   app.unmount();
 });

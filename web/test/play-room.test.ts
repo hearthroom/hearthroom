@@ -26,25 +26,225 @@ const info = (code: string) => ({ code, self: "a", host: "a", locked: false, pre
 const sync = (code: string): RoomFrame => ({ t: "sync", now: Date.now() + 5_000, info: info(code), members: [], lead: { id: "a" } }) as unknown as RoomFrame;
 
 /** 跟真的一樣的順序：先要入場券，再離開原本那間（舊的收到結束），才接上新的。 */
-function rig(over: Partial<PlayRoomPage> = {}, loaded: LoadedPage = { workshopHash: "h", assetVersion: 3 }, gate: boolean | null = true, readdress?: Readdress) {
+function rig(over: Partial<PlayRoomPage> = {}, loaded: LoadedPage = { workshopHash: "h", assetVersion: 3 }, gate: boolean | null = true, readdress?: Readdress, ai = true) {
   let deps!: RoomSocketDeps;
   let now: RoomSink | null = null;
   const dial = vi.fn(async () => {});
   const socket = { hidden: vi.fn(), stop: vi.fn(), ask: vi.fn(async () => {}), post: vi.fn(), close: vi.fn(), stalled: vi.fn() };
   const page = { roleId: "role", number: "7", cardName: "狼人殺", room: null, token: async () => "tok", link: (code: string) => `https://site.test/r/${code}`, mark: vi.fn(() => async () => {}), load: vi.fn(), ...over };
-  const panels = { open: vi.fn(() => true), showRestricted: vi.fn(), showWithdrawn: vi.fn() };
-  const room = createPlayRoom({ open: () => gate, decided: async () => gate === true });
+  const panels = { open: vi.fn(() => true), showRestricted: vi.fn(), showWithdrawn: vi.fn(), asked: vi.fn() };
+  const room = createPlayRoom({ open: () => gate, decided: async () => gate === true, ai: () => ai });
   room.enterPage(page);
   room.setPanels(panels);
   const port = room.connect((given) => { deps = given; return { ...socket, pending: deps.pending, link: deps.link, panel: deps.panel, next: (options) => deps.next(CODE, options),
     async open(request, sink, admitted) { await deps.enter(request); await admitted(); now = sink; await dial(); sink.connection("online"); } }; }, "role", () => loaded, readdress);
   const seen: unknown[] = [];
-  const sink = { frame: (f: RoomFrame) => { seen.push(f.t); }, connection: (c: string) => { seen.push(c); } };
+  const sink = { personal: () => seen.push("personal"), frame: (f: RoomFrame) => { seen.push(f.t); }, connection: (c: string) => { seen.push(c); } };
   const open = (request: RoomRequest, admitted = async () => {}) => port!.open(request, sink, admitted);
   return { room, port, page, panels, socket, dial, seen, open, enter: (request: RoomRequest, resume?: number) => deps.enter(request, resume), tell: (frame: RoomFrame) => now!.frame(frame), line: (c: "online" | "reconnecting" | "replaced") => now!.connection(c) };
 }
 const create: RoomRequest = { create: { capacity: 4 } };
 const join = (code: string | null): RoomRequest => ({ join: { code, spectator: false } });
+
+describe("本人提問", () => {
+  const ROOM = "f".repeat(64);
+  const signal = new AbortController().signal;
+  const enter = async () => { const r = rig(); await r.open(create); r.tell(sync(CODE)); return r; };
+
+  it("重連從斷線到重新同步都不沿用本人的舊狀態，同支付版次也重新讀", async () => {
+    const { room, line, port, panels, tell } = await enter();
+    tell({ t: "ai", ai: { status: "ready" } });
+    tell({ t: "pay", roomId: ROOM, revision: 1 });
+    const link = room.host.state!.funding!;
+    room.host.personal!(link, ["advisor"]);
+    line("reconnecting"); line("online");
+    expect(room.host.state!.funding!.reconnecting).toBe(true);
+    tell({ ...sync(CODE), ai: { status: "ready" } } as RoomFrame);
+    expect(room.host.state!.funding).not.toBe(link);
+    expect(room.host.state!.funding!.reconnecting).toBeFalsy();
+    expect(port!.personal!()).toBe(false);
+    const waitFunding = vi.fn(async () => true);
+    room.setPanels({ ...panels, waitFunding });
+    await port!.waitFunding!();
+    expect(waitFunding).toHaveBeenCalledOnce();
+  });
+
+  it("面板逾時才掛上，舊的支付與提問不再執行", async () => {
+    const { room, port, panels, tell } = await enter();
+    tell({ t: "ai", ai: { status: "ready" } });
+    room.setPanels(null);
+    vi.useFakeTimers();
+    try {
+      const open = port!.panel("payment", null), wait = port!.waitFunding!();
+      await vi.advanceTimersByTimeAsync(4500);
+      room.setPanels({ ...panels, waitFunding: async () => true });
+      expect(await Promise.all([open, wait])).toEqual([false, false]);
+      expect(panels.open).not.toHaveBeenCalled();
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("拿登入時重連，等本人資格重驗，未受理不能送，已受理仍能續讀", async () => {
+    const { room, port, panels, page, tell, line } = await enter();
+    tell({ t: "ai", ai: { status: "ready" } });
+    tell({ t: "pay", roomId: ROOM, revision: 1 });
+    room.host.personal!(room.host.state!.funding!, ["advisor"]);
+    const body = { ai: { id: "advisor" }, step: "one" };
+    let release!: () => void;
+    const waiting = new Promise<boolean>((done) => { release = () => done(true); });
+    const waitFunding = vi.fn(() => waiting);
+    room.setPanels({ ...panels, waitFunding });
+    const token = vi.spyOn(page, "token").mockImplementationOnce(async () => { line("reconnecting"); return "tok"; });
+    replies["/room-ai/ask"] = { body: { ok: 1 } };
+    const pending = port!.askPost!("/ask", body, signal);
+    await Promise.resolve(); await Promise.resolve();
+    expect(asked.some(x => x.path === "/room-ai/ask")).toBe(false);
+    line("online"); tell({ ...sync(CODE), ai: { status: "ready" } } as RoomFrame);
+    room.host.personal!(room.host.state!.funding!, []);
+    release();
+    expect((await pending).status).toBe(404);
+    expect(waitFunding).toHaveBeenCalledOnce();
+    expect((await port!.askPost!("/ask", body, signal, true)).ok).toBe(true);
+    expect(asked.filter(x => x.path === "/room-ai/ask")).toHaveLength(1);
+    token.mockRestore();
+  });
+
+  it("只採自己當前房間的 personal，關掉、重開、404 及離開都不沿用舊資格", async () => {
+    const { port, tell, seen, room: { host } } = await enter();
+    const off = { status: "off", siteOpen: true as const };
+    tell({ t: "ai", ai: off });
+    tell({ t: "pay", roomId: ROOM, revision: 2 });
+    const initial = host.state!.funding!;
+    host.personal!(initial, ["advisor"]);
+    expect(port!.personal!("advisor")).toBe(true);
+    expect(port!.personal!("other")).toBe(false);
+    expect(seen.at(-1)).toBe("personal");
+    tell({ t: "ai", ai: { status: "off" } });
+    expect(port!.personal!()).toBe(false);
+    tell({ t: "ai", ai: off });
+    expect(host.state!.funding).not.toBe(initial);
+    host.personal!(initial, ["advisor"]);
+    expect(port!.personal!()).toBe(false);
+    const next = host.state!.funding!;
+    host.personal!(next, ["advisor"]);
+    replies["/room-ai/ask"] = { status: 404, body: { error: "room_funding_unavailable" } };
+    const res = await port!.askPost!("/ask", { context: "advisor" }, signal);
+    expect(await res.json()).toEqual({ error: "room_funding_unavailable" });
+    expect(port!.personal!()).toBe(false);
+    expect(host.state!.funding).not.toBe(next);
+    const last = host.state!.funding!;
+    host.personal!(last, ["advisor"]);
+    expect(port!.personal!()).toBe(true);
+    tell({ t: "end", reason: "left" });
+    host.personal!(last, ["advisor"]);
+    expect(port!.personal!()).toBe(false);
+  });
+
+  it("補上房間編號與登入送到計費伺服器，回應原樣交回；房間編號不經過卡片", async () => {
+    const { port, tell, seen } = await enter();
+    tell({ t: "pay", roomId: ROOM, revision: 1 });
+    replies["/room-ai/ask"] = { body: { ok: 1 } };
+    const res = await port!.askPost!("/ask", { step: "d1", roomId: "別間" }, signal);
+    expect(await res.json()).toEqual({ ok: 1 });
+    expect(asked.at(-1)).toEqual({ path: "/room-ai/ask", body: { step: "d1", roomId: ROOM } });
+    expect(seen).not.toContain("pay");
+  });
+
+  it("還沒開局：請主站補開局再試，開好了就送出去；一直沒開好回不能用", async () => {
+    vi.useFakeTimers();
+    try {
+      const { port, tell } = await enter();
+      replies[`/rooms/${CODE}/ai`] = { body: { ok: true } };
+      const sent = port!.askPost!("/ask", { step: "d1" }, signal);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(asked.at(-1)!.path).toBe(`/rooms/${CODE}/ai`);
+      tell({ t: "pay", roomId: ROOM, revision: 1 });
+      replies["/room-ai/ask"] = { status: 409, body: { error: "room_funding_not_ready" } };
+      await vi.advanceTimersByTimeAsync(1_000);
+      replies["/room-ai/ask"] = { body: { ok: 1 } };
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect((await sent).ok).toBe(true);
+      expect(asked.filter((x) => x.path.endsWith("/ai"))).toHaveLength(1);
+      const other = (await enter()).port!.askPost!("/ask", { step: "d1" }, signal);
+      await vi.advanceTimersByTimeAsync(10_000);
+      expect([(await other).status, await (await other).json()]).toEqual([404, { error: "room_funding_unavailable" }]);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it("問得怎樣只交給平台面板；停止只送一次，不補開局", async () => {
+    const { port, panels } = await enter();
+    port!.asked!({ kind: "started" });
+    await Promise.resolve();
+    expect(panels.asked).toHaveBeenCalledWith({ kind: "started" });
+    expect((await port!.askPost!("/ask/stop", { step: "d1" }, signal)).status).toBe(404);
+    expect(asked.some((x) => x.path.endsWith("/ai"))).toBe(false);
+  });
+});
+
+describe("AI 積分", () => {
+  it("站方關掉房間裡的 AI 時面板知道；關掉時保留 funding 讓付款人能停止支付；重開後給新物件觸發重讀；非分組好友進分組房也能用房間 AI", async () => {
+    const { room: { host }, open, tell } = rig();
+    await open(create);
+    tell(sync(CODE));
+    tell({ t: "pay", roomId: "f".repeat(64), revision: 2 });
+    const beforeOff = host.state!.funding;
+    expect(host.state?.aiOff).toBe(false);
+    tell({ t: "ai", ai: { status: "off", running: [] } } as unknown as RoomFrame);
+    expect(host.state?.aiOff).toBe(true);
+    // 關掉時維持 funding 不為 null，付款人才能看到「停止支付」
+    expect(host.state?.funding).toBe(beforeOff);
+    // 重新打開時換一個新的 funding 物件，讓 useRoomFunding 自動重讀 /state
+    tell({ t: "ai", ai: { status: "needs_payer", running: [] } } as unknown as RoomFrame);
+    expect(host.state?.aiOff).toBe(false);
+    expect(host.state?.funding).toEqual(beforeOff);
+    expect(host.state?.funding).not.toBe(beforeOff);
+    const afterReopen = host.state!.funding;
+    // 重連同步收到 off 後再同步恢復，同樣換新物件
+    tell({ ...sync(CODE), ai: { status: "off", running: [] } } as unknown as RoomFrame);
+    expect(host.state?.aiOff).toBe(true);
+    expect(host.state?.funding).toBe(afterReopen);
+    tell({ ...sync(CODE), ai: { status: "ready", running: [] } } as unknown as RoomFrame);
+    expect(host.state?.aiOff).toBe(false);
+    expect(host.state?.funding).toEqual(afterReopen);
+    expect(host.state?.funding).not.toBe(afterReopen);
+
+    // 非分組好友（gate.ai() === false）進房前為 false；收到該房 sync.ai 後為 true；離房後回到 false
+    const friend = rig({ room: { code: CODE, version: "v1", invited: true } }, undefined, true, undefined, false);
+    expect(friend.port!.ai!()).toBe(false);
+    await friend.open(join(null));
+    friend.tell({ ...sync(CODE), ai: { status: "needs_payer", running: [] } } as unknown as RoomFrame);
+    expect(friend.port!.ai!()).toBe(true);
+    friend.tell({ t: "end", reason: "ended" });
+    expect(friend.port!.ai!()).toBe(false);
+  });
+
+  it("支付通知留給平台面板，不往卡片送；重新連上換一個新的物件，換到別間就不留舊的", async () => {
+    const { room, open, tell, seen, port } = rig();
+    await open(create);
+    expect([port!.ai!(), rig(undefined, undefined, true, undefined, false).port!.ai!()]).toEqual([true, false]);
+    tell(sync(CODE));
+    expect(room.host.state!.funding).toBe(null);
+    tell({ t: "pay", roomId: "f".repeat(64), revision: 3 });
+    const first = room.host.state!.funding;
+    expect(first).toEqual({ roomId: "f".repeat(64), revision: 3 });
+    tell(sync(CODE));
+    expect(room.host.state!.funding).toBe(first);
+    tell({ t: "pay", roomId: "f".repeat(64), revision: 3 });
+    expect(room.host.state!.funding).not.toBe(first);
+    expect(seen.filter((x) => x === "pay")).toEqual([]);
+    tell(sync("KJHGFEDCBA"));
+    expect(room.host.state!.funding).toBe(null);
+  });
+
+  it("面板請主站補開局：用這間房的邀請碼", async () => {
+    const { room, open, tell } = rig();
+    await open(create);
+    tell(sync(CODE));
+    replies[`/rooms/${CODE}/ai`] = { body: { opened: true } };
+    asked.length = 0;
+    await room.host.openFunding!();
+    expect(asked).toEqual([{ path: `/rooms/${CODE}/ai`, body: {} }]);
+  });
+});
 
 describe("開房", () => {
   it("按下去就開，不先問；帶這一頁載的內容，成功後只換網址不重載", async () => {

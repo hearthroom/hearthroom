@@ -55,7 +55,7 @@ const extensions = computed(() => open.value?.extensions ?? []);
 /** 不能用的擴充。全房要用同一組，所以有一個就不能加入，連觀戰也是。 */
 const blocked = computed(() => extensions.value.filter((x) => x.usable === false));
 const blockedNames = computed(() => new Intl.ListFormat(locale.value, { type: "conjunction" }).format(blocked.value.map((x) => t("rooms.extensions.quoted", { name: x.name }))));
-const heading = computed(() => !ready.value ? "" : open.value ? t("rooms.page.title", { host: open.value.hostName, card: open.value.cardName }) : invite.value?.kind === "unavailable" ? t("rooms.page.goneTitle") : invite.value?.kind === "card_closed" ? t("rooms.page.closedTitle") : invite.value?.kind === "restricted" ? t("rooms.restricted.title") : "");
+const heading = computed(() => !ready.value ? "" : open.value ? t("rooms.page.title", { host: open.value.hostName, card: open.value.cardName }) : invite.value?.kind === "unavailable" ? t("rooms.page.goneTitle") : invite.value?.kind === "card_closed" ? t("rooms.page.closedTitle") : invite.value?.kind === "unsupported" ? t("rooms.page.unsupportedTitle") : invite.value?.kind === "restricted" ? t("rooms.restricted.title") : "");
 watch([heading, ready], () => { if (ready.value && heading.value) document.title = pageTitle(heading.value); });
 
 async function enter(spectator: boolean) {
@@ -104,6 +104,7 @@ async function enter(spectator: boolean) {
         <p>{{ open.seatsLeft > 0 ? $t("rooms.page.people", { n: open.memberCount, seats: open.seatsLeft }) : $t(open.canSpectate ? "rooms.page.fullWatch" : "rooms.page.full") }}</p>
         <p v-if="!blocked.length && (open.seatsLeft > 0 || open.canSpectate)" class="room-invite__self">{{ $t("rooms.page.as", { name: open.self.name }) }}</p>
         <RoomExtensions :items="extensions" />
+        <p v-if="open.funding?.mode === 'host' && open.funding.payers[0]" class="muted" data-testid="room-paid">{{ $t("rooms.pay.started", { name: open.funding.payers[0].name }) }}</p>
         <p v-if="blocked.length" class="notice" role="status" data-testid="room-ext-blocked">{{ $t("rooms.extensions.blocked", { names: blockedNames, host: open.hostName }, blocked.length) }}</p>
         <p v-if="enterFailed" class="notice notice--error" role="alert">{{ $t("rooms.page.joinFailed") }}</p>
         <div v-if="blocked.length" class="room-invite__actions"><RouterLink class="btn btn--primary btn--lg" :to="lp('/')">{{ $t("notFound.back") }}</RouterLink></div>
@@ -118,7 +119,7 @@ async function enter(spectator: boolean) {
     <div v-else class="page room-invite__message">
       <h1 class="room-invite__title">{{ heading }}</h1>
       <p v-if="invite.kind === 'restricted'" class="muted">{{ $t("rooms.restricted.body", { time: dateTime(invite.until) }) }}</p>
-      <p v-else class="muted">{{ $t(invite.kind === "card_closed" ? "rooms.page.closedBody" : "rooms.page.goneBody") }}</p>
+      <p v-else class="muted">{{ $t(invite.kind === "card_closed" ? "rooms.page.closedBody" : invite.kind === "unsupported" ? "rooms.page.unsupportedBody" : "rooms.page.goneBody") }}</p>
       <RouterLink class="btn btn--primary btn--lg" :to="lp('/')">{{ $t("notFound.back") }}</RouterLink>
     </div>
   </div>
@@ -126,6 +127,8 @@ async function enter(spectator: boolean) {
 
 <style scoped>
 .room-invite p { margin: 0; }
+/* 韓文在空白處換行，不從詞中間斷開；一個詞比一行還長時仍要斷，不能撐出畫面 */
+.room-invite:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
 .room-invite__message { max-width: 460px; min-height: 60vh; display: grid; align-content: center; justify-items: center; gap: var(--s-4); text-align: center; }
 .room-invite__message p, .room-invite__title { text-wrap: pretty; }
 .room-invite__message .btn { max-width: 100%; height: auto; min-height: var(--h-lg); padding-block: var(--s-2); white-space: normal; }
@@ -146,7 +149,7 @@ async function enter(spectator: boolean) {
 
 /* 手機：封面吃剩下的高度，放不下就縮到看不見，文字與按鈕不縮 */
 @media (max-width: 760px) {
-  .room-invite:not(.room-invite--plain) { height: calc(100dvh - var(--site-header-h, var(--header-h))); min-height: min-content; display: flex; flex-direction: column; }
+  .room-invite:not(.room-invite--plain) { height: calc(100dvh - var(--site-header-h, var(--header-h)) - var(--site-notice-h, 0px)); min-height: min-content; display: flex; flex-direction: column; }
   .room-invite__card { flex: 1; width: 100%; min-height: 0; margin: 0; display: flex; flex-direction: column; border-radius: 0; box-shadow: none; background: none; }
   .room-invite__cover { flex: 1 1 0; min-height: 0; max-height: 300px; }
   .room-invite__body { flex: none; justify-content: flex-start; gap: var(--s-2); padding: var(--s-3) var(--s-4) calc(var(--s-3) + env(safe-area-inset-bottom)); }

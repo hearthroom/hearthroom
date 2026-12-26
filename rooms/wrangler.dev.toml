@@ -17,6 +17,9 @@ new_sqlite_classes = ["Room"]
 [vars]
 ROOM_TICKET_SECRET = "local-only"
 ROOMS_OPEN = "on"
+BILLING_URL = "https://billing.test/open/v1/hosting/rooms"
+BILLING_SECRET = "local-only-out"
+BILLING_INBOUND_SECRETS = "local-only-in,local-only-old"
 
 [observability]
 enabled = true

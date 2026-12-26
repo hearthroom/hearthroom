@@ -6,6 +6,7 @@ import {
   roomMutedUntil,
 } from "../src/room-moderation";
 import {
+  backfillRoomReportShortCodes,
   purgeExpiredRoomReportData,
   recordMemberRoomParticipation,
   submitRoomReport,
@@ -717,6 +718,49 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
         "EXPLAIN QUERY PLAN SELECT duration, created_at, until FROM room_mute_history WHERE member_id = ? AND cleared_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1",
         ["m1"],
       ],
+      [
+        "shortCodeExactLookup",
+        "EXPLAIN QUERY PLAN SELECT * FROM room_report_groups g WHERE g.short_code = ?",
+        ["RR-ABCD-EFGH"],
+      ],
+      [
+        "shortCodeQueueOpen",
+        `EXPLAIN QUERY PLAN
+         SELECT g.id, tm.handle, am.handle
+         FROM room_report_groups g
+         LEFT JOIN members tm ON tm.id = g.target_member_id
+         LEFT JOIN members am ON am.id = g.assigned_to
+         WHERE g.closed_at IS NULL
+           AND g.target_member_id <> ?1
+           AND g.target_account_class = 'normal'
+           AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
+           AND g.short_code = ?2
+         ORDER BY g.id ASC
+         LIMIT 31 OFFSET 0`,
+        ["rev1", "RR-ABCD-EFGH"],
+      ],
+      [
+        "shortCodeQueueAllCount",
+        `EXPLAIN QUERY PLAN
+         SELECT COUNT(*) AS n
+         FROM room_report_groups g
+         WHERE g.target_member_id <> ?1
+           AND g.target_account_class = 'normal'
+           AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
+           AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
+           AND g.short_code = ?2`,
+        ["rev1", "RR-ABCD-EFGH"],
+      ],
+      [
+        "backfillMissingShortCode",
+        "EXPLAIN QUERY PLAN SELECT id FROM room_report_groups WHERE short_code IS NULL ORDER BY id ASC LIMIT 50",
+        [],
+      ],
     ] as const;
 
     for (const [name, sql, binds] of queries) {
@@ -727,5 +771,540 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       expect(plan, `${name} must NOT full-table SCAN, got: ${plan}`).not.toMatch(/\bSCAN\s+\w+(?!\s+USING\s+(?:COVERING\s+)?INDEX)\b/);
       expect(plan, `${name} must NOT use TEMP B-TREE, got: ${plan}`).not.toContain("TEMP B-TREE");
     }
+  });
+
+  it("keeps normal-account pending room reports visible and closable when rooms gate is OFF (preserving QA test isolation), and supports deterministic non-PII shortCode lookup", async () => {
+    const aliceId = await makeMember(71001);
+    const bobId = await makeMember(71002);
+    const rev1Id = await makeReviewer(72001);
+    const rev2Id = await makeReviewer(72002);
+    const revCnId = await makeReviewer(72003);
+    const revYoungId = await makeReviewer(72004);
+    await makeAgent(72006);
+    const qa1Id = await makeMember(71050);
+    const qa2Id = await makeMember(71051);
+
+    await env.DB.batch([
+      env.DB.prepare("UPDATE members SET age_verified_at = 1, country_region = 'TW' WHERE id IN (?, ?)").bind(rev1Id, rev2Id),
+      env.DB.prepare("UPDATE members SET age_verified_at = 1, country_region = 'CN' WHERE id = ?").bind(revCnId),
+      env.DB.prepare("UPDATE members SET age_verified_at = NULL, country_region = 'US' WHERE id = ?").bind(revYoungId),
+      env.DB.prepare("UPDATE members SET account_class = 'test' WHERE id IN (?, ?)").bind(qa1Id, qa2Id),
+      // Explicitly keep master rooms gate OFF (e.g. emergency close): normal-account pending cases must still be visible & closable!
+      env.DB.prepare("UPDATE feature_gates SET mode = 'off', group_id = NULL WHERE feature = 'rooms'"),
+    ]);
+
+    const repNormal = await submitRoomReport(env.DB, {
+      roomCode: "ROOMCODE01",
+      reporterId: aliceId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      note: "verbal harassment",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      now: Date.now(),
+    });
+    const repRestricted = await submitRoomReport(env.DB, {
+      roomCode: "ROOMCODE02",
+      reporterId: aliceId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "spam",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, true),
+      now: Date.now() + 1000,
+    });
+    const repQa = await submitRoomReport(env.DB, {
+      roomCode: "ROOMCODEQA",
+      reporterId: qa1Id,
+      targetMemberId: "m_qa2",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(qa2Id, false),
+      now: Date.now() + 2000,
+    });
+    await recordMemberRoomParticipation(env.DB, { memberId: rev2Id, roomCode: "ROOMCODE01", now: Date.now() });
+
+    // 1. Even with rooms gate OFF (/v1/me/features omits rooms), the exact tab-count probe used by
+    // CommunityManagementLayout (`?tab=open&offset=0&limit=1`) returns exact scoped `total` for authorized human reviewers,
+    // while keeping unauth 401, non-reviewer 403, AI agent 403 agent_not_allowed, and QA test cases strictly isolated!
+    const feats = await (await call("/v1/me/features", { token: "rev1" })).json() as { rooms?: boolean };
+    expect(feats.rooms).toBeUndefined();
+    expect((await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1")).status).toBe(401);
+    expect((await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "alice" })).status).toBe(403);
+    const agentQueueRes = await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "agent" });
+    expect(agentQueueRes.status).toBe(403);
+    expect(await agentQueueRes.text()).toContain("agent_not_allowed");
+
+    const tabCountRev1 = await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "rev1" });
+    expect(tabCountRev1.status).toBe(200);
+    expect(tabCountRev1.headers.get("Cache-Control")).toBe("private, no-store");
+    expect((await tabCountRev1.json() as { total: number }).total).toBe(2);
+    expect((await (await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "rev2" })).json() as { total: number }).total).toBe(1);
+    expect((await (await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "revCn" })).json() as { total: number }).total).toBe(1);
+    expect((await (await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "revYoung" })).json() as { total: number }).total).toBe(1);
+
+    // 2. Short code format: readable unambiguous RR-XXXX-XXXX, deterministic, unique, leaks ZERO player identity!
+    const SHORT_CODE_RE = /^RR-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+    const q1 = await (await call("/v1/moderation/room-reports?tab=open", { token: "rev1" })).json() as {
+      total: number;
+      items: Array<{ id: string; shortCode: string }>;
+    };
+    expect(q1.total).toBe(2);
+    const rowNormal = q1.items.find((x) => x.id === repNormal.groupId)!;
+    const rowRestricted = q1.items.find((x) => x.id === repRestricted.groupId)!;
+    expect(rowNormal.shortCode).toMatch(SHORT_CODE_RE);
+    expect(rowRestricted.shortCode).toMatch(SHORT_CODE_RE);
+    expect(rowNormal.shortCode).not.toBe(rowRestricted.shortCode);
+    expect(repNormal.shortCode).toBe(rowNormal.shortCode);
+    // Reporter's own receipt list also returns the exact same shortCode (zero target identity leaked).
+    const myReps = await (await call("/v1/me/room-reports", { token: "alice" })).json() as {
+      items: Array<{ groupId: string; shortCode: string }>;
+    };
+    expect(myReps.items.find((x) => x.groupId === repNormal.groupId)?.shortCode).toBe(rowNormal.shortCode);
+    // Must not contain player handles, member IDs, or room code.
+    const bobHandle = await handleOf(bobId);
+    const aliceHandle = await handleOf(aliceId);
+    for (const forbidden of [bobId, aliceId, bobHandle, aliceHandle, "ROOMCODE01"]) {
+      expect(rowNormal.shortCode.toLowerCase()).not.toContain(forbidden.toLowerCase());
+    }
+
+    // 3. Lookup by shortCode (canonical, lowercase, dashless, #prefix) AND full UUID works on detail AND queue search (`?q=` & `tab=all&q=`)!
+    for (const variant of [rowNormal.shortCode, rowNormal.shortCode.toLowerCase(), rowNormal.shortCode.replace(/-/g, ""), `#${rowNormal.shortCode}`]) {
+      const res = await call(`/v1/moderation/room-reports/${encodeURIComponent(variant)}`, { token: "rev1" });
+      expect(res.status).toBe(200);
+      const detail = await res.json() as { id: string; shortCode: string };
+      expect(detail.id).toBe(repNormal.groupId);
+      expect(detail.shortCode).toBe(rowNormal.shortCode);
+    }
+    const searchByUuid = await (await call(`/v1/moderation/room-reports?tab=all&q=${repNormal.groupId}`, { token: "rev1" })).json() as {
+      total: number;
+      items: Array<{ id: string; shortCode: string }>;
+    };
+    expect(searchByUuid.total).toBe(1);
+    expect(searchByUuid.items[0]).toMatchObject({ id: repNormal.groupId, shortCode: rowNormal.shortCode });
+    const searchOpen = await (await call(`/v1/moderation/room-reports?tab=open&q=${encodeURIComponent(rowNormal.shortCode.toLowerCase())}`, { token: "rev1" })).json() as {
+      total: number;
+      items: Array<{ id: string; shortCode: string }>;
+    };
+    expect(searchOpen.total).toBe(1);
+    expect(searchOpen.items.map((x) => x.id)).toEqual([repNormal.groupId]);
+
+    const searchAll = await (await call(`/v1/moderation/room-reports?tab=all&q=${encodeURIComponent(rowRestricted.shortCode.replace(/-/g, ""))}`, { token: "rev1" })).json() as {
+      total: number;
+      items: Array<{ id: string; shortCode: string }>;
+    };
+    expect(searchAll.total).toBe(1);
+    expect(searchAll.items.map((x) => x.id)).toEqual([repRestricted.groupId]);
+    // tab=all without q is rejected with 400 (prevents unbounded mixed scan).
+    expect((await call("/v1/moderation/room-reports?tab=all", { token: "rev1" })).status).toBe(400);
+
+    // 4. Security guards on shortCode lookup: recused -> 404 & empty search; R18 -> 403 & empty search; QA test class -> 404 & empty search!
+    expect((await call(`/v1/moderation/room-reports/${rowNormal.shortCode}`, { token: "rev2" })).status).toBe(404);
+    expect(await (await call(`/v1/moderation/room-reports?tab=all&q=${rowNormal.shortCode}`, { token: "rev2" })).json()).toEqual({ items: [], total: 0, hasNext: false });
+
+    expect((await call(`/v1/moderation/room-reports/${rowRestricted.shortCode}`, { token: "revCn" })).status).toBe(403);
+    expect(await (await call(`/v1/moderation/room-reports?tab=all&q=${rowRestricted.shortCode}`, { token: "revCn" })).json()).toEqual({ items: [], total: 0, hasNext: false });
+
+    expect(repQa.shortCode).toMatch(SHORT_CODE_RE);
+    expect((await call(`/v1/moderation/room-reports/${repQa.shortCode}`, { token: "rev1" })).status).toBe(404);
+    expect(await (await call(`/v1/moderation/room-reports?tab=all&q=${repQa.shortCode}`, { token: "rev1" })).json()).toEqual({ items: [], total: 0, hasNext: false });
+
+    // 5. Mutations (claim & close) MUST require canonical full UUID (reject shortCode with 404),
+    // and accept uppercase full UUID consistently with queue search (P3); closing while rooms gate is OFF
+    // decrements open queue `total` from 2 -> 1 and closed case remains findable via tab=all&q=shortCode!
+    expect((await call(`/v1/moderation/room-reports/${rowNormal.shortCode}/claim`, {
+      method: "POST", token: "rev1", body: { revision: 1, operationId: crypto.randomUUID() },
+    })).status).toBe(404);
+    expect((await call(`/v1/moderation/room-reports/${rowNormal.shortCode}/close`, {
+      method: "POST", token: "rev1",
+      body: { result: "dismissed", disposition: "none", internalNote: "Attempt close by shortCode", revision: 1, operationId: crypto.randomUUID() },
+    })).status).toBe(404);
+
+    // Uppercase full UUID works on detail, claim, and close.
+    const upperId = repNormal.groupId.toUpperCase();
+    expect((await call(`/v1/moderation/room-reports/${upperId}`, { token: "rev1" })).status).toBe(200);
+    const claimRes = await call(`/v1/moderation/room-reports/${upperId}/claim`, {
+      method: "POST", token: "rev1", body: { revision: 1, operationId: crypto.randomUUID() },
+    });
+    expect(claimRes.status).toBe(200);
+    expect(await claimRes.json()).toMatchObject({ id: repNormal.groupId, shortCode: rowNormal.shortCode, revision: 2, claimed: true });
+    const closeRes = await call(`/v1/moderation/room-reports/${upperId}/close`, {
+      method: "POST", token: "rev1",
+      body: { result: "dismissed", disposition: "none", internalNote: "No violation", revision: 2, operationId: crypto.randomUUID() },
+    });
+    expect(closeRes.status).toBe(200);
+    expect(await closeRes.json()).toMatchObject({ id: repNormal.groupId, shortCode: rowNormal.shortCode, revision: 3, result: "dismissed", disposition: "none" });
+    const auditActions = (await env.DB.prepare(
+      "SELECT action FROM audit_log WHERE subject_kind='room_report' AND subject_id=? ORDER BY created_at ASC",
+    ).bind(repNormal.groupId).all<{ action: string }>()).results.map((r) => r.action);
+    expect(auditActions).toContain("claimed");
+    expect(auditActions).toContain("closed");
+
+    expect((await (await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "rev1" })).json() as { total: number }).total).toBe(1);
+    const searchClosed = await (await call(`/v1/moderation/room-reports?tab=all&q=${rowNormal.shortCode}`, { token: "rev1" })).json() as {
+      total: number;
+      items: Array<{ id: string; shortCode: string; closedAt: number | null }>;
+    };
+    expect(searchClosed.total).toBe(1);
+    expect(searchClosed.items[0].id).toBe(repNormal.groupId);
+    expect(searchClosed.items[0].shortCode).toBe(rowNormal.shortCode);
+    expect(searchClosed.items[0].closedAt).toBeTypeOf("number");
+    // Unrecognized search query returns empty without error; oversized query returns 400.
+    expect(await (await call("/v1/moderation/room-reports?tab=all&q=not-a-valid-code", { token: "rev1" })).json()).toEqual({ items: [], total: 0, hasNext: false });
+    expect((await call(`/v1/moderation/room-reports?tab=open&q=${"x".repeat(101)}`, { token: "rev1" })).status).toBe(400);
+
+    // 6. Stored short_code DB uniqueness, creation-time collision regeneration, idempotent backfill, and close-race safety!
+    const storedRow = await env.DB.prepare("SELECT short_code FROM room_report_groups WHERE id = ?")
+      .bind(repNormal.groupId).first<{ short_code: string | null }>();
+    expect(storedRow?.short_code).toBe(rowNormal.shortCode);
+
+    // Direct duplicate short_code violates UNIQUE index.
+    await expect(
+      env.DB.prepare(`
+        INSERT INTO room_report_groups (
+          id, short_code, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
+          created_at, due_at, count, revision
+        ) VALUES (?, ?, 'ROOMDUP001', ?, 'normal', NULL, 'Wolf', 'v1', 0, NULL, ?, ?, 1, 1)
+      `).bind(crypto.randomUUID(), rowNormal.shortCode, bobId, Date.now(), Date.now() + 86_400_000).run(),
+    ).rejects.toThrow(/UNIQUE/);
+
+    // Creation-time collision retry (both pre-check AND race-time batch collision after pre-check!):
+    const carolId = await makeMember(71003);
+    const collidingCodes = [rowNormal.shortCode, "RR-ZZZZ-9999"];
+    let genIdx = 0;
+    const repAfterCollision = await submitRoomReport(env.DB, {
+      roomCode: "ROOMCOLL99",
+      reporterId: carolId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      codeGenerator: () => collidingCodes[genIdx++] ?? "RR-YYYY-8888",
+      now: Date.now() + 3000,
+    });
+    expect(repAfterCollision.shortCode).toBe("RR-ZZZZ-9999");
+
+    // Race-time collision: another writer steals "RR-RACE-7777" AFTER pre-check and BEFORE db.batch() ->
+    // batch catches NOT NULL constraint on group_id, regenerates to "RR-RACE-8888", and succeeds!
+    let stoleCodeDuringRace = false;
+    const codeRaceCodes = ["RR-RACE-7777", "RR-RACE-8888"];
+    let codeRaceIdx = 0;
+    const codeRacingDb = new Proxy(env.DB, {
+      get(target, prop, receiver) {
+        if (prop === "batch") {
+          return async (stmts: D1PreparedStatement[]) => {
+            if (!stoleCodeDuringRace) {
+              stoleCodeDuringRace = true;
+              await env.DB.prepare(`
+                INSERT INTO room_report_groups (
+                  id, short_code, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
+                  created_at, due_at, count, revision
+                ) VALUES (?, 'RR-RACE-7777', 'ROOMSTOLEN', ?, 'normal', NULL, 'Wolf', 'v1', 0, NULL, ?, ?, 1, 1)
+              `).bind(crypto.randomUUID(), bobId, Date.now(), Date.now() + 86_400_000).run();
+            }
+            return target.batch(stmts);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const repAfterRaceCollision = await submitRoomReport(codeRacingDb, {
+      roomCode: "ROOMCOLL98",
+      reporterId: carolId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "spam",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      codeGenerator: () => codeRaceCodes[codeRaceIdx++] ?? "RR-RACE-9999",
+      now: Date.now() + 3500,
+    });
+    expect(stoleCodeDuringRace).toBe(true);
+    expect(repAfterRaceCollision.shortCode).toBe("RR-RACE-8888");
+
+    // Idempotent backfill for legacy rows with short_code = NULL (handles collision and is safe to re-run).
+    const legacyId1 = crypto.randomUUID();
+    const legacyId2 = crypto.randomUUID();
+    await env.DB.batch([
+      env.DB.prepare(`
+        INSERT INTO room_report_groups (
+          id, short_code, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
+          created_at, due_at, count, revision
+        ) VALUES (?, NULL, 'ROOMLEG001', ?, 'normal', NULL, 'Wolf', 'v1', 0, NULL, ?, ?, 1, 1)
+      `).bind(legacyId1, bobId, Date.now(), Date.now() + 86_400_000),
+      env.DB.prepare(`
+        INSERT INTO room_report_groups (
+          id, short_code, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
+          created_at, due_at, count, revision
+        ) VALUES (?, NULL, 'ROOMLEG002', ?, 'normal', NULL, 'Wolf', 'v1', 0, NULL, ?, ?, 1, 1)
+      `).bind(legacyId2, bobId, Date.now(), Date.now() + 86_400_000),
+    ]);
+    const bfCodes = [rowNormal.shortCode, "RR-LEGA-2222", "RR-LEGB-3333"];
+    let bfIdx = 0;
+    const bf1 = await backfillRoomReportShortCodes(env.DB, {
+      batchSize: 10,
+      codeGenerator: () => bfCodes[bfIdx++] ?? "RR-LEGC-4444",
+    });
+    expect(bf1).toEqual({ updated: 2, hasMore: false });
+    const leg1After = await env.DB.prepare("SELECT short_code FROM room_report_groups WHERE id = ?").bind(legacyId1).first<{ short_code: string }>();
+    const leg2After = await env.DB.prepare("SELECT short_code FROM room_report_groups WHERE id = ?").bind(legacyId2).first<{ short_code: string }>();
+    expect(new Set([leg1After?.short_code, leg2After?.short_code])).toEqual(new Set(["RR-LEGA-2222", "RR-LEGB-3333"]));
+    // Re-running backfill is a pure no-op and never overwrites existing short codes.
+    const bf2 = await backfillRoomReportShortCodes(env.DB, { batchSize: 10 });
+    expect(bf2).toEqual({ updated: 0, hasMore: false });
+    expect((await env.DB.prepare("SELECT short_code FROM room_report_groups WHERE id = ?").bind(legacyId1).first<{ short_code: string }>())?.short_code).toBe(leg1After?.short_code);
+
+    // Multi-batch backfill read-row bound: 250 legacy NULL rows processed in batches of 100 MUST NOT
+    // scan all remaining rows via COUNT(*); each batch reads <= 201 rows (101 select + 100 updates),
+    // regardless of total backlog size.
+    const bulkNow = Date.now();
+    for (let start = 0; start < 250; start += 50) {
+      const stmts: D1PreparedStatement[] = [];
+      for (let i = start; i < start + 50; i++) {
+        stmts.push(
+          env.DB.prepare(`
+            INSERT INTO room_report_groups (
+              id, short_code, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
+              created_at, due_at, count, revision
+            ) VALUES (?, NULL, ?, ?, 'normal', NULL, 'Wolf', 'v1', 0, NULL, ?, ?, 1, 1)
+          `).bind(crypto.randomUUID(), `RMBULK${String(i).padStart(4, "0")}`, bobId, bulkNow, bulkNow + 86_400_000),
+        );
+      }
+      await env.DB.batch(stmts);
+    }
+    let measuredRowsRead = 0;
+    const countingDb = new Proxy(env.DB, {
+      get(target, prop, receiver) {
+        if (prop === "prepare") {
+          return (sql: string) => {
+            const stmt = target.prepare(sql);
+            const wrapStmt = (s: D1PreparedStatement): D1PreparedStatement => new Proxy(s, {
+              get(st, p, r) {
+                if (p === "bind") return (...args: unknown[]) => wrapStmt(st.bind(...args));
+                if (p === "all" || p === "run") {
+                  return async (...args: unknown[]) => {
+                    const res = await (st[p] as (...a: unknown[]) => Promise<D1Result>)(...args);
+                    measuredRowsRead += Number((res.meta as { rows_read?: number } | undefined)?.rows_read ?? 0);
+                    return res;
+                  };
+                }
+                const v = Reflect.get(st, p, r);
+                return typeof v === "function" ? v.bind(st) : v;
+              },
+            });
+            return wrapStmt(stmt);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    measuredRowsRead = 0;
+    const bulk1 = await backfillRoomReportShortCodes(countingDb, { batchSize: 100 });
+    expect(bulk1).toEqual({ updated: 100, hasMore: true });
+    expect(measuredRowsRead).toBe(201);
+
+    measuredRowsRead = 0;
+    const bulk2 = await backfillRoomReportShortCodes(countingDb, { batchSize: 100 });
+    expect(bulk2).toEqual({ updated: 100, hasMore: true });
+    expect(measuredRowsRead).toBe(201);
+
+    measuredRowsRead = 0;
+    const bulk3 = await backfillRoomReportShortCodes(countingDb, { batchSize: 100 });
+    expect(bulk3).toEqual({ updated: 50, hasMore: false });
+    expect(measuredRowsRead).toBe(100);
+
+    measuredRowsRead = 0;
+    const bulk4 = await backfillRoomReportShortCodes(countingDb, { batchSize: 100 });
+    expect(bulk4).toEqual({ updated: 0, hasMore: false });
+    expect(measuredRowsRead).toBeLessThanOrEqual(1);
+
+    // P1 close-race: second reporter reads openGroup G1, reviewer closes G1 via real close route BEFORE reporter's batch runs ->
+    // new report MUST succeed into a fresh open group G2 (distinct UUID + distinct shortCode), never 503!
+    const raceFirst = await submitRoomReport(env.DB, {
+      roomCode: "ROOMRACE01",
+      reporterId: aliceId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      now: Date.now() + 4000,
+    });
+    let closedDuringRace = false;
+    const racingDb = new Proxy(env.DB, {
+      get(target, prop, receiver) {
+        if (prop === "batch") {
+          return async (stmts: D1PreparedStatement[]) => {
+            if (!closedDuringRace) {
+              closedDuringRace = true;
+              const raceClose = await call(`/v1/moderation/room-reports/${raceFirst.groupId}/close`, {
+                method: "POST",
+                token: "rev1",
+                body: { result: "dismissed", disposition: "none", internalNote: "Closed mid-flight", revision: 1, operationId: crypto.randomUUID() },
+              });
+              expect(raceClose.status).toBe(200);
+            }
+            return target.batch(stmts);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const raceSecond = await submitRoomReport(racingDb, {
+      roomCode: "ROOMRACE01",
+      reporterId: carolId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "spam",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      now: Date.now() + 5000,
+    });
+    expect(closedDuringRace).toBe(true);
+    expect(raceSecond.stored).toBe(true);
+    expect(raceSecond.groupId).not.toBe(raceFirst.groupId);
+    expect(raceSecond.shortCode).toMatch(SHORT_CODE_RE);
+    expect(raceSecond.shortCode).not.toBe(raceFirst.shortCode);
+    const oldRaceGroup = await env.DB.prepare("SELECT closed_at, short_code FROM room_report_groups WHERE id = ?")
+      .bind(raceFirst.groupId).first<{ closed_at: number | null; short_code: string | null }>();
+    const newRaceGroup = await env.DB.prepare("SELECT closed_at, short_code, count FROM room_report_groups WHERE id = ?")
+      .bind(raceSecond.groupId).first<{ closed_at: number | null; short_code: string | null; count: number }>();
+    expect(oldRaceGroup?.closed_at).toBeTypeOf("number");
+    expect(newRaceGroup?.closed_at).toBeNull();
+    expect(newRaceGroup?.count).toBe(1);
+    expect(newRaceGroup?.short_code).toBe(raceSecond.shortCode);
+
+    // Same-reporter follow-up close-race: reporter submits different follow-up evidence while reviewer closes G1
+    // between read and batch -> MUST re-evaluate as a brand-new case (`appended: false`, `audit_log.action = 'received'`,
+    // and increment `game_action_limits` short-window count!).
+    const daveId = await makeMember(71004);
+    const makeTextBridge = (targetAccountKey: string, text: string): RoomReportBridge => ({
+      async extractEvidence({ roomCode }) {
+        return {
+          ok: true,
+          evidence: {
+            roomCode,
+            targetAccountKey,
+            cardId: null,
+            cardVersion: "v1",
+            restricted: false,
+            roomEndedAt: null,
+            retentionMs: 86_400_000,
+            messages: [
+              { seq: 1, at: 1000, speakerRole: "reporter", asLead: false, text: "hello" },
+              { seq: 2, at: 2000, speakerRole: "target", asLead: false, text },
+            ],
+          },
+        };
+      },
+    });
+    const sameNow = Date.now() + 10_000;
+    const sameFirst = await submitRoomReport(env.DB, {
+      roomCode: "ROOMSAME01",
+      reporterId: daveId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeTextBridge(bobId, "first bad message"),
+      now: sameNow,
+    });
+    const limitBefore = await env.DB.prepare(
+      "SELECT count FROM game_action_limits WHERE operation = 'room_report_10m' AND subject = ?",
+    ).bind(daveId).first<{ count: number }>();
+    expect(limitBefore?.count).toBe(1);
+
+    let sameClosedDuringRace = false;
+    const sameRacingDb = new Proxy(env.DB, {
+      get(target, prop, receiver) {
+        if (prop === "batch") {
+          return async (stmts: D1PreparedStatement[]) => {
+            if (!sameClosedDuringRace) {
+              sameClosedDuringRace = true;
+              const res = await call(`/v1/moderation/room-reports/${sameFirst.groupId}/close`, {
+                method: "POST",
+                token: "rev1",
+                body: { result: "dismissed", disposition: "none", internalNote: "Closed during append race", revision: 1, operationId: crypto.randomUUID() },
+              });
+              expect(res.status).toBe(200);
+            }
+            return target.batch(stmts);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const sameSecond = await submitRoomReport(sameRacingDb, {
+      roomCode: "ROOMSAME01",
+      reporterId: daveId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeTextBridge(bobId, "second different bad message"),
+      now: sameNow + 1000,
+    });
+    expect(sameClosedDuringRace).toBe(true);
+    expect(sameSecond.stored).toBe(true);
+    expect(sameSecond.appended).toBe(false);
+    expect(sameSecond.groupId).not.toBe(sameFirst.groupId);
+    expect(sameSecond.shortCode).toMatch(SHORT_CODE_RE);
+    expect(sameSecond.shortCode).not.toBe(sameFirst.shortCode);
+    const sameSecondAudit = await env.DB.prepare(
+      "SELECT action FROM audit_log WHERE subject_kind = 'room_report' AND subject_id = ? AND actor_member_id = ?",
+    ).bind(sameSecond.groupId, daveId).first<{ action: string }>();
+    expect(sameSecondAudit?.action).toBe("received");
+    const limitAfter = await env.DB.prepare(
+      "SELECT count FROM game_action_limits WHERE operation = 'room_report_10m' AND subject = ?",
+    ).bind(daveId).first<{ count: number }>();
+    expect(limitAfter?.count).toBe(2);
+
+    // Same-reporter follow-up with IDENTICAL evidence racing with close -> re-evaluates and deduplicates cleanly!
+    let dedupClosedDuringRace = false;
+    const dedupRacingDb = new Proxy(env.DB, {
+      get(target, prop, receiver) {
+        if (prop === "batch") {
+          return async (stmts: D1PreparedStatement[]) => {
+            if (!dedupClosedDuringRace) {
+              dedupClosedDuringRace = true;
+              const res = await call(`/v1/moderation/room-reports/${sameSecond.groupId}/close`, {
+                method: "POST",
+                token: "rev1",
+                body: { result: "dismissed", disposition: "none", internalNote: "Closed during dedup race", revision: 1, operationId: crypto.randomUUID() },
+              });
+              expect(res.status).toBe(200);
+            }
+            return target.batch(stmts);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const sameDedup = await submitRoomReport(dedupRacingDb, {
+      roomCode: "ROOMSAME01",
+      reporterId: daveId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeTextBridge(bobId, "second different bad message"),
+      now: sameNow + 2000,
+    });
+    expect(dedupClosedDuringRace).toBe(true);
+    expect(sameDedup.deduplicated).toBe(true);
+    expect(sameDedup.appended).toBe(false);
+    expect(sameDedup.groupId).toBe(sameSecond.groupId);
+    const limitAfterDedup = await env.DB.prepare(
+      "SELECT count FROM game_action_limits WHERE operation = 'room_report_10m' AND subject = ?",
+    ).bind(daveId).first<{ count: number }>();
+    expect(limitAfterDedup?.count).toBe(2);
   });
 });

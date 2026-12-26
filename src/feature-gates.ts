@@ -13,28 +13,40 @@ import { providerOf, requestIdentity } from "./members";
 import { siteSessionCookie } from "./session-read";
 import type { Env } from "./types";
 
-export const FEATURES = ["games", "events", "rooms"] as const;
+export const FEATURES = ["games", "events", "rooms", "room_ai", "room_save"] as const;
 export type Feature = (typeof FEATURES)[number];
 export type GateMode = { mode: "off" | "group" | "on"; group: string | null };
 
 type Ctx = Pick<Context<{ Bindings: Env }>, "env" | "req">;
 
 const MODE_TTL_MS = 30_000;
+/** 房間共同 AI 開關快取上限（5 秒，確保關掉後全房 30 秒內停止）。 */
+export const ROOM_AI_GATE_TTL_MS = 5_000;
 const modeCache = new Map<Feature, { value: GateMode; at: number }>();
 const OFF: GateMode = { mode: "off", group: null };
 
 /** 測試用：清掉 isolate 內的開關快取。 */
 export function resetFeatureGateCache(): void { modeCache.clear(); }
 
-export async function gateMode(db: D1Database, feature: Feature, now = Date.now()): Promise<GateMode> {
+export async function gateMode(db: D1Database, feature: Feature, now = Date.now(), ttl = MODE_TTL_MS): Promise<GateMode> {
   const hit = modeCache.get(feature);
-  if (hit && now - hit.at < MODE_TTL_MS) return hit.value;
+  if (hit && now - hit.at < ttl) return hit.value;
   const row = await db.prepare("SELECT mode, group_id FROM feature_gates WHERE feature=?").bind(feature)
     .first<{ mode: GateMode["mode"]; group_id: string | null }>();
   const value: GateMode = row && (row.mode === "on" || row.mode === "off" || (row.mode === "group" && row.group_id))
     ? { mode: row.mode, group: row.mode === "group" ? row.group_id : null } : OFF;
   modeCache.set(feature, { value, at: now });
   return value;
+}
+
+/** 這幾位（站內成員編號）是不是每一位都能用；ttl 是最多用多舊的開關。查不到就丟錯，由問的人當作關。 */
+export async function everyoneHas(db: D1Database, feature: Feature, members: string[], ttl: number): Promise<boolean> {
+  const gate = await gateMode(db, feature, Date.now(), ttl);
+  if (gate.mode !== "group" || !gate.group) return gate.mode === "on";
+  const wanted = [...new Set(members)];
+  const row = await db.prepare("SELECT COUNT(*) AS n FROM test_group_members WHERE group_id=? AND member_id IN (SELECT value FROM json_each(?))")
+    .bind(gate.group, JSON.stringify(wanted)).first<{ n: number }>();
+  return wanted.length > 0 && row?.n === wanted.length;
 }
 
 /** 這個請求的帳號編號：bearer 或本站 session；認不出來回 null。 */
@@ -94,7 +106,51 @@ export const GAME_API = /^\/v1\/(?:me\/cards\/[^/]+\/game-review|game-tags|cards
 export const EVENT_API = /^\/v1\/(?:card-events|me\/card-events|review\/card-events)(?:\/|$)/;
 
 /** 聯機房間玩家介面（開房、邀請、進房、去下一間、封鎖、檢舉、近期房間）：受總開關 rooms 保護，預設關；站方審核與到期清理不受限。 */
-export const ROOM_API = /^\/v1\/(?:me\/(?:blocks|room-reports|recent-rooms)|rooms(?:\/[^/]+\/(?:reports|invite|enter|next|card))?)(?:\/|$)/;
+export const ROOM_API = /^\/v1\/(?:me\/(?:blocks|room-reports|recent-rooms)|rooms(?:\/[^/]+\/(?:reports|invite|enter|next|card|ai))?)(?:\/|$)/;
+
+const ROOM_REPORT_SUBMIT_PATH = /^\/v1\/rooms\/([A-Za-z0-9]{6,20})\/reports$/;
+const ROOM_RECENT_ROOMS_PATH = /^\/v1\/me\/recent-rooms$/;
+const ROOM_MY_REPORTS_PATH = /^\/v1\/me\/room-reports$/;
+
+/**
+ * 聯機總開關關著（或呼叫者不在分組內）時：
+ * - POST /v1/rooms/:code/reports：僅放行「本人已是該房成員且 report_until > now」；
+ * - GET/HEAD /v1/me/recent-rooms：僅放行「本人有任一未過期可檢舉房間（report_until > now）」；
+ * - GET/HEAD /v1/me/room-reports：放行「有未過期可檢舉房間，或本人已有檢舉紀錄」（只回本人狀態與結果，不含摘錄或處分細節）；
+ * 開房、進房、發票、封鎖照舊回 404，對未登入、非成員、或紀錄不存在者一律回 404，不呼叫房間服務、不透露房間存在。
+ */
+export async function canReportRoomWhileGateOff(c: Ctx, now = Date.now()): Promise<boolean> {
+  const method = c.req.method;
+  const path = c.req.path;
+  const submitMatch = method === "POST" ? ROOM_REPORT_SUBMIT_PATH.exec(path) : null;
+  const isReadMethod = method === "GET" || method === "HEAD";
+  const isRecentRooms = isReadMethod && ROOM_RECENT_ROOMS_PATH.test(path);
+  const isMyReports = isReadMethod && ROOM_MY_REPORTS_PATH.test(path);
+  if (!submitMatch && !isRecentRooms && !isMyReports) return false;
+  if (!hasCredentials(c)) return false;
+  try {
+    const member = await viewerMember(c);
+    if (!member) return false;
+    if (submitMatch) {
+      const code = submitMatch[1]!.toUpperCase();
+      return !!await c.env.DB.prepare(
+        "SELECT 1 FROM member_recent_rooms WHERE member_id = ?1 AND room_code = ?2 AND report_until > ?3",
+      ).bind(member, code, now).first();
+    }
+    if (isRecentRooms) {
+      return !!await c.env.DB.prepare(
+        "SELECT 1 FROM member_recent_rooms WHERE member_id = ?1 AND report_until > ?2 LIMIT 1",
+      ).bind(member, now).first();
+    }
+    return !!await c.env.DB.prepare(
+      `SELECT 1 WHERE
+        EXISTS (SELECT 1 FROM member_recent_rooms WHERE member_id = ?1 AND report_until > ?2)
+        OR EXISTS (SELECT 1 FROM room_reports WHERE reporter_member_id = ?1)`,
+    ).bind(member, now).first();
+  } catch {
+    return false;
+  }
+}
 
 /** 房間邀請頁。網址就是邀請碼，不讓搜尋引擎收。 */
 export const ROOM_INVITE_PATH = /^(?:\/(?:zh-Hant|zh-Hans|en|ja|ko))?\/r\/[^/]+\/?$/;

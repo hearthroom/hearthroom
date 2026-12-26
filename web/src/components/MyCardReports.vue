@@ -1,12 +1,13 @@
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useSession } from "@/lib/session";
 import { communityRequest } from "@/lib/community";
 import { dateTime } from "@/lib/format";
 import { reportCardName } from "@/lib/card-reports";
 import type { MyReport } from "@/lib/card-reports";
-import { roomsOpen } from "@/lib/features";
+import { roomsOpen, roomsPending } from "@/lib/features";
+import { fetchMyRoomReports, fetchRecentRooms, type MyRoomReport } from "@/lib/rooms";
 import MyRoomReports from "@/components/room/MyRoomReports.vue";
 
 const { t, locale } = useI18n();
@@ -17,6 +18,39 @@ const more = ref(false);
 const loading = ref(true);
 const failed = ref(false);
 let generation = 0;
+
+// 聯機總開關關著時，只對「仍有可檢舉房間」或「有既有房間檢舉紀錄」的成員顯示房間檢舉區，不對非成員顯示任何錯誤。
+const gateOffReports = ref<{ items: MyRoomReport[]; hasNext: boolean } | null>(null);
+const gateOffHasRecent = ref(false);
+let roomProbeGen = 0;
+
+const showRoomReports = computed(() =>
+  roomsOpen.value || gateOffHasRecent.value || (gateOffReports.value?.items.length ?? 0) > 0,
+);
+const canReportRecentRooms = computed(() => roomsOpen.value || gateOffHasRecent.value);
+
+async function probeRoomReportsWhenGateOff() {
+  const run = ++roomProbeGen;
+  gateOffReports.value = null;
+  gateOffHasRecent.value = false;
+  if (roomsOpen.value || roomsPending.value || !session.me?.accountNumId) return;
+  try {
+    const token = await session.accessToken();
+    if (!token || run !== roomProbeGen) return;
+    const reports = await fetchMyRoomReports(token, 0);
+    if (run !== roomProbeGen) return;
+    gateOffReports.value = reports;
+    try {
+      const recent = await fetchRecentRooms(token);
+      if (run !== roomProbeGen) return;
+      gateOffHasRecent.value = recent.length > 0;
+    } catch {
+      if (run === roomProbeGen) gateOffHasRecent.value = false;
+    }
+  } catch {
+    // 404 或非成員：整塊不顯示、不出現錯誤訊息
+  }
+}
 
 async function load(offset = 0) {
   const run = ++generation;
@@ -41,6 +75,10 @@ watch(() => session.me?.accountNumId, id => {
   generation++;
   items.value = [];
   if (id) void load();
+}, { immediate: true });
+
+watch(() => [session.me?.accountNumId ?? null, roomsOpen.value, roomsPending.value] as const, () => {
+  void probeRoomReportsWhenGateOff();
 }, { immediate: true });
 </script>
 
@@ -67,7 +105,11 @@ watch(() => session.me?.accountNumId, id => {
       <button class="btn" type="button" :disabled="loading || !page" @click="load(page - 30)">{{ t("pager.prev") }}</button>
       <button class="btn" type="button" :disabled="loading || !more" @click="load(page + 30)">{{ t("pager.next") }}</button>
     </nav>
-    <MyRoomReports v-if="roomsOpen" />
+    <MyRoomReports
+      v-if="showRoomReports"
+      :can-report-recent="canReportRecentRooms"
+      :initial-reports="roomsOpen ? null : gateOffReports"
+    />
   </section>
 </template>
 

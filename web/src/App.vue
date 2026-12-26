@@ -123,7 +123,7 @@ const boardListEnd = ref(false);
 provide(boardListEndKey, boardListEnd);
 // 榜單在哪：分流關著是 `/`；打開後是 `/discover`，以及會員、App 看到的 `/`（lib/use-board-page.ts）
 const onBoardPage = useOnBoardPage();
-const showFooter = computed(() => SITE.repoUrl && !route.meta.bare && !route.meta.workspace && (!onBoardPage.value || boardEnded.value || route.query.mode === 'following' || route.query.mode === 'authors'));
+const showFooter = computed(() => SITE.repoUrl && !route.meta.bare && !route.meta.workspace && !route.meta.oneScreen && (!onBoardPage.value || boardEnded.value || route.query.mode === 'following' || route.query.mode === 'authors'));
 /** 遊戲專區（任務 2026-12-14-game-zone-frontend）：頁首「遊戲」在 /games 底下每一頁都算選中 */
 // 遊戲專區開不開由伺服器依測試分組決定（lib/features.ts）；還沒問完前當關，入口不先冒出來
 watchFeatures();
@@ -467,7 +467,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
   <CheckinHint v-if="onBoardPage && likelyMember && !route.meta.bare" />
   <PassLevelUp v-if="session.me && festiveOn() && !isPlayHost() && (onBoardPage || route.path === lp('/pass'))" />
   <RouteArrivalNotice v-if="routesOn && !route.meta.bare" />
-  <main id="main" ref="mainElement" tabindex="-1" :inert="headerOverlays.size > 0" :class="{ 'site-main': !route.meta.bare, 'site-main--workspace': route.meta.workspace, 'main--bare': route.meta.bare }"><SessionConnectionGate><RouterView /></SessionConnectionGate></main>
+  <main id="main" ref="mainElement" tabindex="-1" :inert="headerOverlays.size > 0" :class="{ 'site-main': !route.meta.bare, 'site-main--workspace': route.meta.workspace, 'site-main--one-screen': route.meta.oneScreen, 'main--bare': route.meta.bare }"><SessionConnectionGate><RouterView /></SessionConnectionGate></main>
   <CoachTour v-if="stageAvailable" />
   <NewcomerTour v-if="stageAvailable" />
   <!-- 桌寵兼嚮導：玩卡頁與沙盒（bare、卡片 App 網域）不出現，其他每一頁都在 -->
@@ -505,6 +505,8 @@ onMounted(() => document.addEventListener("keydown", onSlash));
 .skip-info { left: auto; right: var(--s-2); }
 .site-main { min-height: 100vh; min-height: 100dvh; padding-left: env(safe-area-inset-left, 0px); padding-right: env(safe-area-inset-right, 0px); }
 .site-main--workspace { min-height: 0; height: calc(100vh - var(--site-header-h, var(--header-h)) - var(--site-notice-h, 0px)); height: calc(100dvh - var(--site-header-h, var(--header-h)) - var(--site-notice-h, 0px)); }
+/* 只有一件事要做的頁面（邀請）：頁首加內容剛好一個螢幕、不接頁尾，內容更長時才捲 */
+.site-main--one-screen { min-height: calc(100vh - var(--site-header-h, var(--header-h)) - var(--site-notice-h, 0px)); min-height: calc(100dvh - var(--site-header-h, var(--header-h)) - var(--site-notice-h, 0px)); }
 .header {
   padding-top: env(safe-area-inset-top, 0px);
   padding-left: env(safe-area-inset-left, 0px);

@@ -5,7 +5,7 @@
 import { Hono } from "hono";
 import { API_PROXY_PREFIX } from "../shared/api-proxy";
 import { ROOM_CODE_RE, roomApiProxyBase } from "../shared/room-proxy";
-import { getCard, isAdult, type CardRow } from "./cards";
+import { CARD_NUMBER, getCard, isAdult, type CardRow } from "./cards";
 import { cardAssetHeaders } from "./card-asset-credential";
 import { hostingKey } from "./hosting";
 import { assertRegionCard, requireMember, viewerAllowsNsfw, viewerCountryRegion } from "./members";
@@ -22,16 +22,43 @@ export const ROOM_SNAPSHOT_PREFIX = "room-snapshots/";
 export const ROOM_SNAPSHOT_MAX_BYTES = 16 * 1024 * 1024;
 /** 房間最長存活時間（D-20261225-11 規則 11：24 小時）。 */
 export const ROOM_VERSION_MAX_TTL_MS = 24 * 60 * 60 * 1000;
+/** 保留房預設保留天數與上限（1..90 天），設定鍵為 community_settings.roomSaveKeepDays。 */
+export const ROOM_SAVE_DEFAULT_KEEP_DAYS = 30;
+export const ROOM_SAVE_MAX_KEEP_DAYS = 90;
+export const ROOM_SAVE_KEEP_DAYS_SETTING_KEY = "roomSaveKeepDays";
+/** 主站 D1 快照到期緩衝：保留房從最後有人離開才算 30 天，主站從 /enter 起算，多留 25 小時避免早於房間到期。 */
+export const ROOM_SAVE_D1_BUFFER_MS = 25 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export async function readRoomSaveKeepDays(db: D1Database): Promise<number> {
+  const row = await db.prepare("SELECT value FROM community_settings WHERE key = ?").bind(ROOM_SAVE_KEEP_DAYS_SETTING_KEY).first<{ value: string }>();
+  if (!row) return ROOM_SAVE_DEFAULT_KEEP_DAYS;
+  try {
+    const parsed: unknown = JSON.parse(row.value);
+    if (typeof parsed === "number" && Number.isInteger(parsed) && parsed >= 1) {
+      return Math.min(ROOM_SAVE_MAX_KEEP_DAYS, parsed);
+    }
+  } catch { /* 沿用預設 */ }
+  return ROOM_SAVE_DEFAULT_KEEP_DAYS;
+}
 /** 版本代號長度上限（與 SDK 線約定：64 字內，只比對是否相同）。 */
 export const ROOM_VERSION_TOKEN_MAX = 64;
 
 const ROOM_ID_RE = /^[A-Za-z0-9_-]{8,64}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ZERO_UUID = "00000000-0000-0000-0000-000000000000";
 const SWEEP_EXPIRED_ROOMS_LIMIT = 100;
 const SWEEP_ORPHAN_SNAPSHOTS_LIMIT = 50;
 const OPENING_PATH_RE = /^\/open\/v1\/role\/author-asset\/opening(?:\?|$)/;
 const PRIVATE_DETAIL_KEYS = new Set([
-  "roleDetailDesc", "jailbreak", "customInstructions", "outputContract", "systemPrompt", "modelPrefer",
+  "roleDetailDesc", "roleDetailDescEn", "roleDetailDescJa", "roleDetailDescKo",
+  "jailbreak", "customInstructions", "outputContract", "roleOutputContract",
+  "systemPrompt", "modelPrefer", "model",
+  "talkExample", "cardMeta", "responseDefaults", "contexts", "tools", "main",
+  "takedownReason",
+]);
+const PRIVATE_WORLD_KEYS = new Set([
+  "description", "detail", "prompt", "lore", "entries", "worldbook", "systemPrompt",
 ]);
 /** 明確白名單：只留 Provider authorAssetView 的畫面與腳本欄位，絕不把房主個人資料或額外設定收進快照。 */
 const AUTHOR_ASSET_ALLOWLIST = new Set([
@@ -137,6 +164,16 @@ export interface RoomCardVersionRow {
   created_at: number;
   expires_at: number;
   ended_at: number | null;
+  keep_days?: number;
+  last_active_at?: number;
+}
+
+export type RoomCardAccessMode = "public" | "unlisted" | "author_only";
+const ACCESS_MODE_CODE: Record<RoomCardAccessMode, number> = { public: 0, unlisted: 1, author_only: 2 };
+export function roomAccessModeOf(row: Pick<RoomCardVersionRow, "is_unlisted">): RoomCardAccessMode {
+  if (row.is_unlisted === 2) return "author_only";
+  if (row.is_unlisted === 1) return "unlisted";
+  return "public";
 }
 
 export interface RoomCardSnapshotPayload {
@@ -146,12 +183,25 @@ export interface RoomCardSnapshotPayload {
   sourceRoleId: string;
   pinnedRoleId: string;
   isUnlisted: boolean;
+  accessMode?: RoomCardAccessMode;
+  workId?: string | null;
+  authorNumId?: number;
+  authorMemberId?: string;
+  cardRating?: string | null;
   roleDetail: Record<string, unknown>;
   authorAsset: Record<string, unknown>;
   openingHtml?: string;
   extensions: PinnedRoomExtension[];
   workshopOpenings: RoomWorkshopOpening[];
   workshopDlc: { items: RoomWorkshopDlcItem[]; canChange: false };
+}
+
+export interface RoomAiOpeningInfo {
+  hostPay: boolean;
+  roomSupported?: boolean;
+  workId: string | null;
+  versionId: string;
+  expectedRevisionHash: string | null;
 }
 
 export interface CapturedRoomCardVersion {
@@ -162,6 +212,7 @@ export interface CapturedRoomCardVersion {
   sourceRoleId: string;
   pinnedRoleId: string;
   isUnlisted: boolean;
+  accessMode: RoomCardAccessMode;
   versionToken: string;
   workshopHash: string;
   snapshotHash: string;
@@ -170,6 +221,9 @@ export interface CapturedRoomCardVersion {
   reused: boolean;
   pinnedExtensions: PinnedRoomExtension[];
   extensions: RoomExtensionSummary[];
+  /** 舊版計費端未提供 roomSupported 時，從請客或分攤宣告判斷是否開啟房間共同 AI。 */
+  hostPay: boolean;
+  roomSupported?: boolean;
 }
 
 export interface CaptureRoomCardInput {
@@ -179,8 +233,18 @@ export interface CaptureRoomCardInput {
   provider?: ProviderId;
   now?: number;
   ttlMs?: number;
+  /** 保留房天數（由主站依 room_save 開關注入，0 或未設代表一般 24h 房間）。 */
+  keepDays?: number;
   viewerAllowAdult: boolean;
   viewerCountryRegion?: string | null;
+  /** 呼叫者本站成員 ID（作者本人測試未過審／私密／草稿卡時用於驗證作者身分）。 */
+  viewerMemberId?: string;
+  /** 呼叫者供應商公開帳號編號（比對卡片 author_num_id）。 */
+  viewerExternalId?: number;
+  /** 呼叫者供應商代號。 */
+  viewerProvider?: ProviderId;
+  /** `next()` 從前一間開下一間時傳入前一間的模式，禁止公開／不公開房靜默降級成 author_only。 */
+  previousAccessMode?: RoomCardAccessMode;
   /**
    * 房主的已驗證登入憑證（例如 "Bearer <token>"）：主站直接用房主身分向 Provider 讀取
    * 當下套好擴充的畫面資產與啟用擴充清單，不收頁面自報的擴充清單，也不存入快照。
@@ -252,11 +316,27 @@ export function buildRoomVersionToken(
   return token;
 }
 
+function sanitizeWorldObject(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map((item) => sanitizeWorldObject(item));
+  if (!value || typeof value !== "object") return value;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+    if (PRIVATE_WORLD_KEYS.has(k)) continue;
+    out[k] = sanitizeWorldObject(v);
+  }
+  return out;
+}
+
 function sanitizeRoleDetail(raw: Record<string, unknown>): Record<string, unknown> {
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(raw)) {
     if (PRIVATE_DETAIL_KEYS.has(k)) continue;
-    out[k] = v;
+    if (k === "roomFunding" && v && typeof v === "object") {
+      // 可用的個人 AI 依登入者而定，只能在進房後向計費端查詢。
+      const funding = { ...v as Record<string, unknown> };
+      delete funding.personal;
+      out[k] = funding;
+    } else out[k] = k === "world" ? sanitizeWorldObject(v) : v;
   }
   return out;
 }
@@ -417,13 +497,13 @@ interface HostingWorkshopStateResponse {
 async function fetchHostingWorkshopState(
   env: Env,
   provider: ProviderId,
-  sourceRoleId: string,
+  roleId: string,
   workshopIds: string[],
 ): Promise<HostingWorkshopStateResponse | null> {
   if (!workshopIds.length || !hostingKey(env, provider)) return null;
   const base = openApiBaseOf(env, provider);
   const query = new URLSearchParams();
-  if (sourceRoleId) query.set("sourceRoleId", sourceRoleId);
+  if (roleId) query.set("roleId", roleId);
   query.set("workshopIds", workshopIds.join(","));
   const url = `${base}/open/v1/hosting/workshop/state?${query.toString()}`;
   const res = await fetch(url, {
@@ -539,15 +619,29 @@ async function resolvePinnedExtensionsMetadata(
   env: Env,
   provider: ProviderId,
   cardId: number,
-  sourceRoleId: string,
+  queryRoleId: string,
   activeItems: RawSelectionItem[],
 ): Promise<{ extensions: PinnedRoomExtension[]; workshopOpenings: RoomWorkshopOpening[] }> {
   if (!activeItems.length) return { extensions: [], workshopOpenings: [] };
   const ids = activeItems.map((i) => i.workshopId);
 
-  const hosting = await fetchHostingWorkshopState(env, provider, sourceRoleId, ids);
+  if (!queryRoleId && cardId > 0) {
+    const policyRow = await env.DB.prepare("SELECT allow_new FROM workshop_policies WHERE card_id = ? LIMIT 1")
+      .bind(cardId)
+      .first<{ allow_new: number }>();
+    if (policyRow && policyRow.allow_new === 0) {
+      throw new HttpError(410, "room_extension_safety_disabled", undefined, {
+        extensions: activeItems.map((i) => ({ id: i.workshopId, name: i.name, usable: false, reason: "extension_unavailable" })),
+        blockedExtensions: activeItems.map((i) => ({ id: i.workshopId, name: i.name, reason: "extension_unavailable" })),
+      });
+    }
+  }
+
+  // 公開房帶鎖定的過審版（pinnedRoleId），不公開房帶原稿（pinnedRoleId === sourceRoleId）；
+  // 作者私人測試房（queryRoleId === ""）不帶角色編號、改走 workshopIds 分支，allow_new 由上方 D1 workshop_policies 把關。
+  const hosting = await fetchHostingWorkshopState(env, provider, queryRoleId, ids);
   if (hosting) {
-    if (hosting.allowNew === false) {
+    if (queryRoleId && hosting.allowNew === false) {
       throw new HttpError(410, "room_extension_safety_disabled", undefined, {
         extensions: activeItems.map((i) => ({ id: i.workshopId, name: i.name, usable: false, reason: "extension_unavailable" })),
         blockedExtensions: activeItems.map((i) => ({ id: i.workshopId, name: i.name, reason: "extension_unavailable" })),
@@ -563,7 +657,7 @@ async function resolvePinnedExtensionsMetadata(
       const state = byId.get(item.workshopId);
       const releaseId = state?.publishedReleaseId || state?.publication?.releaseId || "";
       const name = state?.sealed?.name || item.name;
-      if (!state || state.moderationState !== "approved" || !releaseId) {
+      if (!state || state.moderationState !== "approved" || state.ownerState !== "visible" || !releaseId) {
         blocked.push({ id: item.workshopId, name, reason: "extension_unavailable" });
         continue;
       }
@@ -606,7 +700,7 @@ async function resolvePinnedExtensionsMetadata(
 
   const placeholders = ids.map((_, idx) => `?${idx + 1}`).join(",");
   const rows = await env.DB.prepare(
-    `SELECT id, name, kinds, rating, version_no, approved_release_id, content_hash, moderation_state
+    `SELECT id, name, kinds, rating, version_no, approved_release_id, content_hash, moderation_state, owner_state
      FROM workshops
      WHERE id IN (${placeholders})`,
   )
@@ -620,6 +714,7 @@ async function resolvePinnedExtensionsMetadata(
       approved_release_id: string | null;
       content_hash: string;
       moderation_state: string;
+      owner_state: string;
     }>();
   const byId = new Map(rows.results.map((r) => [r.id, r]));
 
@@ -627,7 +722,7 @@ async function resolvePinnedExtensionsMetadata(
   const blocked: Array<{ id: string; name: string; reason: RoomExtensionUnusableReason }> = [];
   for (const item of activeItems) {
     const row = byId.get(item.workshopId);
-    if (!row || row.moderation_state !== "approved" || !row.approved_release_id) {
+    if (!row || row.moderation_state !== "approved" || row.owner_state !== "visible" || !row.approved_release_id) {
       blocked.push({ id: item.workshopId, name: row?.name || item.name, reason: "extension_unavailable" });
       continue;
     }
@@ -656,9 +751,86 @@ async function resolvePinnedExtensionsMetadata(
   return { extensions, workshopOpenings: [] };
 }
 
+function syntheticDraftCard(
+  sourceRoleId: string,
+  provider: ProviderId,
+  authorNumId: number,
+  roleDetail: Record<string, unknown>,
+): CardRow {
+  const str = (v: unknown) => (typeof v === "string" ? v.trim() : "");
+  const fallbackName = str(roleDetail.roleName) || str(roleDetail.name);
+  const rawNames = roleDetail.names && typeof roleDetail.names === "object" && !Array.isArray(roleDetail.names)
+    ? roleDetail.names
+    : {
+      zh: fallbackName,
+      en: str(roleDetail.roleNameEn) || fallbackName,
+      ja: str(roleDetail.roleNameJa) || fallbackName,
+      ko: str(roleDetail.roleNameKo) || fallbackName,
+    };
+  const rawRating = typeof roleDetail.rating === "string" ? roleDetail.rating : null;
+  const tagsSrc = Array.isArray(roleDetail.roleTag)
+    ? roleDetail.roleTag
+    : (Array.isArray(roleDetail.tags) ? roleDetail.tags : []);
+  const rawTags = tagsSrc
+    .map((t) => (typeof t === "string" ? t : str((t as Record<string, unknown>)?.text) || str((t as Record<string, unknown>)?.tagName)))
+    .map((t) => t.trim())
+    .filter(Boolean);
+  const bg = str(roleDetail.roleBackground)
+    || str(roleDetail.roleAvatar)
+    || str(roleDetail.backgroundUrl)
+    || str(roleDetail.avatar)
+    || null;
+  return {
+    id: "0",
+    source_role_id: sourceRoleId,
+    zone: "general",
+    author_num_id: authorNumId,
+    author_name: "",
+    author_avatar: "",
+    names: JSON.stringify(rawNames),
+    summaries: "{}",
+    background_url: bg,
+    slug: null,
+    tags: JSON.stringify(rawTags),
+    talk_num: 0,
+    follow_num: 0,
+    talk_num_prev: 0,
+    hot_score: 0,
+    heat: 0,
+    registered_at: 0,
+    board_hidden: 0,
+    public_blocked: 0,
+    provider_public_blocked: 0,
+    last_synced_at: 0,
+    provider,
+    status: "private",
+    reviewed_hash: "",
+    featured_at: null,
+    rating: rawRating,
+    approved_version_id: null,
+    approved_hosted_role_id: null,
+    is_game: 0,
+    game_engine: null,
+    cover_sensitive: 0,
+    cover_nsfw_locked: 0,
+    quality_score: null,
+    quality_tier: null,
+  } as unknown as CardRow;
+}
+
+async function hasBlockedSourceModeration(db: D1Database, provider: string, sourceRoleId: string): Promise<boolean> {
+  const [mod, del, perm] = await db.batch([
+    db.prepare("SELECT public_blocked FROM moderation_state WHERE provider = ? AND source_role_id = ? LIMIT 1").bind(provider, sourceRoleId),
+    db.prepare("SELECT 1 AS hit FROM reviewer_card_deletions WHERE provider = ? AND source_role_id = ? AND state <> 'restored' LIMIT 1").bind(provider, sourceRoleId),
+    db.prepare("SELECT 1 AS hit FROM permanent_card_removals WHERE provider = ? AND source_role_id = ? AND removed = 1 LIMIT 1").bind(provider, sourceRoleId),
+  ]);
+  const modRow = (mod.results as Array<{ public_blocked?: number }>)[0];
+  return Boolean(modRow?.public_blocked) || del.results.length > 0 || perm.results.length > 0;
+}
+
 /**
  * 向 Provider 抓取這間房要鎖定的完整內容：
- * - role/detail：不帶房主 token（只取公開投影，不含任何個人設定）。
+ * - role/detail：公開／不公開卡不帶房主 token（只取公開投影）；作者本人私密／未過審測試房（author_only）帶房主 token 並核對作者身分。
  * - role/author-asset/serve（與 openingPageUrl）：帶房主 token，直接取得套好房主當下擴充組合的畫面與腳本（並做欄位白名單過濾）。
  * - workshop/selection ＋ workshop/dlc：帶房主 token，取得房主啟用擴充清單（絕不信頁面自報）與卡內 DLC 清單。
  * - hosting/workshop/state（或 D1 workshops）：以伺服器身分補上 releaseId、分級與未展開 {{user}} 的原始開場。
@@ -666,10 +838,15 @@ async function resolvePinnedExtensionsMetadata(
 async function fetchRoomCardBundle(
   env: Env,
   provider: ProviderId,
-  card: CardRow,
+  card: CardRow | null,
+  sourceRoleId: string,
   pinnedRoleId: string,
+  accessMode: RoomCardAccessMode,
+  workId: string | null,
   hostAuthorization?: string,
+  viewerExternalId?: number,
 ): Promise<{
+  card: CardRow;
   roleDetail: Record<string, unknown>;
   authorAsset: Record<string, unknown>;
   openingHtml?: string;
@@ -685,7 +862,7 @@ async function fetchRoomCardBundle(
 
   const [detailRes, assetRes, selectionRes, dlcRes] = await Promise.all([
     fetch(detailUrl, {
-      headers: serverUpstreamHeaders(env, detailUrl),
+      headers: serverUpstreamHeaders(env, detailUrl, accessMode === "author_only" ? { authorization: hostAuthorization } : {}),
       redirect: "manual",
       signal: AbortSignal.timeout(10_000),
     }),
@@ -706,8 +883,8 @@ async function fetchRoomCardBundle(
         headers: serverUpstreamHeaders(env, dlcUrl, { authorization: hostAuthorization }),
         redirect: "manual",
         signal: AbortSignal.timeout(10_000),
-      })
-      : Promise.resolve(null),
+      }).catch(() => null)
+      : Promise.resolve(undefined),
   ]);
 
   const cancelExtras = async () => {
@@ -721,7 +898,7 @@ async function fetchRoomCardBundle(
   if (detailRes.status === 404 || detailRes.status === 403) {
     await detailRes.body?.cancel().catch(() => {});
     await cancelExtras();
-    throw new HttpError(404, "card_version_unavailable");
+    throw new HttpError(404, accessMode === "author_only" ? "card_unavailable" : "card_version_unavailable");
   }
   if (!detailRes.ok) {
     await detailRes.body?.cancel().catch(() => {});
@@ -729,18 +906,43 @@ async function fetchRoomCardBundle(
     throw new HttpError(503, "room_snapshot_unavailable");
   }
 
+  let rawRoleDetail: Record<string, unknown>;
   let roleDetail: Record<string, unknown>;
   try {
     const parsed = JSON.parse(await readBoundedText(detailRes, ROOM_SNAPSHOT_MAX_BYTES)) as unknown;
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       throw new Error("invalid_role_detail");
     }
-    roleDetail = sanitizeRoleDetail(parsed as Record<string, unknown>);
+    rawRoleDetail = parsed as Record<string, unknown>;
+    roleDetail = sanitizeRoleDetail(rawRoleDetail);
   } catch (err) {
     await cancelExtras();
     if (err instanceof HttpError) throw err;
     throw new HttpError(503, "room_snapshot_unavailable");
   }
+
+  // 下架或已刪除卡片一律拒絕開房（含作者本人測試房，驗收 #3）
+  if (rawRoleDetail.takenDown === true || rawRoleDetail.isDeleted === true || Boolean(rawRoleDetail.deletedAt)) {
+    await cancelExtras();
+    throw new HttpError(404, "card_unavailable");
+  }
+
+  if (accessMode === "author_only") {
+    // 真實 Provider /open/v1/role/detail 傳 accountNumId；僅在缺席時退回 authorNumId
+    const detailAuthor = typeof rawRoleDetail.accountNumId === "number"
+      ? rawRoleDetail.accountNumId
+      : (typeof rawRoleDetail.authorNumId === "number" ? rawRoleDetail.authorNumId : null);
+    if (!card) {
+      if (detailAuthor === null || typeof viewerExternalId !== "number" || detailAuthor !== viewerExternalId) {
+        await cancelExtras();
+        throw new HttpError(404, "card_unavailable");
+      }
+    } else if (detailAuthor !== null && typeof viewerExternalId === "number" && detailAuthor !== viewerExternalId) {
+      await cancelExtras();
+      throw new HttpError(404, "card_unavailable");
+    }
+  }
+  const effectiveCard = card ?? syntheticDraftCard(sourceRoleId, provider, viewerExternalId!, rawRoleDetail);
 
   let authorAsset: Record<string, unknown>;
   if (assetRes.status === 404) {
@@ -768,9 +970,7 @@ async function fetchRoomCardBundle(
 
   let activeSelection: RawSelectionItem[] = [];
   if (selectionRes) {
-    if (selectionRes.status === 404) {
-      await selectionRes.body?.cancel().catch(() => {});
-    } else if (selectionRes.ok) {
+    if (selectionRes.ok) {
       try {
         activeSelection = extractActiveSelectionItems(JSON.parse(await readBoundedText(selectionRes, ROOM_SNAPSHOT_MAX_BYTES)));
       } catch (err) {
@@ -786,28 +986,46 @@ async function fetchRoomCardBundle(
   }
 
   let dlcItems: RoomWorkshopDlcItem[] = [];
-  if (dlcRes) {
+  if (dlcRes === null) {
+    await bumpOp(env.DB, "room_card_version", "dlc_list", "error");
+    throw new HttpError(503, "room_snapshot_unavailable");
+  } else if (dlcRes) {
     if (dlcRes.status === 404) {
       await dlcRes.body?.cancel().catch(() => {});
+      // Provider 關著 HARBOR_WORKSHOP_DLC_CONTROL 時 /workshop/dlc 固定回 404；照樣開房，
+      // 房主實際有開擴充時記一筆低基數計數（不含任何卡片／角色／房間編號）。
+      if (activeSelection.length > 0) {
+        await bumpOp(env.DB, "room_card_version", "dlc_list", "not_found");
+      }
     } else if (dlcRes.ok) {
       try {
         const parsed = JSON.parse(await readBoundedText(dlcRes, ROOM_SNAPSHOT_MAX_BYTES)) as { items?: unknown };
         dlcItems = sanitizeDlcItems(parsed?.items);
       } catch (err) {
+        await bumpOp(env.DB, "room_card_version", "dlc_list", "error");
         if (err instanceof HttpError) throw err;
         throw new HttpError(503, "room_snapshot_unavailable");
       }
     } else {
       await dlcRes.body?.cancel().catch(() => {});
+      await bumpOp(env.DB, "room_card_version", "dlc_list", "error");
       throw new HttpError(503, "room_snapshot_unavailable");
     }
+  }
+
+  // 沒有納管 work_id 的卡片（純草稿與未納管舊卡）不得附掛擴充（複審 #5 與驗收 #10）
+  if (!workId && activeSelection.length > 0) {
+    throw new HttpError(410, "room_extension_safety_disabled", undefined, {
+      extensions: activeSelection.map((i) => ({ id: i.workshopId, name: i.name, usable: false, reason: "extension_unavailable" as const })),
+      blockedExtensions: activeSelection.map((i) => ({ id: i.workshopId, name: i.name, reason: "extension_unavailable" as const })),
+    });
   }
 
   const { extensions, workshopOpenings } = await resolvePinnedExtensionsMetadata(
     env,
     provider,
-    Number(card.id),
-    card.source_role_id,
+    Number(effectiveCard.id),
+    accessMode === "author_only" ? "" : pinnedRoleId,
     activeSelection,
   );
   // 房間內 canChange:false，僅保留房主實際啟用並已通過分級與安全檢查的 DLC，避免把未啟用成人 DLC 中繼資料洩漏給無權限成員。
@@ -835,6 +1053,7 @@ async function fetchRoomCardBundle(
   }
 
   return {
+    card: effectiveCard,
     roleDetail,
     authorAsset,
     ...(openingHtml !== undefined ? { openingHtml } : {}),
@@ -845,7 +1064,18 @@ async function fetchRoomCardBundle(
 }
 
 /**
- * 查一張卡現在適不適合「開新房」，並決定要鎖定的 pinnedRoleId 與是否為 unlisted。
+ * 統一判斷 Provider work-access/batch 回傳的單筆結果是否已被停權、要求重審、下架或刪除。
+ * sourceLive 在計費伺服器尚未上線新欄時可能為 undefined，未回傳時不擋（上線順序：計費伺服器先）。
+ */
+function isWorkBlocked(current: { restriction?: string; requiresReview?: boolean; sourceLive?: boolean }): boolean {
+  return current.restriction === "suspended" || current.requiresReview === true || current.sourceLive === false;
+}
+
+/**
+ * 查一張卡現在適不適合「開新房」，並決定要鎖定的 pinnedRoleId、accessMode 與 workId：
+ * - 停權、下架、審核員設私人（requiresReview）、封鎖、隱藏：一律拒絕（含作者本人）。
+ * - 公開與不公開有連結的卡：照單人可見規則放行。
+ * - 未過審、私密、草稿卡：只放行作者本人開房（author_only），非作者回一般「打不開」（不透露存在或狀態）。
  */
 async function resolveCardForNewRoom(
   env: Env,
@@ -853,9 +1083,48 @@ async function resolveCardForNewRoom(
   provider: ProviderId,
   viewerAllowAdult: boolean,
   viewerCountryRegion: string | null | undefined,
-): Promise<{ card: CardRow; pinnedRoleId: string; isUnlisted: boolean }> {
+  viewerExternalId: number | undefined,
+  viewerProvider: ProviderId | undefined,
+  hostAuthorization: string | undefined,
+): Promise<{
+  card: CardRow | null;
+  sourceRoleId: string;
+  pinnedRoleId: string;
+  accessMode: RoomCardAccessMode;
+  isUnlisted: boolean;
+  workId: string | null;
+}> {
   const card = await getCard(env.DB, cardRef, provider);
-  if (!card || card.public_blocked || card.provider_public_blocked) {
+  const canCheckAuthor = Boolean(hostAuthorization)
+    && typeof viewerExternalId === "number"
+    && viewerExternalId > 0
+    && (!viewerProvider || viewerProvider === provider);
+
+  if (!card) {
+    // 站內數字卡號或非 UUID 查不到直接擋，不打 D1 與 Provider；只有合法 UUID 草稿且帶作者憑證才往下驗
+    if (CARD_NUMBER.test(cardRef) || !UUID_RE.test(cardRef) || !canCheckAuthor) {
+      throw new HttpError(404, "card_unavailable");
+    }
+    if (await hasBlockedSourceModeration(env.DB, provider, cardRef)) {
+      throw new HttpError(404, "card_unavailable");
+    }
+    if (hostingKey(env, DEFAULT_PROVIDER)) {
+      const [current] = await readCurrentWorkPolicies(env, [{ sourceRoleId: cardRef, workId: ZERO_UUID, targetRoleId: cardRef }]);
+      if (isWorkBlocked(current)) {
+        throw new HttpError(404, "card_unavailable");
+      }
+    }
+    return {
+      card: null,
+      sourceRoleId: cardRef,
+      pinnedRoleId: cardRef,
+      accessMode: "author_only",
+      isUnlisted: false,
+      workId: null,
+    };
+  }
+
+  if (card.public_blocked || card.provider_public_blocked) {
     throw new HttpError(404, "card_unavailable");
   }
   const hidden = await testCardIdsForRows(env.DB, [card], undefined, env.proofShadowDb);
@@ -863,51 +1132,111 @@ async function resolveCardForNewRoom(
     throw new HttpError(404, "card_unavailable");
   }
 
+  const isAuthor = canCheckAuthor && card.author_num_id === viewerExternalId;
   const policies = await localWorkPolicies(env, [card]);
   const local = policies.get(card.source_role_id);
 
   let pinnedRoleId: string;
-  let isUnlisted: boolean;
+  let accessMode: RoomCardAccessMode;
+  let workId: string | null = local?.work_id ?? null;
 
   if (local) {
-    if (local.restriction === "suspended") throw new HttpError(404, "card_unavailable");
-    if (local.access === "private") throw new HttpError(403, "card_private_unavailable");
+    if (local.restriction === "suspended" || Boolean(local.requires_review)) {
+      throw new HttpError(404, "card_unavailable");
+    }
     if (local.sync_state !== "complete" || local.moderation_revision !== local.confirmed_moderation_revision) {
       throw new HttpError(503, "visibility_sync_pending");
     }
-    const targetRoleId = local.access === "unlisted" ? card.source_role_id : (card.approved_hosted_role_id ?? card.source_role_id);
+    const wasApprovedPublic = card.status === "approved" && Boolean(card.approved_hosted_role_id);
+    const targetRoleId = local.access === "public" && wasApprovedPublic
+      ? card.approved_hosted_role_id!
+      : card.source_role_id;
     const [current] = await readCurrentWorkPolicies(env, [{ sourceRoleId: card.source_role_id, workId: local.work_id, targetRoleId }]);
     if (!current.managed || current.epoch < local.epoch) throw new HttpError(503, "visibility_provider_unavailable");
-    if (current.restriction === "suspended") throw new HttpError(404, "card_unavailable");
-    if (current.access === "private") throw new HttpError(403, "card_private_unavailable");
-    if (current.access !== local.access || current.shareRoleId !== targetRoleId || !current.targetReadable) {
+    if (isWorkBlocked(current)) {
       throw new HttpError(404, "card_unavailable");
     }
-    isUnlisted = current.access === "unlisted";
-    pinnedRoleId = current.shareRoleId;
+    if (local.access === "private" || current.access === "private") {
+      if (isAuthor) {
+        accessMode = "author_only";
+        pinnedRoleId = card.source_role_id;
+      } else if (wasApprovedPublic) {
+        throw new HttpError(403, "card_private_unavailable");
+      } else {
+        throw new HttpError(404, "card_unavailable");
+      }
+    } else if (current.access === local.access && current.shareRoleId === targetRoleId && current.targetReadable) {
+      accessMode = current.access === "unlisted" ? "unlisted" : "public";
+      pinnedRoleId = current.shareRoleId;
+    } else {
+      // 公開或不公開卡 targetReadable=false 代表下架／撤回／不可讀，不可降級成 author_only 放行
+      throw new HttpError(404, "card_unavailable");
+    }
   } else if (card.status === "unlisted") {
     if (hostingKey(env, DEFAULT_PROVIDER)) {
       const [current] = await readCurrentWorkPolicies(env, [{ sourceRoleId: card.source_role_id, workId: ZERO_UUID, targetRoleId: card.source_role_id }]);
-      if (current.restriction === "suspended") throw new HttpError(404, "card_unavailable");
-      if (current.managed && current.access === "private") throw new HttpError(403, "card_private_unavailable");
-      if (!current.targetReadable) throw new HttpError(404, "card_unavailable");
+      if (isWorkBlocked(current)) throw new HttpError(404, "card_unavailable");
+      if (current.managed && current.access === "private") {
+        if (isAuthor) {
+          accessMode = "author_only";
+          pinnedRoleId = card.source_role_id;
+        } else {
+          throw new HttpError(404, "card_unavailable");
+        }
+      } else if (!current.targetReadable) {
+        throw new HttpError(404, "card_unavailable");
+      } else {
+        accessMode = "unlisted";
+        pinnedRoleId = card.source_role_id;
+      }
+    } else {
+      accessMode = "unlisted";
+      pinnedRoleId = card.source_role_id;
     }
-    isUnlisted = true;
-    pinnedRoleId = card.source_role_id;
   } else if (card.status === "approved") {
     const targetRoleId = card.approved_hosted_role_id ?? card.source_role_id;
     if (hostingKey(env, DEFAULT_PROVIDER)) {
       const [current] = await readCurrentWorkPolicies(env, [{ sourceRoleId: card.source_role_id, workId: ZERO_UUID, targetRoleId }]);
-      if (current.restriction === "suspended") throw new HttpError(404, "card_unavailable");
-      if (current.managed && current.access === "private") throw new HttpError(403, "card_private_unavailable");
-      if (!current.targetReadable) throw new HttpError(404, "card_unavailable");
+      if (isWorkBlocked(current)) throw new HttpError(404, "card_unavailable");
+      if (current.managed && current.access === "private") {
+        if (isAuthor) {
+          accessMode = "author_only";
+          pinnedRoleId = card.source_role_id;
+        } else {
+          throw new HttpError(403, "card_private_unavailable");
+        }
+      } else if (!current.targetReadable) {
+        throw new HttpError(404, "card_unavailable");
+      } else {
+        accessMode = "public";
+        pinnedRoleId = targetRoleId;
+      }
+    } else {
+      accessMode = "public";
+      pinnedRoleId = targetRoleId;
     }
-    isUnlisted = false;
-    pinnedRoleId = targetRoleId;
+    if (accessMode === "public" && !workId && pinnedRoleId !== card.source_role_id) {
+      const hv = await env.DB.prepare(
+        "SELECT work_id FROM hosting_versions WHERE card_id = ? AND provider = ? AND hosted_revision_id = ? ORDER BY created_at DESC LIMIT 1",
+      ).bind(Number(card.id), provider, pinnedRoleId).first<{ work_id: string }>();
+      if (hv?.work_id) workId = hv.work_id;
+    }
   } else {
-    throw new HttpError(404, "card_unavailable");
+    // pending / rejected / needs_review / unshared / private / draft：只放行作者本人開房，非作者先擋且不打上游（不透露卡片存在或狀態）
+    if (!isAuthor) {
+      throw new HttpError(404, "card_unavailable");
+    }
+    if (hostingKey(env, DEFAULT_PROVIDER)) {
+      const [current] = await readCurrentWorkPolicies(env, [{ sourceRoleId: card.source_role_id, workId: ZERO_UUID, targetRoleId: card.source_role_id }]);
+      if (isWorkBlocked(current)) {
+        throw new HttpError(404, "card_unavailable");
+      }
+    }
+    accessMode = "author_only";
+    pinnedRoleId = card.source_role_id;
   }
 
+  const isUnlisted = accessMode === "unlisted";
   if ((card.rating === "R" || isUnlisted) && viewerCountryRegion === "CN") {
     throw new HttpError(403, "region_unavailable");
   }
@@ -915,7 +1244,7 @@ async function resolveCardForNewRoom(
     throw new HttpError(403, "adult_content");
   }
 
-  return { card, pinnedRoleId, isUnlisted };
+  return { card, sourceRoleId: card.source_role_id, pinnedRoleId, accessMode, isUnlisted, workId };
 }
 
 /**
@@ -928,34 +1257,58 @@ async function resolveCardForNewRoom(
 export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInput): Promise<CapturedRoomCardVersion> {
   const provider = input.provider ?? DEFAULT_PROVIDER;
   const now = input.now ?? Date.now();
-  const ttlMs = Math.min(Math.max(input.ttlMs ?? ROOM_VERSION_MAX_TTL_MS, 60_000), ROOM_VERSION_MAX_TTL_MS);
+  const keepDays = typeof input.keepDays === "number" && Number.isSafeInteger(input.keepDays) && input.keepDays >= 1
+    ? Math.min(ROOM_SAVE_MAX_KEEP_DAYS, input.keepDays)
+    : 0;
+  const ttlMs = keepDays > 0
+    ? keepDays * DAY_MS + ROOM_SAVE_D1_BUFFER_MS
+    : Math.min(Math.max(input.ttlMs ?? ROOM_VERSION_MAX_TTL_MS, 60_000), ROOM_VERSION_MAX_TTL_MS);
   if (!ROOM_ID_RE.test(input.roomId)) throw new HttpError(400, "invalid_room_id");
   if (!env.ROOM_SNAPSHOTS) {
     await bumpOp(env.DB, "room_card_version", "capture", "unavailable");
     throw new HttpError(503, "room_snapshot_unavailable");
   }
 
-  const { card, pinnedRoleId, isUnlisted } = await resolveCardForNewRoom(
+  const { card: resolvedCard, sourceRoleId, pinnedRoleId, accessMode, isUnlisted, workId } = await resolveCardForNewRoom(
     env,
     input.cardRef,
     provider,
     input.viewerAllowAdult,
     input.viewerCountryRegion,
+    input.viewerExternalId,
+    input.viewerProvider,
+    input.hostAuthorization,
   );
+  // 公開／不公開房按「再來一局」時若卡片已被作者改私人，不得靜默降級成 author_only（否則房內朋友拿到無效房碼）
+  if (input.previousAccessMode && input.previousAccessMode !== "author_only" && accessMode === "author_only") {
+    await bumpOp(env.DB, "room_card_version", "capture", "denied");
+    throw new HttpError(403, "card_private_unavailable");
+  }
+  const pinnedIsNonPublic = accessMode !== "public";
 
   // 公開卡在還沒抓快照前就能先攔下過時的 roleId（或非 snap: 格式的 expectedVersion）
   if (input.expectedRoleId !== undefined && input.expectedRoleId !== pinnedRoleId) {
     await bumpOp(env.DB, "room_card_version", "capture", "denied");
     throw new HttpError(409, "VERSION_MISMATCH", undefined, { version: pinnedRoleId, roleId: pinnedRoleId });
   }
-  if (!isUnlisted && input.expectedVersion !== undefined && !input.expectedVersion.startsWith("snap:") && input.expectedVersion !== pinnedRoleId) {
+  if (!pinnedIsNonPublic && input.expectedVersion !== undefined && !input.expectedVersion.startsWith("snap:") && input.expectedVersion !== pinnedRoleId) {
     await bumpOp(env.DB, "room_card_version", "capture", "denied");
     throw new HttpError(409, "VERSION_MISMATCH", undefined, { version: pinnedRoleId, roleId: pinnedRoleId });
   }
 
   let bundle: Awaited<ReturnType<typeof fetchRoomCardBundle>>;
   try {
-    bundle = await fetchRoomCardBundle(env, provider, card, pinnedRoleId, input.hostAuthorization);
+    bundle = await fetchRoomCardBundle(
+      env,
+      provider,
+      resolvedCard,
+      sourceRoleId,
+      pinnedRoleId,
+      accessMode,
+      workId,
+      input.hostAuthorization,
+      input.viewerExternalId,
+    );
   } catch (err) {
     if (err instanceof HttpError && err.status === 413) {
       await bumpOp(env.DB, "room_card_version", "capture", "too_large");
@@ -965,6 +1318,21 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
       await bumpOp(env.DB, "room_card_version", "capture", "error");
     }
     throw err;
+  }
+  const card = bundle.card;
+  if (!resolvedCard) {
+    if (card.rating === "R" && input.viewerCountryRegion === "CN") {
+      throw new HttpError(403, "region_unavailable");
+    }
+    if (isAdult(card) && !input.viewerAllowAdult) {
+      throw new HttpError(403, "adult_content");
+    }
+  }
+
+  // 非作者測試房須在卡片清冊明確宣告支援房間（roomFunding.modes 非空，或只宣告 personal）；單人舊卡一律拒開房
+  if (accessMode !== "author_only" && !declaresRoomSupport(bundle.roleDetail)) {
+    await bumpOp(env.DB, "room_card_version", "capture", "denied");
+    throw new HttpError(403, "room_card_not_supported");
   }
 
   // 房主開房時也核對自己對這些擴充的分級與地區資格（避免繞過成人或地區限制）
@@ -987,9 +1355,14 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
     schema: 2,
     cardId: Number(card.id),
     provider,
-    sourceRoleId: card.source_role_id,
+    sourceRoleId,
     pinnedRoleId,
     isUnlisted,
+    accessMode,
+    workId,
+    authorNumId: card.author_num_id,
+    ...(accessMode === "author_only" && input.viewerMemberId ? { authorMemberId: input.viewerMemberId } : {}),
+    cardRating: card.rating,
     roleDetail: bundle.roleDetail,
     authorAsset: bundle.authorAsset,
     ...(bundle.openingHtml !== undefined ? { openingHtml: bundle.openingHtml } : {}),
@@ -1005,7 +1378,7 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
   }
 
   const snapshotHash = await sha256Hex(bytes);
-  const versionToken = buildRoomVersionToken(pinnedRoleId, isUnlisted, bundle.extensions.length > 0, snapshotHash);
+  const versionToken = buildRoomVersionToken(pinnedRoleId, pinnedIsNonPublic, bundle.extensions.length > 0, snapshotHash);
 
   if (input.expectedWorkshopHash !== undefined && input.expectedWorkshopHash !== workshopHash) {
     await bumpOp(env.DB, "room_card_version", "capture", "denied");
@@ -1020,7 +1393,7 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
     }
   }
   const currentAssetVersion = typeof bundle.authorAsset.version === "number" ? bundle.authorAsset.version : undefined;
-  if (isUnlisted && input.expectedAssetVersion !== undefined && currentAssetVersion !== undefined && input.expectedAssetVersion !== currentAssetVersion) {
+  if (pinnedIsNonPublic && input.expectedAssetVersion !== undefined && currentAssetVersion !== undefined && input.expectedAssetVersion !== currentAssetVersion) {
     await bumpOp(env.DB, "room_card_version", "capture", "denied");
     throw new HttpError(409, "VERSION_MISMATCH", undefined, { version: versionToken, roleId: pinnedRoleId, workshopHash });
   }
@@ -1043,20 +1416,21 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
       ).bind(snapshotHash, newR2Key, bytes.byteLength, now),
       env.DB.prepare(
         `INSERT INTO room_card_versions
-         (room_id, card_id, provider, source_role_id, pinned_role_id, is_unlisted, version_token, snapshot_hash, extensions_json, created_at, expires_at, ended_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL)`,
+         (room_id, card_id, provider, source_role_id, pinned_role_id, is_unlisted, version_token, snapshot_hash, extensions_json, created_at, expires_at, ended_at, keep_days, last_active_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, NULL, ?12, ?10)`,
       ).bind(
         input.roomId,
         Number(card.id),
         provider,
-        card.source_role_id,
+        sourceRoleId,
         pinnedRoleId,
-        isUnlisted ? 1 : 0,
+        ACCESS_MODE_CODE[accessMode],
         versionToken,
         snapshotHash,
         extensionsJson,
         now,
         expiresAt,
+        keepDays,
       ),
       env.DB.prepare("SELECT r2_key FROM room_card_snapshots WHERE snapshot_hash = ?").bind(snapshotHash),
     ]);
@@ -1090,32 +1464,62 @@ export async function captureRoomCardVersion(env: Env, input: CaptureRoomCardInp
     roomId: input.roomId,
     cardId: Number(card.id),
     provider,
-    sourceRoleId: card.source_role_id,
+    sourceRoleId,
     pinnedRoleId,
     isUnlisted,
+    accessMode,
     versionToken,
     workshopHash,
     snapshotHash,
     byteSize: bytes.byteLength,
     expiresAt,
     reused,
+    ...roomAiDeclaration(bundle.roleDetail),
     pinnedExtensions: bundle.extensions,
     extensions: bundle.extensions.map((ext) => ({ id: ext.workshopId, name: ext.name })),
   };
 }
 
 /**
- * 依 batch1-host.md「那一版後來不能用了」表重查這間房鎖定的卡片目前能不能用：
+ * 依 batch1-host.md「那一版後來不能用了」與 room-card-access.md 複審六點重查這間房鎖定的卡片目前能不能用：
  * - 作者發新版：照常（舊封存版仍可讀）
- * - 停權、下架、刪除、或這一版核准被撤回：拒絕（即使 R2 有快照也不給）
+ * - 停權、下架、刪除、審核員設私人（requiresReview）、或這一版核准被撤回：立刻 410（即使 R2 有快照也不給）
  * - 只是不在列表上出現（delisted／board_hidden／unlisted）：照常
- * - 作者改成私人：已在房裡的成員（member_read）照常到結束；沒加入過的新人（join_new）拒絕
+ * - 作者自行改成私人（!requiresReview）或不公開卡局中過審上架（unlisted → public）：已在房裡的成員（member_read）照常到結束；沒加入過的新人（join_new）拒絕
+ * - 作者測試房（author_only）：只要未被停權／下架／審核設私密／刪除，允許作者繼續玩完（非作者由呼叫端作者身分檢查先以 404 擋下）
  */
 export async function evaluateRoomCardPolicy(
   env: Env,
-  room: Pick<RoomCardVersionRow, "card_id" | "provider" | "source_role_id" | "pinned_role_id" | "is_unlisted">,
+  room: Pick<RoomCardVersionRow, "card_id" | "provider" | "source_role_id" | "pinned_role_id" | "is_unlisted"> & Partial<Pick<RoomCardVersionRow, "snapshot_hash">>,
   mode: RoomCardPolicyMode,
 ): Promise<RoomCardPolicyDecision> {
+  const accessMode = roomAccessModeOf(room);
+
+  // 純上游草稿（尚未寫進 D1 cards，card_id = 0）
+  if (room.card_id === 0 && accessMode === "author_only") {
+    if (await hasBlockedSourceModeration(env.DB, room.provider, room.source_role_id)) {
+      return { allowed: false, status: 410, reason: "card_version_unavailable" };
+    }
+    if (hostingKey(env, DEFAULT_PROVIDER)) {
+      const [current] = await readCurrentWorkPolicies(env, [{
+        sourceRoleId: room.source_role_id,
+        workId: ZERO_UUID,
+        targetRoleId: room.pinned_role_id,
+      }]);
+      if (isWorkBlocked(current)) {
+        return { allowed: false, status: 410, reason: "card_version_unavailable" };
+      }
+    }
+    const snap = room.snapshot_hash ? await readRoomSnapshot(env, room.snapshot_hash).catch(() => null) : null;
+    const card = syntheticDraftCard(
+      room.source_role_id,
+      room.provider as ProviderId,
+      snap?.authorNumId ?? 0,
+      snap?.roleDetail ?? {},
+    );
+    return { allowed: true, card, access: "private", canStartNext: false };
+  }
+
   const card = await env.DB.prepare("SELECT * FROM cards WHERE id = ? AND provider = ?")
     .bind(room.card_id, room.provider)
     .first<CardRow>();
@@ -1127,7 +1531,7 @@ export async function evaluateRoomCardPolicy(
     return { allowed: false, status: 410, reason: "card_version_unavailable" };
   }
 
-  if (!room.is_unlisted && room.pinned_role_id !== room.source_role_id) {
+  if (accessMode === "public" && room.pinned_role_id !== room.source_role_id) {
     const rev = await env.DB.prepare(
       "SELECT state FROM hosting_versions WHERE card_id = ? AND provider = ? AND hosted_revision_id = ? ORDER BY created_at DESC LIMIT 1",
     )
@@ -1142,7 +1546,7 @@ export async function evaluateRoomCardPolicy(
   const local = policies.get(card.source_role_id);
 
   if (local) {
-    if (local.restriction === "suspended") {
+    if (local.restriction === "suspended" || Boolean(local.requires_review)) {
       return { allowed: false, status: 410, reason: "card_version_unavailable" };
     }
     if (local.sync_state !== "complete" || local.moderation_revision !== local.confirmed_moderation_revision) {
@@ -1156,14 +1560,23 @@ export async function evaluateRoomCardPolicy(
     if (!current.managed || current.epoch < local.epoch) {
       throw new HttpError(503, "visibility_provider_unavailable");
     }
-    if (current.restriction === "suspended") {
+    if (isWorkBlocked(current)) {
       return { allowed: false, status: 410, reason: "card_version_unavailable" };
+    }
+    if (accessMode === "author_only") {
+      return { allowed: true, card, access: "private", canStartNext: false };
     }
     if (current.access === "private") {
       if (mode === "join_new") {
         return { allowed: false, status: 403, reason: "card_private_unavailable" };
       }
       return { allowed: true, card, access: "private", canStartNext: false };
+    }
+    if (accessMode === "unlisted" && current.access === "public") {
+      if (mode === "join_new") {
+        return { allowed: false, status: 403, reason: "card_private_unavailable" };
+      }
+      return { allowed: true, card, access: "public", canStartNext: false };
     }
     if (!current.targetReadable) {
       return { allowed: false, status: 410, reason: "card_version_unavailable" };
@@ -1177,8 +1590,11 @@ export async function evaluateRoomCardPolicy(
       workId: ZERO_UUID,
       targetRoleId: room.pinned_role_id,
     }]);
-    if (current.restriction === "suspended") {
+    if (isWorkBlocked(current)) {
       return { allowed: false, status: 410, reason: "card_version_unavailable" };
+    }
+    if (accessMode === "author_only") {
+      return { allowed: true, card, access: "private", canStartNext: false };
     }
     if (current.managed && current.access === "private") {
       if (mode === "join_new") {
@@ -1186,20 +1602,33 @@ export async function evaluateRoomCardPolicy(
       }
       return { allowed: true, card, access: "private", canStartNext: false };
     }
+    if (accessMode === "unlisted" && current.managed && current.access === "public") {
+      if (mode === "join_new") {
+        return { allowed: false, status: 403, reason: "card_private_unavailable" };
+      }
+      return { allowed: true, card, access: "public", canStartNext: false };
+    }
     if (!current.targetReadable) {
       return { allowed: false, status: 410, reason: "card_version_unavailable" };
     }
-    return { allowed: true, card, access: room.is_unlisted ? "unlisted" : "public", canStartNext: true };
+    return { allowed: true, card, access: accessMode === "unlisted" ? "unlisted" : "public", canStartNext: true };
   }
 
+  if (accessMode === "author_only") {
+    return { allowed: true, card, access: "private", canStartNext: false };
+  }
   if (card.status === "private" || card.status === "unshared") {
     if (mode === "join_new") return { allowed: false, status: 403, reason: "card_private_unavailable" };
     return { allowed: true, card, access: "private", canStartNext: false };
   }
+  if (accessMode === "unlisted" && card.status === "approved") {
+    if (mode === "join_new") return { allowed: false, status: 403, reason: "card_private_unavailable" };
+    return { allowed: true, card, access: "public", canStartNext: false };
+  }
   if (card.status !== "approved" && card.status !== "unlisted") {
     return { allowed: false, status: 410, reason: "card_version_unavailable" };
   }
-  return { allowed: true, card, access: room.is_unlisted || card.status === "unlisted" ? "unlisted" : "public", canStartNext: true };
+  return { allowed: true, card, access: accessMode === "unlisted" || card.status === "unlisted" ? "unlisted" : "public", canStartNext: true };
 }
 
 function checkViewerExtensionRatings(
@@ -1251,7 +1680,7 @@ function checkViewerExtensionRatings(
  */
 export async function evaluateRoomExtensionsPolicy(
   env: Env,
-  room: Pick<RoomCardVersionRow, "card_id" | "provider" | "source_role_id" | "extensions_json">,
+  room: Pick<RoomCardVersionRow, "card_id" | "provider" | "source_role_id" | "pinned_role_id" | "is_unlisted" | "extensions_json">,
   viewer: { allowAdult: boolean; countryRegion?: string | null },
   opts: { pinnedOverride?: PinnedRoomExtension[]; cardAccess?: "public" | "unlisted" | "private" } = {},
 ): Promise<RoomExtensionsPolicyDecision> {
@@ -1272,7 +1701,7 @@ export async function evaluateRoomExtensionsPolicy(
 
   const placeholders = ids.map((_, idx) => `?${idx + 1}`).join(",");
   const dbRows = await env.DB.prepare(
-    `SELECT id, name, rating, moderation_state, approved_release_id
+    `SELECT id, name, rating, moderation_state, owner_state, approved_release_id
      FROM workshops
      WHERE id IN (${placeholders})`,
   )
@@ -1282,6 +1711,7 @@ export async function evaluateRoomExtensionsPolicy(
       name: string;
       rating: string | null;
       moderation_state: string;
+      owner_state: string;
       approved_release_id: string | null;
     }>();
   const dbById = new Map(dbRows.results.map((r) => [r.id, r]));
@@ -1291,31 +1721,36 @@ export async function evaluateRoomExtensionsPolicy(
     if (row) {
       if (row.rating) ext.rating = row.rating;
       if (row.name) ext.name = row.name;
-      if (row.moderation_state !== "approved" || !row.approved_release_id) {
+      if (row.moderation_state !== "approved" || row.owner_state !== "visible" || !row.approved_release_id) {
         safetyBlockedIds.add(ext.workshopId);
       }
     }
   }
 
   // 2) Provider 即時安全狀態（有配置 hostingKey 時一定重驗）。
-  // 卡片已改私人時（既有成員仍可繼續玩），不帶 sourceRoleId 改走 workshopIds 分支，避免 Provider 匿名檢查卡存取權回 404；
-  // 該分支不查卡政策（allowNew 預設 false），改由上面的 D1 workshop_policies 把關。
-  const privateCard = opts.cardAccess === "private";
+  // 只有「公開房鎖定核准版且卡片目前仍公開」或「不公開房鎖定原稿且卡片目前仍不公開」時，
+  // 匿名帶 roleId 問 Provider 才會放行；卡片已改私人、作者測試房、或不公開房局中過審轉公開時，
+  // 原稿對匿名已不可讀，一律改走 workshopIds 分支（該分支 allowNew 預設 false，改由上方 D1 workshop_policies 把關）。
+  const accessMode = roomAccessModeOf(room);
+  const canQueryByPinnedRole =
+    (accessMode === "public" && opts.cardAccess !== "private")
+    || (accessMode === "unlisted" && opts.cardAccess === "unlisted");
+  const queryRoleId = canQueryByPinnedRole ? room.pinned_role_id : "";
   const hosting = await fetchHostingWorkshopState(
     env,
     room.provider as ProviderId,
-    privateCard ? "" : room.source_role_id,
+    queryRoleId,
     ids,
   );
   if (hosting) {
-    if (!privateCard && hosting.allowNew === false) {
+    if (queryRoleId && hosting.allowNew === false) {
       for (const id of ids) safetyBlockedIds.add(id);
     }
     const liveById = new Map((hosting.items ?? []).map((item) => [item.workshopId, item]));
     for (const ext of effective) {
       const live = liveById.get(ext.workshopId);
       const liveReleaseId = live?.publishedReleaseId || live?.publication?.releaseId || "";
-      if (!live || live.moderationState !== "approved" || !liveReleaseId) {
+      if (!live || live.moderationState !== "approved" || live.ownerState !== "visible" || !liveReleaseId) {
         safetyBlockedIds.add(ext.workshopId);
         continue;
       }
@@ -1334,14 +1769,47 @@ export async function evaluateRoomExtensionsPolicy(
 
 /** 卡片或擴充被撤回後，已經在房裡的人還有一小段時間能載入與存檔；沒進過房的人立刻擋。 */
 const closingForMember = async (env: Env, roomId: string, status: number) => status === 410 && await roomMembershipGateway.withdraw!(env, roomId);
-/** 倒數期間仍照每個人的分級與地區擋。卡片可能已經刪了查不到，那就照開房時記下的看。 */
-function closingViewerDenied(room: RoomCardVersionRow, card: CardRow | null, viewer: { allowAdult: boolean; countryRegion?: string | null }): "region_unavailable" | "adult_content" | null {
+/** 倒數期間仍照每個人的分級與地區擋。卡片可能已經刪了查不到，那就照開房時記下的 cardRating 與擴充分級看。 */
+function closingViewerDenied(
+  room: RoomCardVersionRow,
+  card: CardRow | null,
+  viewer: { allowAdult: boolean; countryRegion?: string | null },
+  snapshotCardRating?: string | null,
+): "region_unavailable" | "adult_content" | null {
+  const isUnlisted = roomAccessModeOf(room) === "unlisted";
   const ratings = parsePinnedExtensions(room.extensions_json).map((ext) => ext.rating);
-  if (viewer.countryRegion === "CN" && (room.is_unlisted || card?.rating === "R" || ratings.includes("R"))) return "region_unavailable";
-  if (!viewer.allowAdult && (room.is_unlisted || (card && isAdult(card)) || ratings.includes("R"))) return "adult_content";
+  const effectiveRating = card?.rating ?? snapshotCardRating ?? null;
+  if (viewer.countryRegion === "CN" && (isUnlisted || effectiveRating === "R" || ratings.includes("R"))) return "region_unavailable";
+  if (!viewer.allowAdult && (isUnlisted || (card ? isAdult(card) : effectiveRating === "R") || ratings.includes("R"))) return "adult_content";
   return null;
 }
 const pinnedSummaries = (room: RoomCardVersionRow): RoomExtensionSummary[] => parsePinnedExtensions(room.extensions_json).map(({ workshopId, name }) => ({ id: workshopId, name, usable: true }));
+
+/** 作者測試房（author_only）只允許作者本人進房、看邀請頁與讀快照；非作者一律 fail-closed 擋下。 */
+async function isAuthorOfRoom(
+  env: Env,
+  room: RoomCardVersionRow,
+  viewer: { memberId?: string; externalId?: number; provider?: ProviderId },
+): Promise<boolean> {
+  if (typeof viewer.externalId !== "number" || viewer.externalId <= 0) return false;
+  if (viewer.provider && viewer.provider !== room.provider) return false;
+  let authorNumId: number | null = null;
+  let authorMemberId: string | null = null;
+  if (room.card_id > 0) {
+    const row = await env.DB.prepare("SELECT author_num_id FROM cards WHERE id = ? AND provider = ?")
+      .bind(room.card_id, room.provider)
+      .first<{ author_num_id: number }>();
+    if (row) authorNumId = row.author_num_id;
+  }
+  if (authorNumId === null) {
+    const snap = await readRoomSnapshot(env, room.snapshot_hash).catch(() => null);
+    if (snap && typeof snap.authorNumId === "number") authorNumId = snap.authorNumId;
+    if (snap?.authorMemberId) authorMemberId = snap.authorMemberId;
+  }
+  if (authorNumId === null || authorNumId !== viewer.externalId) return false;
+  if (authorMemberId && viewer.memberId && viewer.memberId !== authorMemberId) return false;
+  return true;
+}
 
 /**
  * 供 SDK 線第 3 段在「晚到者首次加入房間」與邀請頁呼叫：依 roomId 檢查卡片＋每個鎖定擴充的資格，
@@ -1350,7 +1818,7 @@ const pinnedSummaries = (room: RoomCardVersionRow): RoomExtensionSummary[] => pa
 export async function checkRoomJoinCardEligibility(
   env: Env,
   roomId: string,
-  viewer: { allowAdult: boolean; countryRegion?: string | null },
+  viewer: { allowAdult: boolean; countryRegion?: string | null; memberId?: string; externalId?: number; provider?: ProviderId },
   now = Date.now(),
   mode: RoomCardPolicyMode = "join_new",
 ): Promise<
@@ -1367,21 +1835,34 @@ export async function checkRoomJoinCardEligibility(
 > {
   const room = await readActiveRoomCardVersion(env.DB, roomId, now);
   if (!room) return { ok: false, status: 404, error: "room_unavailable" };
+  const accessMode = roomAccessModeOf(room);
+  // 作者測試房先擋非作者：一律回一般「打不開」（由 room-cards 映射為 gone），不透露卡片存在、狀態或分級
+  if (accessMode === "author_only" && !(await isAuthorOfRoom(env, room, viewer))) {
+    return { ok: false, status: 404, error: "card_unavailable" };
+  }
   const decision = await evaluateRoomCardPolicy(env, room, mode);
   const closing = async (status: number) => mode === "member_read" && await closingForMember(env, roomId, status);
   if (!decision.allowed) {
     if (await closing(decision.status)) {
-      const card = await getCard(env.DB, String(room.card_id), room.provider as ProviderId);
-      const denied = closingViewerDenied(room, card, viewer);
+      const card = room.card_id > 0 ? await getCard(env.DB, String(room.card_id), room.provider as ProviderId) : null;
+      const snapRating = !card ? (await readRoomSnapshot(env, room.snapshot_hash).catch(() => null))?.cardRating : undefined;
+      const denied = closingViewerDenied(room, card, viewer, snapRating);
       return denied ? { ok: false, status: 403, error: denied } : { ok: true, room, card, extensions: pinnedSummaries(room) };
     }
     return { ok: false, status: decision.status, error: decision.reason };
   }
-  if ((decision.card.rating === "R" || Boolean(room.is_unlisted)) && viewer.countryRegion === "CN") {
+  const isUnlisted = accessMode === "unlisted";
+  if ((decision.card.rating === "R" || isUnlisted) && viewer.countryRegion === "CN") {
     return { ok: false, status: 403, error: "region_unavailable" };
   }
-  if ((isAdult(decision.card) || Boolean(room.is_unlisted)) && !viewer.allowAdult) {
+  if ((isAdult(decision.card) || isUnlisted) && !viewer.allowAdult) {
     return { ok: false, status: 403, error: "adult_content" };
+  }
+  if (accessMode !== "author_only") {
+    const snap = await readRoomSnapshot(env, room.snapshot_hash);
+    if (!declaresRoomSupport(snap.roleDetail)) {
+      return { ok: false, status: 403, error: "room_card_not_supported" };
+    }
   }
   const extDecision = await evaluateRoomExtensionsPolicy(env, room, viewer, { cardAccess: decision.access });
   if (!extDecision.allowed) {
@@ -1434,13 +1915,69 @@ export async function listActiveRoomIdsByCard(
   return rows.results.map((r) => r.room_id);
 }
 
+const roomAiDeclaration = (roleDetail: Record<string, unknown>) => {
+  const { modes } = (roleDetail.roomFunding as { modes?: unknown } | null) ?? {};
+  return {
+    hostPay: Array.isArray(modes) && (modes.includes("host") || modes.includes("split")),
+    ...("roomSupported" in roleDetail ? { roomSupported: roleDetail.roomSupported === true } : {}),
+  };
+};
+
+/**
+ * 卡片是否明確宣告支援多人房間：
+ * - 優先認計費端公開角色詳情的頂層布林 `roomSupported`（與登入者、開關、測試名單無關）；
+ *   只要 `roomSupported` 為布林即為唯一依據（即使殘留 `roomFunding.modes`，`false` 仍擋）。
+ * - 僅在 `roomSupported` 缺席（舊伺服器）時，退回檢查 `roomFunding.modes` 非空字串陣列（不看 `personal`）。
+ */
+export function declaresRoomSupport(roleDetail: Record<string, unknown>): boolean {
+  if ("roomSupported" in roleDetail) return roleDetail.roomSupported === true;
+  const modes = (roleDetail.roomFunding as { modes?: unknown } | null | undefined)?.modes;
+  return Array.isArray(modes) && modes.some((m) => typeof m === "string" && m.trim().length > 0);
+}
+
+/**
+ * 房間 AI 開局所需資訊，全部取自房間鎖住的那一版（快照＋pinned_role_id），不讀卡片現在的狀態。
+ * 沒有納管紀錄時 workId 為 null。
+ */
+export async function roomAiOpening(
+  env: Env,
+  room: Pick<RoomCardVersionRow, "pinned_role_id" | "snapshot_hash">,
+): Promise<RoomAiOpeningInfo> {
+  const snapshot = await readRoomSnapshot(env, room.snapshot_hash);
+  const rawRev = snapshot.roleDetail?.revisionHash;
+  const expectedRevisionHash = typeof rawRev === "string" && rawRev.trim() ? rawRev.trim() : null;
+  const workId = typeof snapshot.workId === "string" && snapshot.workId && snapshot.workId !== ZERO_UUID
+    ? snapshot.workId
+    : null;
+  return {
+    ...roomAiDeclaration(snapshot.roleDetail),
+    workId,
+    versionId: room.pinned_role_id,
+    expectedRevisionHash,
+  };
+}
+
+/** 看房間鎖住的那一版，不看卡片現在的。 */
+export const roomDeclaresAi = async (
+  env: Env,
+  room: Pick<RoomCardVersionRow, "pinned_role_id" | "snapshot_hash">,
+): Promise<boolean> => {
+  const { hostPay, roomSupported } = await roomAiOpening(env, room);
+  return roomSupported ?? hostPay;
+};
+
 async function readRoomSnapshot(env: Env, snapshotHash: string): Promise<RoomCardSnapshotPayload> {
   if (!env.ROOM_SNAPSHOTS) throw new HttpError(503, "room_snapshot_unavailable");
   const snapRow = await env.DB.prepare("SELECT r2_key FROM room_card_snapshots WHERE snapshot_hash = ?")
     .bind(snapshotHash)
     .first<{ r2_key: string }>();
   if (!snapRow?.r2_key) throw new HttpError(503, "room_snapshot_unavailable");
-  const obj = await env.ROOM_SNAPSHOTS.get(snapRow.r2_key);
+  let obj: R2ObjectBody | null;
+  try {
+    obj = await env.ROOM_SNAPSHOTS.get(snapRow.r2_key);
+  } catch {
+    throw new HttpError(503, "room_snapshot_unavailable");
+  }
   if (!obj) throw new HttpError(503, "room_snapshot_unavailable");
   try {
     const parsed = (await obj.json()) as Partial<RoomCardSnapshotPayload> & { schema?: number };
@@ -1454,7 +1991,12 @@ async function readRoomSnapshot(env: Env, snapshotHash: string): Promise<RoomCar
       sourceRoleId: String(parsed.sourceRoleId ?? ""),
       pinnedRoleId: String(parsed.pinnedRoleId ?? ""),
       isUnlisted: Boolean(parsed.isUnlisted),
-      roleDetail: parsed.roleDetail,
+      ...(parsed.accessMode ? { accessMode: parsed.accessMode } : {}),
+      ...(parsed.workId !== undefined ? { workId: parsed.workId } : {}),
+      ...(typeof parsed.authorNumId === "number" ? { authorNumId: parsed.authorNumId } : {}),
+      ...(typeof parsed.authorMemberId === "string" ? { authorMemberId: parsed.authorMemberId } : {}),
+      ...(parsed.cardRating !== undefined ? { cardRating: parsed.cardRating } : {}),
+      roleDetail: sanitizeRoleDetail(parsed.roleDetail),
       authorAsset: parsed.authorAsset,
       ...(parsed.openingHtml !== undefined ? { openingHtml: parsed.openingHtml } : {}),
       extensions: Array.isArray(parsed.extensions) ? parsed.extensions : [],
@@ -1486,6 +2028,34 @@ async function cleanupSnapshotIfUnreferenced(env: Env, snapshotHash: string, now
 
   await env.ROOM_SNAPSHOTS.delete(deleted.r2_key);
   return "deleted";
+}
+
+/**
+ * 成員透過 /enter 進入或喚醒房間後更新活躍時間；若為保留房，一併延長 D1 到期日（含 +25h 緩衝）與快照最後引用時間。
+ */
+export async function touchRoomCardVersion(env: Env, roomId: string, keepDays: number, now = Date.now()): Promise<void> {
+  if (!ROOM_ID_RE.test(roomId)) return;
+  const boundedKeepDays = Number.isSafeInteger(keepDays) && keepDays >= 1 ? Math.min(ROOM_SAVE_MAX_KEEP_DAYS, keepDays) : 0;
+  if (boundedKeepDays > 0) {
+    const nextExpires = now + boundedKeepDays * DAY_MS + ROOM_SAVE_D1_BUFFER_MS;
+    const row = await env.DB.prepare(
+      `UPDATE room_card_versions
+       SET last_active_at = MAX(last_active_at, ?1),
+           expires_at = MAX(expires_at, ?2),
+           keep_days = CASE WHEN keep_days > 0 THEN keep_days ELSE ?3 END
+       WHERE room_id = ?4 AND ended_at IS NULL
+       RETURNING snapshot_hash`,
+    ).bind(now, nextExpires, boundedKeepDays, roomId).first<{ snapshot_hash: string }>();
+    if (row?.snapshot_hash) {
+      await env.DB.prepare(
+        "UPDATE room_card_snapshots SET last_referenced_at = MAX(last_referenced_at, ?1) WHERE snapshot_hash = ?2",
+      ).bind(now, row.snapshot_hash).run();
+    }
+    return;
+  }
+  await env.DB.prepare(
+    "UPDATE room_card_versions SET last_active_at = MAX(last_active_at, ?1) WHERE room_id = ?2 AND ended_at IS NULL",
+  ).bind(now, roomId).run();
 }
 
 /**
@@ -1604,12 +2174,17 @@ async function authorizeRoomMemberRead(
     await bumpOp(c.env.DB, "room_card_version", "read", "denied");
     throw new HttpError(404, "room_unavailable");
   }
+  const accessMode = roomAccessModeOf(room);
+  if (accessMode === "author_only" && !(await isAuthorOfRoom(c.env, room, { memberId: member.id, externalId: member.externalId, provider: member.provider }))) {
+    await bumpOp(c.env.DB, "room_card_version", "read", "denied");
+    throw new HttpError(404, "room_unavailable");
+  }
   const decision = await evaluateRoomCardPolicy(c.env, room, "member_read");
   const closing = async () => {
-    const card = await getCard(c.env.DB, String(room.card_id), room.provider as ProviderId);
-    const denied = closingViewerDenied(room, card, { allowAdult: await viewerAllowsNsfw(c, { card: true }), countryRegion: await viewerCountryRegion(c) });
-    if (denied) { await bumpOp(c.env.DB, "room_card_version", "read", "denied"); throw new HttpError(403, denied); }
+    const card = room.card_id > 0 ? await getCard(c.env.DB, String(room.card_id), room.provider as ProviderId) : null;
     const snapshot = await readRoomSnapshot(c.env, room.snapshot_hash);
+    const denied = closingViewerDenied(room, card, { allowAdult: await viewerAllowsNsfw(c, { card: true }), countryRegion: await viewerCountryRegion(c) }, snapshot.cardRating);
+    if (denied) { await bumpOp(c.env.DB, "room_card_version", "read", "denied"); throw new HttpError(403, denied); }
     await bumpOp(c.env.DB, "room_card_version", "read", "allowed");
     return { room, snapshot, extensions: pinnedSummaries(room) };
   };
@@ -1618,12 +2193,13 @@ async function authorizeRoomMemberRead(
     await bumpOp(c.env.DB, "room_card_version", "read", "unavailable");
     throw new HttpError(decision.status, decision.reason);
   }
+  const isUnlisted = accessMode === "unlisted";
   await assertRegionCard(c, decision.card);
-  if (room.is_unlisted) {
+  if (isUnlisted) {
     await assertRegionCard(c, { rating: "R" });
   }
   const allowAdult = await viewerAllowsNsfw(c, { card: true });
-  if ((isAdult(decision.card) || Boolean(room.is_unlisted)) && !allowAdult) {
+  if ((isAdult(decision.card) || isUnlisted) && !allowAdult) {
     await bumpOp(c.env.DB, "room_card_version", "read", "denied");
     throw new HttpError(403, "adult_content");
   }
@@ -1643,6 +2219,10 @@ async function authorizeRoomMemberRead(
   }
 
   const snapshot = await readRoomSnapshot(c.env, room.snapshot_hash);
+  if (accessMode !== "author_only" && !declaresRoomSupport(snapshot.roleDetail)) {
+    await bumpOp(c.env.DB, "room_card_version", "read", "denied");
+    throw new HttpError(403, "room_card_not_supported");
+  }
   await bumpOp(c.env.DB, "room_card_version", "read", "allowed");
   return { room, snapshot, extensions: extDecision.extensions };
 }
@@ -1820,12 +2400,14 @@ roomVersionRoutes.get("/v1/rooms/:code/card", async (c) => {
   }
   return c.json({
     roomId: room.room_id,
-    cardNumber: String(room.card_id),
+    // 還沒登記的草稿沒有卡號，網頁用角色編號認它
+    cardNumber: room.card_id ? String(room.card_id) : room.source_role_id,
     provider: room.provider,
     roleId: room.pinned_role_id,
     version: room.version_token,
     workshopHash: typeof snapshot.authorAsset.workshopHash === "string" ? snapshot.authorAsset.workshopHash : "",
-    isUnlisted: Boolean(room.is_unlisted),
+    isUnlisted: roomAccessModeOf(room) === "unlisted",
+    accessMode: roomAccessModeOf(room),
     extensions,
     pinnedExtensions: snapshot.extensions,
     proxyBase: roomApiProxyBase(code),

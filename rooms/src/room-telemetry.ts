@@ -12,9 +12,9 @@
  */
 
 /** 與 `rooms/src/room.ts` 的 `mark(event, outcome)` 完全對齊。 */
-export type RoomMarkEvent = "enter" | "next" | "resume" | "message" | "lead" | "text";
+export type RoomMarkEvent = "enter" | "next" | "resume" | "message" | "lead" | "text" | "ai" | "roster";
 
-/** 只有這三類需要回報主站供 Prometheus 告警；enter／next 由主站 room_entry 計數，text 僅留 AE。 */
+/** 只有這三類需要回報主站供 Prometheus 告警；enter／next 由主站 room_entry 計數，text、ai、roster 僅留 AE。 */
 export type RoomTelemetryEvent = "resume" | "message" | "lead";
 
 export interface RoomTelemetrySignal {
@@ -25,6 +25,8 @@ export interface RoomTelemetrySignal {
 
 export interface SiteTelemetryBinding {
   recordRoomSignals?: (events: RoomTelemetrySignal[]) => Promise<unknown> | unknown;
+  /** 主站的 room_ai 開關對這幾位（站內成員編號）是不是都開著。 */
+  roomAiOpen?: (people: string[]) => Promise<unknown> | unknown;
 }
 
 export interface RoomTelemetryOptions {

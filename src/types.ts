@@ -135,6 +135,9 @@ export type Env = Omit<Cloudflare.Env, "EVENTS" | "ROOMS" | "ROOM_SNAPSHOTS" | "
   ROOM_AVATAR_SECRET?: string;
   /** 開房、讀邀請、進房、去下一間合計的限流（每位成員）；沒綁就不限。 */
   ROOM_ENTRY_LIMIT?: RateLimit;
+  /** 計費伺服器的 …/open/v1/hosting/rooms 與主站自己的一把簽章密鑰；兩個都設了，有宣告的卡建房後才會開房間共同 AI。 */
+  ROOM_BILLING_URL?: string;
+  ROOM_BILLING_SECRET?: string;
   /** "on"：進頁讀存檔時附上每一格的版本，頁面才會讓卡片附條件存檔；其他值一律不附。 */
   CARD_SAVE_VERSIONS?: string;
   /** "on"：進頁讀存檔時附上補送要用的版本，頁面才會記下、補送離頁沒送完的存檔；"test"：只給測試帳號；其他值一律不附。 */

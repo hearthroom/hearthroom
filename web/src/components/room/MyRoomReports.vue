@@ -5,6 +5,7 @@
  */
 import { computed, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
+import { ApiError } from "@/lib/api";
 import { useSession } from "@/lib/session";
 import { useRoomsMessages } from "@/lib/games-messages";
 import { dateTime } from "@/lib/format";
@@ -13,14 +14,23 @@ import PresetSheet from "@/components/preset/PresetSheet.vue";
 import RoomReport from "./RoomReport.vue";
 import RoomRow from "./RoomRow.vue";
 
+const props = withDefaults(defineProps<{
+  canReportRecent?: boolean;
+  initialReports?: { items: MyRoomReport[]; hasNext: boolean } | null;
+}>(), {
+  canReportRecent: true,
+  initialReports: null,
+});
+
 const { t } = useI18n();
 const session = useSession();
 const ready = useRoomsMessages();
-const items = ref<MyRoomReport[]>([]);
-const more = ref(false);
-const loading = ref(true);
+const items = ref<MyRoomReport[]>(props.initialReports ? [...props.initialReports.items] : []);
+const more = ref(Boolean(props.initialReports?.hasNext));
+const loading = ref(!props.initialReports);
 const failed = ref(false);
 let generation = 0;
+let usedInitial = Boolean(props.initialReports);
 const token = async () => { const value = await session.accessToken(); if (!value) throw new Error("session required"); return value; };
 
 async function load(next = false) {
@@ -34,7 +44,15 @@ async function load(next = false) {
     more.value = page.hasNext;
   } catch { if (run === generation) failed.value = true; } finally { if (run === generation) loading.value = false; }
 }
-watch(() => session.me?.accountNumId, (id) => { generation++; items.value = []; if (id) void load(); }, { immediate: true });
+watch(() => session.me?.accountNumId, (id) => {
+  generation++;
+  if (id && usedInitial) {
+    usedInitial = false;
+    return;
+  }
+  items.value = [];
+  if (id) void load();
+}, { immediate: true });
 
 // ---- 離開後再檢舉 ----
 const picking = ref(false);
@@ -52,7 +70,14 @@ async function pick() {
     rooms.value = await fetchRecentRooms(await token());
     opened.value = rooms.value.length === 1 ? rooms.value[0]!.roomCode : "";
     roomsState.value = "ready";
-  } catch { roomsState.value = "failed"; }
+  } catch (err) {
+    if (err instanceof ApiError && err.status === 404) {
+      rooms.value = [];
+      roomsState.value = "ready";
+    } else {
+      roomsState.value = "failed";
+    }
+  }
 }
 function close() {
   if (target.value) { target.value = null; return; }
@@ -65,7 +90,7 @@ function finish() { target.value = null; picking.value = false; }
   <section v-if="ready" class="room-reports" :aria-label="$t('rooms.myReports.title')" :aria-busy="loading">
     <header class="room-reports__head">
       <h2>{{ $t("rooms.myReports.title") }}</h2>
-      <button type="button" class="btn" data-testid="recent-open" @click="pick">{{ $t("rooms.recent.title") }}</button>
+      <button v-if="props.canReportRecent" type="button" class="btn" data-testid="recent-open" @click="pick">{{ $t("rooms.recent.title") }}</button>
     </header>
     <p v-if="failed" class="notice notice--error" role="alert">{{ $t("rooms.myReports.loadFailed") }} <button type="button" class="btn btn--sm" @click="load(items.length > 0)">{{ $t("rooms.reload") }}</button></p>
     <p v-else-if="loading && !items.length" class="subtle" role="status">{{ $t("state.loading") }}</p>
@@ -76,7 +101,7 @@ function finish() { target.value = null; picking.value = false; }
           <strong>{{ $t(`rooms.reason.${item.reason}`) }}</strong>
           <p class="subtle"><template v-if="item.cardName">{{ item.cardName }}{{ $t("rooms.members.separator") }}</template><time :datetime="new Date(item.createdAt).toISOString()">{{ dateTime(item.createdAt) }}</time></p>
         </div>
-        <span class="chip room-reports__result" :class="{ 'room-reports__result--pending': !item.result, 'room-reports__result--upheld': item.result === 'upheld' }">{{ $t(`cardReports.result.${item.result ?? "pending"}`) }}</span>
+        <span class="chip room-reports__result" :class="{ 'room-reports__result--pending': !item.result, 'room-reports__result--upheld': item.result === 'upheld' }">{{ $t(`rooms.myReports.result.${item.result ?? "pending"}`) }}</span>
       </li>
     </ul>
     <button v-if="more" type="button" class="btn room-reports__more" :disabled="loading" @click="load(true)">{{ $t("res.more") }}</button>

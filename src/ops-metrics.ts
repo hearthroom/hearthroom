@@ -46,7 +46,7 @@ const METRICS = {
   room_entry: {
     name: "hearthroom_room_entry_total",
     help: "Multiplayer room opening, invite reads, entry and next-room requests at the site gate, by outcome.",
-    label: "operation", operations: ["open", "extensions", "invite", "enter", "next", "attend"], outcomes: ["success", "denied", "error"],
+    label: "operation", operations: ["open", "extensions", "invite", "enter", "next", "attend", "touch"], outcomes: ["success", "denied", "error"],
   },
   room_runtime: {
     name: "hearthroom_room_runtime_total",
@@ -176,7 +176,7 @@ const METRICS = {
   submission_revisions: {name:'hearthroom_submission_revisions_total',help:'Card submissions recorded, by who supplied the visibility revisions: named by the client, or filled in by the site for clients that omit them.',label:'operation',operations:['submit'],outcomes:['named','filled']},
   review_play: {name:'hearthroom_review_play_checks_total',help:'Fresh issuer review playback authorization checks.',label:'operation',operations:['admission'],outcomes:['allow','denied','unavailable']},
   room_review: {name:'hearthroom_room_review_total',help:'Scheduled review of active rooms: rooms told to close, suspended accounts removed, text rules delivered.',label:'operation',operations:['cards','accounts','text'],outcomes:['acted','error']},
-  room_card_version: {name:'hearthroom_room_card_version_total',help:'Room card version capture, deduplicated snapshot reuse, member proxy reads, and snapshot cleanup outcomes.',label:'operation',operations:['capture','read','release','sweep'],outcomes:['created','reused','too_large','allowed','denied','unavailable','deleted','retained','error']},
+  room_card_version: {name:'hearthroom_room_card_version_total',help:'Room card version capture, deduplicated snapshot reuse, member proxy reads, DLC list availability, and snapshot cleanup outcomes.',label:'operation',operations:['capture','read','release','sweep','dlc_list'],outcomes:['created','reused','too_large','allowed','denied','unavailable','not_found','deleted','retained','error']},
   enforcement_notice: {name:'hearthroom_enforcement_notices_total',help:'Upstream account notices (account action, appeal result) dropped into member notifications; dry_run is the language lookup, update changes the link and deadline of an existing notice.',label:'operation',operations:['notice','result','dry_run','update'],outcomes:['delivered','updated','no_notice','mismatch','duplicate','no_member','dry_run','denied','invalid','error']},
   card_update: {
     name:'hearthroom_card_update_notifications_total',

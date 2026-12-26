@@ -1660,7 +1660,8 @@
         ],
         "LIMIT_REACHED": [
           "maxKeys",
-          "maxBytes"
+          "maxBytes",
+          "reason?"
         ]
       },
       "errors": [
@@ -1678,7 +1679,9 @@
         "VERSION_MISMATCH",
         "NOT_IN_ROOM",
         "NOT_ALLOWED",
-        "CONTENT_BLOCKED"
+        "CONTENT_BLOCKED",
+        "PAUSED",
+        "BUSY"
       ],
       "accountIds": "never exposed; member ids are valid only inside this room"
     },
@@ -2827,5 +2830,5 @@
     "method:room.update",
     "method:save.version"
   ],
-  "stageCommit": "701bd93a8cffeb7669914342817067b3cd4a42e3"
+  "stageCommit": "49f2134f0d8d5c8dffa33507b49ac3f407825e4a"
 }

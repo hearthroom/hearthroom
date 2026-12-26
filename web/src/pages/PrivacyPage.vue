@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
-import { roomsOpen } from "@/lib/features";
+import { roomAiOpen, roomsOpen } from "@/lib/features";
 import { pageTitle } from "@/lib/i18n";
 import { ROOM_KEEP_HOURS } from "@/lib/rooms";
 const { t } = useI18n();
@@ -16,6 +16,7 @@ watchEffect(() => { document.title = pageTitle(t("privacy.analytics.title")); })
       <h2>{{ t("privacy.rooms.title") }}</h2>
       <p>{{ t("privacy.rooms.p1", { hours: ROOM_KEEP_HOURS }) }}</p>
       <p>{{ t("privacy.rooms.p2") }}</p>
+      <p v-if="roomAiOpen" data-testid="privacy-room-ai">{{ t("privacy.rooms.p3") }}</p>
     </section>
   </article>
 </template>

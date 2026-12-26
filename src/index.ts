@@ -12,7 +12,7 @@ import { createMemberBlockRoutes } from "./member-block-routes";
 import { createRoomReportRoutes } from "./room-report-routes";
 import { roomModerationRoutes } from "./room-moderation-routes";
 import { roomAvatar } from "./room-avatar";
-import { purgeExpiredRoomReportData } from "./room-reports";
+import { backfillRoomReportShortCodes, purgeExpiredRoomReportData } from "./room-reports";
 import { markCardReportsOverdue } from "./card-reports";
 import { CHAT_BODY_MISSING, chatBodyObservation } from "../shared/chat-body-observation";
 import { nextRankOutageExpiry, rankOutageExposureKey, type RankOutageExposure } from './rank-outage-exposure';
@@ -65,6 +65,7 @@ import { edgeRequest } from './client-ip';
 import { bumpOp, bumpApiProxy, failureRoute, refreshRewardBacklog } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { apiProxyRequestPath, proxyApi } from './api-proxy';
+import { roomAiReady } from './room-ai-open';
 import { createRoomEntryRoutes, newRoomCode } from './room-entry';
 import { roomBlockBridge, roomReportBridge } from './room-bridges';
 import { bindRoomMembership, roomCards, roomsOf } from './room-cards';
@@ -189,7 +190,7 @@ import { serveGameRelay } from "./game-relay";
 import { componentPreview, gameRoutes, usedGameComponents } from "./game-routes";
 import { README_MEDIA_PATH } from "./game-readme-media";
 import { gameSourceRoutes } from "./game-source-routes";
-import { EVENT_API, FEATURES, GAME_API, ROOM_API, ROOM_INVITE_PATH, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
+import { EVENT_API, FEATURES, GAME_API, ROOM_API, ROOM_INVITE_PATH, canReportRoomWhileGateOff, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
 import { gameSubmissionNotice, pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
 import { checkedSave, openSaves, parseSaveCondition, parseSaveRev, putSave, removeSave, sandboxSources, SAVE_MAX_VALUE_BYTES } from "./saves";
@@ -410,8 +411,10 @@ app.use("/v1/*", async (c, next) => {
   const path = c.req.path;
   const gated = GAME_API.test(path) ? "games" : EVENT_API.test(path) ? "events" : ROOM_API.test(path) ? "rooms" : null;
   if (gated && !(await featureOn(c, gated))) {
-    // 讀取跟撤下的介面一樣（下面 app.get("*") 的那份）；其他方法跟沒有這條路一樣
-    return c.req.method === "GET" || c.req.method === "HEAD" ? c.json({ error: "not_found" }, 404, { "Cache-Control": "private, no-store" }) : c.notFound();
+    if (gated !== "rooms" || !(await canReportRoomWhileGateOff(c))) {
+      // 讀取跟撤下的介面一樣（下面 app.get("*") 的那份）；其他方法跟沒有這條路一樣
+      return c.req.method === "GET" || c.req.method === "HEAD" ? c.json({ error: "not_found" }, 404, { "Cache-Control": "private, no-store" }) : c.notFound();
+    }
   }
   await next();
   if (path.startsWith("/v1/review/") || !(c.res.headers.get("Content-Type") ?? "").includes("application/json")) return;
@@ -425,8 +428,11 @@ app.use("/v1/*", async (c, next) => {
 
 /** 這個人能用的功能：只列開著的，關著的不出現——功能名稱本身也不給非成員。 */
 app.get("/v1/me/features", async (c) => {
-  const on: Partial<Record<Feature, true>> = {};
-  for (const feature of FEATURES) if (await featureOn(c, feature)) on[feature] = true;
+  const on: Partial<Record<Exclude<Feature, "room_ai" | "room_save"> | "roomAi" | "roomSave", true>> = {};
+  for (const feature of FEATURES) if (feature !== "room_ai" && feature !== "room_save" && await featureOn(c, feature)) on[feature] = true;
+  // 房間共同 AI 要房間開著、接了計費伺服器、自己的開關也開著；少一個，卡片就走沒有 AI 的做法
+  if (on.rooms && roomAiReady(c.env) && await featureOn(c, "room_ai")) on.roomAi = true;
+  if (on.rooms && await featureOn(c, "room_save")) on.roomSave = true;
   return c.json(on, 200, { "Cache-Control": "private, no-store" });
 });
 
@@ -4515,6 +4521,8 @@ export default {
         .catch(async () => { console.warn('Review snapshot retention purge unavailable'); await bumpOp(cronEnv.DB, 'review_retention', 'purge', 'error'); }));
       run(purgeExpiredRoomReportData(cronEnv.DB, event.scheduledTime)
         .catch(async () => { console.warn('Room report retention purge unavailable'); await bumpOp(cronEnv.DB, 'room_reports', 'purge', 'error'); }));
+      run(backfillRoomReportShortCodes(cronEnv.DB)
+        .catch(() => console.warn('Room report short code backfill unavailable')));
       // 進行中的房間：卡片被撤回就收房、停權的帳號移出、文字規則改了就送
       run(reviewActiveRooms(cronEnv, event.scheduledTime).catch(() => { console.warn('Active room review unavailable'); }));
       run(deliverRoomReportDeadlineAlerts(cronEnv.DB, cronEnv.CARD_REPORT_DISCORD_WEBHOOK, event.scheduledTime, fetch, cronEnv.COMMUNITY_SITE_URL)

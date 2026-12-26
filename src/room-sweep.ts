@@ -23,14 +23,17 @@ const SETTLE_MS = 60_000;
 /** 照時間輪流取一段：不用記上次看到哪裡，漏跑一趟也不會卡住。 */
 const turn = <T,>(now: number, all: T[], size: number): T[] => { const at = (Math.floor(now / ROOM_REVIEW_MS) % Math.max(1, Math.ceil(all.length / size))) * size; return all.slice(at, at + size); };
 
-const ACTIVE = "ended_at IS NULL AND expires_at > ?1 AND created_at < ?2";
-/** 都要走索引、不排序：查詢計畫有測試守著。讀的列數大約是一天內開過的房間數與進過房的人次。 */
+/** 巡查只掃近 26 小時有活動的房間（24h 主站重驗上限 + 2h 緩衝）；休眠中的保留房靠 /enter 擋，避免擠爆 5 分鐘排程配額。 */
+export const ROOM_SWEEP_ACTIVE_WINDOW_MS = 26 * 60 * 60 * 1000;
+
+const ACTIVE = `ended_at IS NULL AND expires_at > ?1 AND created_at < ?2 AND last_active_at > (?1 - ${ROOM_SWEEP_ACTIVE_WINDOW_MS})`;
+/** 都要走索引、不排序：查詢計畫有測試守著。cards 會掃未結束房的覆蓋索引（含休眠房）並於索引內濾掉超過 26 小時未活動者（不回表）；people／text 直接用活躍時間索引只取近 26 小時列。 */
 export const ROOM_REVIEW_SQL = {
   cards: `SELECT MIN(room_id) AS room_id FROM room_card_versions INDEXED BY idx_room_card_versions_card_active WHERE ${ACTIVE} GROUP BY provider, source_role_id, version_token LIMIT 5000`,
   rooms: `SELECT room_id FROM room_card_versions WHERE provider = ?3 AND source_role_id = ?4 AND version_token = ?5 AND ${ACTIVE} LIMIT ?6`,
-  people: "SELECT member_id FROM member_recent_rooms WHERE report_until > ?1 AND ended_at IS NULL ORDER BY report_until LIMIT 5000",
-  codes: "SELECT room_code FROM member_recent_rooms WHERE member_id = ? AND joined_at > ? ORDER BY joined_at DESC LIMIT 20",
-  text: "SELECT room_id FROM room_card_versions WHERE ended_at IS NULL AND expires_at > ? LIMIT 500",
+  people: "SELECT member_id FROM member_recent_rooms WHERE ended_at IS NULL AND removed_at IS NULL AND last_entered_at > ?1 ORDER BY last_entered_at DESC LIMIT 5000",
+  codes: "SELECT room_code FROM member_recent_rooms WHERE member_id = ? AND last_entered_at > ? AND ended_at IS NULL AND removed_at IS NULL ORDER BY last_entered_at DESC LIMIT 20",
+  text: `SELECT room_id FROM room_card_versions WHERE ended_at IS NULL AND last_active_at > (?1 - ${ROOM_SWEEP_ACTIVE_WINDOW_MS}) AND expires_at > ?1 LIMIT 500`,
 };
 
 export async function reviewActiveRooms(env: Env, now: number): Promise<void> {
@@ -73,11 +76,11 @@ async function withdrawn(env: Env, room: RoomCardVersionRow): Promise<boolean> {
   return !extensions.allowed && extensions.status === 410;
 }
 
-/** 最近一天進過房、帳號被 Provider 停權的人，從他待過的房間移出。沒設定金鑰就不查。 */
+/** 最近 26 小時活躍進過房、帳號被 Provider 停權的人，從他待過的房間移出；休眠中的保留房靠 /enter 擋，不擠占巡查名額。沒設定金鑰就不查。 */
 async function expelSuspended(env: Env, at: RoomNamespace, now: number): Promise<number> {
   if (!hostingKey(env, DEFAULT_PROVIDER)) return 0;
-  // report_until 是進房時間加上房間最長壽命與保留期；用它的索引取出還可能在房裡的人
-  const recent = await env.DB.prepare(ROOM_REVIEW_SQL.people).bind(now + DEFAULT_ROOM_RETENTION_MS).all<{ member_id: string }>();
+  // 只掃近 26 小時有走 /enter 的活躍成員；走索引 member_recent_rooms_active_sweep
+  const recent = await env.DB.prepare(ROOM_REVIEW_SQL.people).bind(now - ROOM_SWEEP_ACTIVE_WINDOW_MS).all<{ member_id: string }>();
   const batch = turn(now, [...new Set(recent.results.map((x) => x.member_id))].sort(), STATUS_BATCH_LIMIT);
   if (!batch.length) return 0;
   const people = await env.DB.prepare("SELECT external_id AS id, member_id AS member FROM member_identities WHERE provider = ?1 AND member_id IN (SELECT value FROM json_each(?2)) LIMIT ?3")
@@ -88,7 +91,7 @@ async function expelSuspended(env: Env, at: RoomNamespace, now: number): Promise
   let acted = 0;
   for (const member of members) {
     const rooms = await env.DB.prepare(ROOM_REVIEW_SQL.codes)
-      .bind(member, now - ROOM_VERSION_MAX_TTL_MS).all<{ room_code: string }>();
+      .bind(member, now - ROOM_SWEEP_ACTIVE_WINDOW_MS).all<{ room_code: string }>();
     for (const { room_code } of rooms.results) if (await at.get(at.idFromName(room_code)).expel(member)) acted += 1;
   }
   return acted;

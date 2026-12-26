@@ -16,6 +16,7 @@ import { useSession } from "./session";
 const games = ref<boolean | null>(null);
 const events = ref<boolean | null>(null);
 const rooms = ref<boolean | null>(null);
+const roomAi = ref(false);
 
 /** 遊戲專區對這個人開著（已確定）。 */
 export const gamesOpen = computed(() => games.value === true);
@@ -26,6 +27,8 @@ export const eventsOpen = computed(() => events.value === true);
 export const eventsPending = computed(() => events.value === null);
 /** 聯機房間對這個人開著（已確定）。文案由用到的元件自己載（useRoomsMessages）。 */
 export const roomsOpen = computed(() => rooms.value === true);
+/** 這個站接了房間共同 AI。 */
+export const roomAiOpen = computed(() => rooms.value === true && roomAi.value);
 export const roomsPending = computed(() => rooms.value === null);
 
 let generation = 0;
@@ -43,13 +46,14 @@ export function watchFeatures(): void {
     events.value = null;
     rooms.value = null;
     if (!ready) return;
-    let on: { games?: boolean; events?: boolean; rooms?: boolean } = {};
+    let on: { games?: boolean; events?: boolean; rooms?: boolean; roomAi?: boolean } = {};
     try {
       const token = account === null ? null : await session.accessToken();
       on = await communityRequest<typeof on>("/me/features", token);
     } catch { /* 問不到：全部當關 */ }
     if (id !== generation) return;
     events.value = on.events === true;
+    roomAi.value = on.roomAi === true;
     rooms.value = on.rooms === true;
     if (!gamesBuilt) return;
     let open = on.games === true;
@@ -74,4 +78,4 @@ export const roomsDecided = (): Promise<boolean> => decided(rooms);
 /** 測試用。 */
 export function setGamesForTest(value: boolean | null): void { games.value = value; }
 export function setEventsForTest(value: boolean | null): void { events.value = value; }
-export function setRoomsForTest(value: boolean | null): void { rooms.value = value; }
+export function setRoomsForTest(value: boolean | null, ai = false): void { roomAi.value = ai; rooms.value = value; }

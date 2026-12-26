@@ -76,7 +76,7 @@ const pages: RouteRecordRaw[] = [
   // 卡片賽事（預覽）：跟遊戲專區同一道門。入口、頁名都不給非成員，他們打這個網址跟亂打的一樣
   { path: "events", component: FeatureGate, meta: { feature: "events", page: () => import("./pages/EventsPage.vue"), keepScrollOnQuery: true } },
   // 聯機房間的邀請頁：朋友點連結進來的第一頁。沒登入先登入再回來；進房就是去遊玩頁，所以要有舞台才有這一頁
-  ...(stageSite ? [{ path: "r/:code", component: FeatureGate, meta: { auth: true, feature: "rooms", page: () => import("./pages/RoomInviteEntry.vue"), petAway: true } }] : []),
+  ...(stageSite ? [{ path: "r/:code", component: FeatureGate, meta: { auth: true, feature: "rooms", page: () => import("./pages/RoomInviteEntry.vue"), petAway: true, oneScreen: true } }] : []),
   ...(stageSite ? [{ path: "cards/:roleId/edit", component: EditorEntry, meta: { auth: true, feature: "editor", workspace: true, petAway: true } }] : []),
   // 卡片工坊：一個擴充的詳情（可分享，跟卡片頁一樣不必登入就看得到）
   { path: "workshops/:id", component: () => import("./pages/ExtensionPage.vue"), meta: { petQuietOnPhone: true } },
@@ -148,6 +148,8 @@ const pages: RouteRecordRaw[] = [
   { path: "download", component: () => import("./pages/DownloadPage.vue") },
   { path: "guide", component: () => import("./pages/GuidePage.vue") },
   { path: "privacy", component: () => import("./pages/PrivacyPage.vue"), meta: { petAway: true, readingNotice: true } },
+  // 多人房間的 AI 積分說明：由房間面板連過來，不擋登入也不看測試分組
+  { path: "room-credits", component: () => import("./pages/RoomCreditsPage.vue"), meta: { petAway: true, readingNotice: true } },
   { path: "updates", component: () => import("./pages/UpdatesPage.vue") },
   // 官方部落格：/blog 全部、/blog/<欄目>、/blog/<欄目>/<文章>。/blog/p/<id> 是短網址，問到正式網址就換過去，問不到是 404。
   // 分組頁 /blog/g/<分組>：放在 blog/:column? 前面，不然 g 會被當成欄目

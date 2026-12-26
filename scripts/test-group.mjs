@@ -19,7 +19,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
-const FEATURES = ["games", "events", "rooms"];
+const FEATURES = ["games", "events", "rooms", "room_ai", "room_save"];
 const GROUP = /^[a-z][a-z0-9-]{1,39}$/;
 const ACCOUNT = /^[1-9]\d{0,11}$/;
 export const NO_CHANGE = "沒有變更：已經是這個狀態，或分組不存在（count 可查分組）。";

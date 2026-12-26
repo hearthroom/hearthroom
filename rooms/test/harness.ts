@@ -1,13 +1,15 @@
 /** 房間服務的測試工具：真的 Durable Object、真的資料表、真的 WebSocket。import 就會接上每條測試前後的準備與收尾。 */
 import { env, runDurableObjectAlarm, runInDurableObject, SELF, evictDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, vi, type describe, type expect, type it } from "vitest";
-import { createRoomApi, roomError, type RoomEventName } from "../../stage/src/common/room";
+import { createRoomApi, roomError, type ClientFrame, type RoomEventName, type RoomPort } from "../../stage/src/common/room";
 import { createRoomSocket, type RoomTicket, type RoomWebSocketClass } from "../../stage/src/common/room-socket";
-import type { LocalPerson, LocalPersonOptions, LocalRooms } from "../../stage/src/common/room-local";
+import type { LocalPerson, LocalPersonOptions, LocalRooms, LocalRoomsOptions } from "../../stage/src/common/room-local";
+import { LocalRoomAsks, type LocalRoomAiLimits } from "../../stage/src/common/room-ai-local";
 import type { RoomEngine } from "../../stage/src/common/room-engine";
-import type { RoomHarness } from "../../stage/src/common/__tests__/room-conformance";
-import type { Env } from "../src/room";
-import { FAR, MARK } from "./worker";
+import type { RoomHarness, TestPerson } from "../../stage/src/common/__tests__/room-conformance";
+import type { Env, PayFrame } from "../src/room";
+import { fakeBilling } from "./billing-fake";
+import { FAR, MARK, outside } from "./worker";
 
 const rooms = (env as unknown as Env).ROOMS;
 export const stubOf = (code: string) => rooms.get(rooms.idFromName(code));
@@ -85,7 +87,8 @@ export const part = (n: number, of: number, run: { describe: typeof describe; ex
 const stops: Array<() => void> = [];
 /** 這條測試開過的房間。 */
 const used = new Set<string>();
-export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<LocalRooms, "person"> & { /** 這個人連不連得到主站；房間服務不受影響。 */ site(name: string, up: boolean): void } {
+type Person = Omit<LocalPerson, "tap" | "reload" | "window"> & Pick<TestPerson, "tap"> & { reload(): Person; window(options?: LocalPersonOptions): Person };
+export function harness(evict = false, ai?: LocalRoomsOptions["ai"], ask?: LocalRoomsOptions["ask"], keepDays = 0): Omit<RoomHarness, "person"> & Pick<LocalRooms, "ai"> & { person(name: string, options?: LocalPersonOptions): Person; billing: ReturnType<typeof fakeBilling> | null; /** 平台頁面收到的支付通知；跟正式的一樣不往卡片送。 */ pays: Array<{ name: string } & PayFrame>; /** 這個人連不連得到主站；房間服務不受影響。 */ site(name: string, up: boolean): void; /** 計數：主站 /dev/enter 被叫了幾次。 */ enterCalls: () => number } {
   const codes = new Set<string>();
   const current = new Map<string, string>();
   const mutes = new Map<string, string[]>();
@@ -99,9 +102,20 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
   const lines: Array<Set<Line>> = [];
   const gone: Array<{ code: string; conn: string }> = [];
   let waiting = 0;
+  const names = new Map<number, string>();
+  const pays: Array<{ name: string } & PayFrame> = [];
+  const billing = ai ? fakeBilling(ai, touched, (num) => names.get(num) ?? "") : null;
+  if (billing) stops.push(() => billing.stop());
+  const roomIdOf = (code: string) => rooms.idFromName(code).toString();
+  /** 主站做的：建好房間馬上開局。 */
+  const openAi = async (code: string) => { if (!billing) return; const stub = stubOf(code); const asked = await stub.aiRoster(); if (asked) await stub.aiOpened(billing.open(asked.roster, asked.keepDays ?? 0)); };
   let people = 0;
+  /** 本人提問直接叫計費伺服器，不經過房間服務；這裡用同一個假的。 */
+  const asks: LocalRooms["ai"]["asks"] = [];
+  const asking = new Map<string, LocalRoomAsks>();
+  let enterCount = 0;
 
-  const person = (name: string, account: string, opts: LocalPersonOptions): LocalPerson => {
+  const person = (name: string, account: string, opts: LocalPersonOptions, num: number): Person => {
     keys.set(name, account);
     const panels: LocalPerson["panels"] = [];
     let networkUp = true, siteUp = true, closed = false, reconnecting = false;
@@ -117,10 +131,12 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
         if (!networkUp || !siteUp) throw roomError("NETWORK");
         waiting += 1;
         try {
-          const res = await SELF.fetch("http://rooms.test/dev/next", { method: "POST", body: JSON.stringify({ account, name, version: opts.version, mutes: mutes.get(account), code, options }) });
+          const res = await SELF.fetch("http://rooms.test/dev/next", { method: "POST", body: JSON.stringify({ account, name, version: opts.version, mutes: mutes.get(account), code, options, ...(keepDays > 0 ? { keepDays } : {}) }) });
           const body = await res.json<{ code: string; data?: Record<string, unknown> }>();
           if (res.status !== 200) throw roomError(body.code as never, undefined, body.data);
+          const fresh = !codes.has(body.code);
           codes.add(body.code); used.add(body.code);
+          if (fresh) await openAi(body.code);
           return { code: body.code };
         } finally { waiting -= 1; touched(); }
       },
@@ -130,20 +146,32 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
         waiting += 1;
         try {
           const target = "create" in request ? undefined : request.join.code ?? opts.invite ?? current.get(account) ?? "AAAAAAAAAA";
-          const res = await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify({ account, name, version: opts.version, resume, mutes: mutes.get(account), ..."create" in request ? { create: request.create } : { code: target, spectator: request.join.spectator } }) });
+          enterCount += 1;
+          const res = await SELF.fetch("http://rooms.test/dev/enter", { method: "POST", body: JSON.stringify({ account, accountNumId: num, name, version: opts.version, resume, mutes: mutes.get(account), ..."create" in request ? { create: request.create, ...(keepDays > 0 ? { keepDays } : {}) } : { code: target, spectator: request.join.spectator } }) });
           const body = await res.json<RoomTicket & { code: string; data?: Record<string, unknown> }>();
           if (res.status !== 200) throw roomError(body.code as never, undefined, body.data);
           codes.add(body.code); used.add(body.code); current.set(account, body.code); opts = { ...opts, invite: undefined };
+          if ("create" in request) await openAi(body.code);
           return body;
         } finally { waiting -= 1; touched(); }
       },
     });
     stops.push(() => socket.stop());
     sites.set(name, (up) => { siteUp = up; });
-    const port = { ...socket, close() { reconnecting = false; socket.close(); }, open: (request: Parameters<typeof socket.open>[0], sink: Parameters<typeof socket.open>[1], admitted: () => Promise<void>) => {
+    /** 這一刻有沒有一次還沒用掉的點擊；正式的由沙箱宿主看瀏覽器。 */
+    let tapped = false;
+    const port: RoomPort = { ...socket, ai: () => !!ai, asks: () => !!ask, askOwn: async (call, line) => {
+      const code = current.get(account)!, mine = { ...line, tapped }; tapped = false;
+      if (!asking.has(code)) asking.set(code, new LocalRoomAsks(ask!, (record) => { asks.push(record); }));
+      return asking.get(code)!.ask(account, name, call, mine);
+    }, post(frame: ClientFrame) {
+      const { tap: _claimed, ...rest } = frame as ClientFrame & { tap?: boolean };
+      const asks = (rest.t === "send" && rest.redo) || (rest.t === "ai" && rest.act === "run" && typeof rest.call.retry === "string");
+      if (asks) { socket.post({ ...rest, tap: tapped } as ClientFrame); tapped = false; } else socket.post(rest as ClientFrame);
+    }, close() { reconnecting = false; socket.close(); }, open: (request: Parameters<typeof socket.open>[0], sink: Parameters<typeof socket.open>[1], admitted: () => Promise<void>) => {
       let joined: string | undefined;
       return socket.open(request, {
-        frame: (f) => { if (f.t === "sync") reconnecting = false; if (f.t === "end") { reconnecting = false; if (current.get(account) === joined) current.delete(account); } touched(); sink.frame(f); },
+        frame: (f) => { if (f.t === "sync") reconnecting = false; if (f.t === "end") { reconnecting = false; if (current.get(account) === joined) current.delete(account); } touched(); const pay = f as unknown as PayFrame; if (pay.t === "pay") pays.push({ name, ...pay }); else sink.frame(f); },
         // 連上了還要等到整間的內容才算接好：電腦忙的時候中間會隔很久
         connection: (state) => { reconnecting = state !== "replaced"; touched(); sink.connection(state); },
       }, async () => { joined = current.get(account); await admitted(); });
@@ -152,15 +180,16 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
     busy.push(() => networkUp && reconnecting && !closed);
     return {
       name,
-      sdk: { room: api, on(event: RoomEventName, fn: never) { listeners.set(event, [...(listeners.get(event) ?? []), fn]); }, capabilities: () => ({ rooms: true }) } as LocalPerson["sdk"],
+      sdk: { room: api, on(event: RoomEventName, fn: never) { listeners.set(event, [...(listeners.get(event) ?? []), fn]); }, capabilities: () => ({ rooms: true, ...(ai ? { roomAi: true } : {}), ...(ask ? { roomAsk: true } : {}) }) } as LocalPerson["sdk"],
       panels,
+      async tap<T = void>(act?: () => T): Promise<Awaited<T>> { port.post({ t: "touch" }); tapped = true; let done: T; try { done = act?.() as T; } finally { tapped = false; } return await done; },
       mute(others) { mutes.set(account, others.map((p) => keys.get(p.name)!)); waiting += 1; void stubOf(current.get(account)!).setMutes(account, mutes.get(account)!).finally(() => { waiting -= 1; touched(); }); },
       preview: (code) => stubOf(code).preview(account),
       disconnect() { networkUp = false; for (const ws of [...live]) ws.close(); },
       connect() { networkUp = true; touched(); },
       hide: (hidden) => socket.hidden(hidden),
-      reload() { closed = true; socket.stop(); return person(name, account, { version: opts.version }); },
-      window: (more = {}) => person(name, account, { version: opts.version, ...more }),
+      reload() { closed = true; socket.stop(); return person(name, account, { version: opts.version }, num); },
+      window: (more = {}) => person(name, account, { version: opts.version, ...more }, num),
     };
   };
   const busy: Array<() => boolean> = [];
@@ -170,18 +199,28 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
   /** 等到每一則都送到、處理完、該收的人也收到，不靠猜要等多久：第一趟確認房間都處理了，第二趟確認大家都收到。 */
   const settle = async () => {
     for (;;) {
-      while (waiting || busy.some((b) => b())) await wait(1);
+      while (waiting || billing?.busy() || busy.some((b) => b())) await wait(1);
       const before = moves;
       for (const { code, conn } of gone.splice(0)) while (code && await attached(code, conn)) await wait(1);
       await round(); await round();
       await wait(0);
-      if (moves === before && !waiting && !gone.length && !busy.some((b) => b())) break;
+      if (moves === before && !waiting && !billing?.busy() && !gone.length && !busy.some((b) => b())) break;
     }
     if (evict) for (const code of codes) await evictDurableObject(stubOf(code)).catch(() => {});
   };
   return {
     site: (name, up) => sites.get(name)!(up),
-    person: (name, opts = {}) => person(name, `account-${++people}-${name}`, { ...opts }),
+    enterCalls: () => enterCount,
+    person: (name, opts = {}) => { const num = 10_000 + ++people; names.set(num, name); return person(name, `account-${people}-${name}`, { ...opts }, num); },
+    billing, pays,
+    ai: {
+      setStatus: (code, status) => billing!.setStatus(roomIdOf(code), status),
+      setPayer(code, who) { waiting += 1; void stubOf(code).membership(keys.get(who.name)!).then((m) => { billing!.setPayer(roomIdOf(code), m!.memberId); }).finally(() => { waiting -= 1; touched(); }); },
+      limits: (more: Partial<LocalRoomAiLimits>) => { Object.assign(billing!.limits, more); },
+      refuse(code, times = 1) { for (let i = 0; i < times; i += 1) billing!.refusals.push(code); },
+      calls: billing?.calls ?? [],
+      asks,
+    },
     settle,
     async withdraw(code) { await stubOf(code).withdraw(); },
     async advance(ms) {
@@ -196,11 +235,12 @@ export function harness(evict = false): Omit<RoomHarness, "person"> & Pick<Local
   };
 }
 
-beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: Date.now() }); });
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"], now: Date.now() }); outside.gate = async () => true; });
 afterEach(async () => { 
   for (const stop of stops.splice(0)) stop();
   await wait(20);
   for (const code of used) await runInDurableObject(stubOf(code), (_o, state) => state.storage.deleteAlarm());
   used.clear();
+  outside.gate = null;
   vi.useRealTimers();
 });

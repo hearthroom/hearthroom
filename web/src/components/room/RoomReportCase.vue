@@ -9,6 +9,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, type RouteLocationRaw } from "vue-router";
 import { useI18n } from "vue-i18n";
+import RoomCaseCode from "./RoomCaseCode.vue";
 import RoomMuteSheet from "./RoomMuteSheet.vue";
 import { ApiError } from "@/lib/api";
 import { confirmDialog } from "@/lib/confirm";
@@ -189,6 +190,7 @@ onMounted(load);
       <header class="case__head">
         <h3 ref="heading" tabindex="-1">{{ name }}<span v-if="data.restricted" class="case__tag">R18</span></h3>
         <p class="muted">{{ [caseCard(data), $t("roomReview.count", { n: data.count }, data.count), data.roomEndedAt ? $t("roomReview.roomEnded") : $t("roomReview.roomOpen")].join($t("roomReview.separator")) }}</p>
+        <RoomCaseCode v-if="data.shortCode" :code="data.shortCode" />
         <dl class="case__facts">
           <template v-if="data.closedAt">
             <div><dt>{{ $t("roomReview.fact.closed") }}</dt><dd>{{ dateTime(data.closedAt) }}</dd></div>

@@ -82,7 +82,7 @@ for (const table of ["card_update_cooldown_exempt", "card_update_events", "card_
   statements.push(env.DB.prepare("UPDATE feature_gates SET mode='group',group_id='game-preview' WHERE feature='games'"));
   // 卡片賽事：開關回到上線值，只留聖誕屆次（migrations/0228）
   statements.push(env.DB.prepare("UPDATE feature_gates SET mode='group',group_id='events-preview' WHERE feature='events'"));
-  statements.push(env.DB.prepare("UPDATE feature_gates SET mode='off',group_id=NULL WHERE feature='rooms'"));
+  statements.push(env.DB.prepare("UPDATE feature_gates SET mode='off',group_id=NULL WHERE feature IN ('rooms','room_ai','room_save')"));
   statements.push(env.DB.prepare("DELETE FROM card_event_entries"), env.DB.prepare("DELETE FROM card_event_groups WHERE event_id<>'xmas-2026'"));
   statements.push(env.DB.prepare("DELETE FROM card_events WHERE id<>'xmas-2026'"));
   await env.DB.batch(statements);
@@ -185,6 +185,15 @@ export async function roomsGate(mode: "on" | "off" | "group", ...members: number
     env.DB.prepare("UPDATE feature_gates SET mode=?, group_id=? WHERE feature='rooms'").bind(mode, mode === "group" ? "rooms-preview" : null),
     env.DB.prepare("DELETE FROM test_group_members WHERE group_id='rooms-preview'"),
     ...ids.map(id => env.DB.prepare("INSERT INTO test_group_members(group_id, member_id, added_at) VALUES ('rooms-preview', ?, 0)").bind(id)),
+  ]);
+  resetFeatureGateCache();
+}
+
+export async function roomSaveGate(mode: "on" | "off" | "group", ...members: number[]): Promise<void> {
+  const ids = await Promise.all(members.map(makeMember));
+  await env.DB.batch([
+    env.DB.prepare("UPDATE feature_gates SET mode=?, group_id=? WHERE feature='room_save'").bind(mode, mode === "group" ? "rooms-preview" : null),
+    ...(mode === "group" ? ids.map(id => env.DB.prepare("INSERT OR IGNORE INTO test_group_members(group_id, member_id, added_at) VALUES ('rooms-preview', ?, 0)").bind(id)) : []),
   ]);
   resetFeatureGateCache();
 }
@@ -439,3 +448,15 @@ export const GENERAL_RATING = evaluateRating(GENERAL_ANSWERS);
 export const ADULT_RATING = evaluateRating(ADULT_ANSWERS);
 /** 送審本文的分級部分：測試裡「成人卡／一般卡」對應限制級／普遍級的問卷。 */
 export const ratingBody = (adult: boolean) => ({ ratingAnswers: adult ? ADULT_ANSWERS : GENERAL_ANSWERS });
+
+/** 房間共同 AI 的開關，用法同 roomsGate；預設 off。 */
+export async function roomAiGate(mode: "on" | "off" | "group", ...members: number[]): Promise<void> {
+  const ids = await Promise.all(members.map(makeMember));
+  await env.DB.batch([
+    env.DB.prepare("INSERT OR IGNORE INTO test_groups(id, created_at) VALUES ('room-ai-preview', 0)"),
+    env.DB.prepare("UPDATE feature_gates SET mode=?, group_id=? WHERE feature='room_ai'").bind(mode, mode === "group" ? "room-ai-preview" : null),
+    env.DB.prepare("DELETE FROM test_group_members WHERE group_id='room-ai-preview'"),
+    ...ids.map(id => env.DB.prepare("INSERT INTO test_group_members(group_id, member_id, added_at) VALUES ('room-ai-preview', ?, 0)").bind(id)),
+  ]);
+  resetFeatureGateCache();
+}
