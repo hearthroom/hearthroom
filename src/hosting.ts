@@ -149,7 +149,9 @@ function submissionRefusal(v:WorkVisibility):{reason:string;hint:string}{
  */
 async function declaresNewRatingOrFandom(db:D1Database,card:CardRow|null,rating:RatingResult,fandom:ResolvedFandom|null):Promise<boolean>{
  if(!card?.approved_version_id)return false;
- if(fandom&&fandom.key!==(card.fandom_key??''))return true;
+ // 站方改過的原作核准後仍是站方的值，作者怎麼填都不會變
+ if(fandom&&fandom.key!==(card.fandom_key??'')
+  &&!await db.prepare('SELECT 1 FROM moderation_state WHERE provider=? AND source_role_id=? AND fandom_override IS NOT NULL').bind(card.provider,card.source_role_id).first())return true;
  const approved=currentAnswers(await db.prepare('SELECT rating_answers FROM hosting_versions WHERE version_id=?').bind(card.approved_version_id).first<string>('rating_answers')).ratingAnswers;
  if(!approved)return rating.rating!==card.rating;
  const before=evaluateRating(approved),after=evaluateRating(rating.answers);

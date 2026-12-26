@@ -181,6 +181,18 @@ describe("what a submission without revisions may not do", () => {
     expect((await submit({ ...plain(), fandom: "Another Saga" })).status).toBe(200);
   });
 
+  it("does not take the author's original work as a change once a reviewer has corrected it", async () => {
+    const body = () => ({ ...plain(), fandom: "Example Saga" });
+    await approve((await submit(body())).json.versionId);
+    const corrected = JSON.stringify({ fandom: "Corrected Saga", qid: null, key: "corrected saga", search: "corrected saga" });
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO moderation_state(provider,source_role_id,fandom_override) VALUES('arkolink',?,?) ON CONFLICT(provider,source_role_id) DO UPDATE SET fandom_override=excluded.fandom_override").bind(CARD, corrected),
+      env.DB.prepare("UPDATE cards SET fandom='Corrected Saga',fandom_key='corrected saga' WHERE source_role_id=?").bind(CARD),
+    ]);
+    expect((await submit(body())).json.detail?.reason).toBe("approved_content_unchanged");
+    expect((await submit({ ...body(), ...ratingBody(true) })).status).toBe(200);
+  });
+
   it("does not take an update note, or a rating the reviewers changed, as the author's change", async () => {
     await approve((await submit(plain())).json.versionId);
     expect((await submit({ ...plain(), updateKind: "major", updateNote: "A synthetic note" })).json.error).toBe("visibility_restricted");
