@@ -98,12 +98,12 @@ export function fakeBilling(write: LocalRoomAi, touched: () => void = () => {}, 
     const { roomId } = body;
     const answer: RoomAiAnswer = room.billing.call(order, {
       hold(callId) { void tell({ action: "hold", roomId, callId, bytes: 262_144 }); return true; },
-      progress(callId, text) { void tell({ action: "progress", roomId, callId, text }); },
-      result({ callId, ref, retryId: retry, to: back, status, content, toolResult, reasonCode }) { void tell({ action: "result", roomId, callId, ai: { id: ref.context, instance: ref.instance, source: ref.source }, step: ref.step, retryId: retry, to: back, status, reasonCode: reasonCode ?? "", content, toolResult }); },
+      progress(callId, text, attemptId, to) { void tell({ action: "progress", roomId, callId, attemptId, to, text }); },
+      result({ callId, attemptId, ref, retryId: retry, to: back, status, content, toolResult, reasonCode }) { void tell({ action: "result", roomId, callId, attemptId, ai: { id: ref.context, instance: ref.instance, source: ref.source }, step: ref.step, retryId: retry, to: back, status, reasonCode: reasonCode ?? "", content, toolResult }); },
     });
     if (!answer.ok) return refused("room_call_refused", 409, { reason: answer.reason, ...(answer.retryAfterMs === undefined ? {} : { retryAt: Date.now() + answer.retryAfterMs }), ...state(room) });
-    const { callId, reused, sameInput, status } = answer;
-    return Response.json({ callId, reused, ...(reused ? { sameInput } : {}), status, ...state(room) }, { status: reused ? 200 : 202 });
+    const { callId, attemptId, to: audience, reused, sameInput, status } = answer;
+    return Response.json({ callId, attemptId, to: audience, reused, ...(reused ? { sameInput } : {}), status, ...state(room) }, { status: reused ? 200 : 202 });
   })());
 
   return {

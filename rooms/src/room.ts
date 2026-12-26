@@ -390,7 +390,7 @@ export class Room extends DurableObject<Env> {
     switch (notice.action) {
       case "funding": await this.apply(engine.aiFunding(notice.funding, now)); this.paid(payOf(body)); return {};
       case "hold": { const { held, out } = engine.aiHold(notice.callId, now); await this.apply(out); return { held }; }
-      case "progress": { const { running, out } = engine.aiProgress(notice.callId, notice.text, now); await this.apply(out); return running ? {} : { ended: true }; }
+      case "progress": { const { running, out } = engine.aiProgress(notice.callId, notice.text, now, notice.attemptId, notice.to); await this.apply(out); return running ? {} : { ended: true }; }
       case "release": await this.apply(engine.aiRelease(notice.callId, now)); return {};
       case "result": await this.apply(engine.aiResult(notice.report, now)); this.mark("ai", `result_${["complete", "interrupted", "stopped"].includes(notice.report.status) ? notice.report.status : "failed"}`); return { stored: true };
     }

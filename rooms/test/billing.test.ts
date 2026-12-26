@@ -44,8 +44,11 @@ describe("計費伺服器送來的", () => {
     expect(await say({ action: "later", roomId })).toEqual([200, {}]);
     expect(await say({ action: "funding", roomId, revision: 1, ai: { status: "ready" }, funding: null })).toEqual([200, {}]);
     expect(await say({ action: "hold", roomId, callId: "c", bytes: 1 })).toEqual([200, { held: false }]);
-    expect(await say({ action: "progress", roomId, callId: "c", text: "a" })).toEqual([200, { ended: true }]);
-    for (const text of [undefined, 1, "x".repeat(65_537)]) expect(await say({ action: "progress", roomId, callId: "c", text })).toEqual([400, null]);
+    const attemptId = "11111111-1111-4111-a111-111111111111";
+    const progress = { action: "progress", roomId, callId: "c", text: "a", attemptId, to: "everyone" };
+    expect(await say(progress)).toEqual([200, { ended: true }]);
+    for (const bad of [{ attemptId: undefined }, { attemptId: "bad" }, { to: undefined }, { to: [1] }]) expect(await say({ ...progress, ...bad })).toEqual([400, null]);
+    for (const text of [undefined, 1, "x".repeat(65_537)]) expect(await say({ ...progress, text })).toEqual([400, null]);
     expect(await say({ action: "result", roomId, callId: "c", ai: { id: "x", source: "card" }, step: "1", retryId: null, to: "lead", status: "complete", content: "" })).toEqual([200, { ended: true }]);
     expect(await tables("DDDDDDDDDD")).toEqual([]);
   });
@@ -55,8 +58,8 @@ describe("計費伺服器送來的", () => {
     const { rooms, people: [a, b], code } = await table(["A", "B"], () => new Promise((done) => { finish = done; }));
     const run = a.sdk.room.ai.run("dm", {}, { step: "1", to: "everyone" });
     await rooms.settle();
-    const callId = await runInDurableObject(stubOf(code), (_o, s) => (JSON.parse(String(s.storage.sql.exec("SELECT json FROM calls").one().json)) as { callId: string }).callId);
-    const says = async (text: string) => (await notify({ action: "progress", roomId: idOf(code), callId, text })).json();
+    const { callId, attemptId } = await runInDurableObject(stubOf(code), (_o, s) => JSON.parse(String(s.storage.sql.exec("SELECT json FROM calls").one().json)) as { callId: string; attemptId: string });
+    const says = async (text: string) => (await notify({ action: "progress", roomId: idOf(code), callId, attemptId, to: "everyone", text })).json();
     expect(await says("雨停")).toEqual({});
     await rooms.settle();
     expect(b.sdk.room.ai.running()[0].text).toBe("雨停");
