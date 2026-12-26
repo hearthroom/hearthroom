@@ -288,10 +288,11 @@ export class Room extends DurableObject<Env> {
     return found ? { roomId: this.ctx.id.toString(), ...found } : null;
   }
 
-  /** 進房前的平台頁面用。進不去的一律 null。 */
+  /** 進房前的平台頁面用。進不去的一律 null；站方關掉房間 AI 時不顯示支付者。 */
   async preview(accountKey: string): Promise<RoomPreview & { funding: { mode: string; payers: Array<{ name: string; avatarUrl: string }> } | null } | null> {
     const seen = this.engine?.preview(accountKey);
     if (!seen) return null;
+    if (this.engine!.aiShut) return { ...seen, funding: null };
     const { mode, payers } = this.pay() ?? { mode: null, payers: [] };
     const faces = payers.flatMap((id) => this.engine!.face(id) ?? []);
     return { ...seen, funding: mode && faces.length ? { mode, payers: faces } : null };
@@ -346,6 +347,11 @@ export class Room extends DurableObject<Env> {
     if (pay) try { ws.send(JSON.stringify({ t: "pay", roomId: this.ctx.id.toString(), revision: pay.revision } satisfies PayFrame)); } catch { /* 已經斷了 */ }
   }
   private get billed() { return !!(this.env.BILLING_URL && this.env.BILLING_SECRET); }
+  /** 這間房原開房者的站內帳號鍵（分組開關一律看這一位）；房間不存在或原開房者紀錄已清除是 null。 */
+  async aiHostKey(): Promise<string | null> {
+    await this.wake();
+    return this.engine?.creatorAccountKey ?? null;
+  }
   /** 主站開局要附的：名單，與房主的帳號編號（保留房另附 keepDays）。這間房不在、不知道房主是誰、或這裡沒接計費伺服器是 null。 */
   async aiRoster(): Promise<{ host: number; roster: WireRoster; keepDays?: number } | null> {
     await this.wake();
@@ -426,11 +432,18 @@ export class Room extends DurableObject<Env> {
     }
   }
   protected askGate(people: string[]): Promise<unknown> { const site = this.env.SITE_TELEMETRY; return site?.roomAiOpen ? Promise.resolve(site.roomAiOpen(people)) : Promise.reject(new Error("no site")); }
-  /** 問一次主站。答案不管多晚到都算數，除非已經有更晚問的答案；沒有明確說開或關是 null。 */
+  /** 問一次主站。答案不管多晚到都算數，除非已經有更晚問的答案；沒有明確說開或關是 null。分組開關一律只查原開房者一人。 */
   private async askSite(): Promise<boolean | null> {
+    if (!this.engine) return null;
     const asked = Date.now();
+    const hostKey = this.engine.creatorAccountKey;
     let answer: unknown = null;
-    try { answer = await this.askGate(this.engine?.people ?? []); } catch { /* 問不到 */ }
+    if (!hostKey) {
+      // 原開房者紀錄已不存在（例如帳號刪除）：直接當作沒開，不送空名單去問主站
+      answer = false;
+    } else {
+      try { answer = await this.askGate([hostKey]); } catch { /* 問不到 */ }
+    }
     if (typeof answer !== "boolean") return null;
     const site = this.site!;
     if (asked < site.asked) return site.openAt > 0;

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, expect, it } from "vitest";
 import { checkBody } from "../shared/harbor-signature";
 import { openRoomAi } from "../src/room-ai-open";
 import type { Env } from "../src/types";
-import { resetDb, restoreUpstream } from "./helpers";
+import { makeMember, resetDb, restoreUpstream, roomAiGate } from "./helpers";
 
 const ROOM = "f".repeat(64);
 const extension = { workshopId: "w1", releaseId: "r1", version: 1, name: "n", rating: "G", kinds: ["rules"], contentHash: "h" };
@@ -13,11 +13,13 @@ let sent: Array<{ url: string; raw: string; signature: string | null }> = [];
 let reply = () => Response.json({ revision: 1, ai: { status: "needs_payer" }, funding: null });
 let steps: string[] = [];
 const room = { aiRoster: async () => { steps.push("roster"); return { host: 51001, roster }; }, aiOpened: async (body: Record<string, unknown>) => { steps.push(`opened ${(body.ai as { status: string }).status}`); return true; } };
+const roomWithHost = (hostKey: string | null) => ({ ...room, aiHostKey: async () => { steps.push("hostKey"); return hostKey; } });
 const configured = (more: Partial<Env> = {}) => ({ ...env, ROOM_BILLING_URL: "https://billing.test/open/v1/hosting/rooms", ROOM_BILLING_SECRET: "site-key", ...more }) as unknown as Env;
 const snapshot = (roomFunding?: unknown) => ({ get: async () => ({ json: async () => ({ schema: 2, roleDetail: { roomFunding }, authorAsset: {} }) }) }) as never;
 
 beforeEach(async () => {
   await resetDb();
+  await roomAiGate("on");
   sent = []; steps = []; reply = () => Response.json({ revision: 1, ai: { status: "needs_payer" }, funding: null });
   globalThis.fetch = (async (url: string, init: RequestInit) => { sent.push({ url: String(url), raw: init.body as string, signature: new Headers(init.headers).get("Harbor-Signature") }); return reply(); }) as typeof fetch;
   await env.DB.batch([
@@ -55,4 +57,31 @@ it("補開：從鎖住的快照看有沒有宣告；計費伺服器拒絕或連�
   expect(steps).toEqual(["roster", "roster", "roster"]);
   reply = () => Response.json({ revision: 1, ai: { status: "ready" }, funding: null });
   expect(await openRoomAi(again, ROOM, room, "en")).toBe(true);
+});
+
+it("room_ai 關掉或分組未涵蓋原開房者時不開局、也不動名單（不預發 pay 給頁面）；原開房者在分組內即使非分組隊友補開也開得成", async () => {
+  await listed();
+  const [hostInGroup, outsiderHost] = [await makeMember(5301), await makeMember(5302)];
+  const again = configured({ ROOM_SNAPSHOTS: snapshot({ modes: ["host"] }) });
+
+  // off：直接擋，不查 aiHostKey、不叫 aiRoster、不打計費
+  await roomAiGate("off");
+  expect(await openRoomAi(again, ROOM, roomWithHost(hostInGroup), "zh-Hant", true)).toBe(false);
+  expect([sent, steps]).toEqual([[], []]);
+
+  // group：原開房者不在名單內 → 只問 aiHostKey、絕不叫 aiRoster 或計費
+  await roomAiGate("group", 5301);
+  expect(await openRoomAi(again, ROOM, roomWithHost(outsiderHost), "zh-Hant", true)).toBe(false);
+  expect([sent, steps]).toEqual([[], ["hostKey"]]);
+
+  // group：原開房者紀錄不存在（null）→ 直接擋
+  steps = [];
+  expect(await openRoomAi(again, ROOM, roomWithHost(null), "zh-Hant", true)).toBe(false);
+  expect([sent, steps]).toEqual([[], ["hostKey"]]);
+
+  // group：原開房者在名單內 → 補開（即使不看呼叫者身分）照常開局成功
+  steps = [];
+  expect(await openRoomAi(again, ROOM, roomWithHost(hostInGroup), "zh-Hant")).toBe(true);
+  expect(sent).toHaveLength(1);
+  expect(steps).toEqual(["hostKey", "roster", "opened needs_payer"]);
 });

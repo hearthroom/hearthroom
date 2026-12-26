@@ -10,7 +10,7 @@ import { recordMemberRoomParticipation } from "../src/room-reports";
 import { ROOM_REVIEW_SQL, ROOM_SWEEP_ACTIVE_WINDOW_MS } from "../src/room-sweep";
 import { ROOM_SAVE_D1_BUFFER_MS, ROOM_SAVE_KEEP_DAYS_SETTING_KEY, touchRoomCardVersion } from "../src/room-version";
 import { HttpError, type Env } from "../src/types";
-import { bearer, identities, makeMember, resetDb, restoreUpstream, roomsGate, roomSaveGate } from "./helpers";
+import { bearer, identities, makeMember, resetDb, restoreUpstream, roomAiGate, roomsGate, roomSaveGate } from "./helpers";
 
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -230,6 +230,7 @@ describe("房間存檔（主站開關、D1 緩衝、同步與巡查）", () => {
     expect(sRow?.last_referenced_at).toBe(now);
 
     // 驗證 openRoomAi：一般房不送 keepDays、保留房送 keepDays
+    await roomAiGate("on");
     const payloads: Array<Record<string, unknown>> = [];
     const origFetch = globalThis.fetch;
     globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
