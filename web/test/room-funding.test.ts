@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { effectScope, nextTick, shallowRef } from "vue";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { FundingError, fundingModes, startFunding, stopFunding, useRoomFunding, type FundingEvent, type FundingState, type RoomFundingLink } from "../src/lib/room-funding";
+import { FUNDING_TERMS, FundingError, fundingModes, startFunding, stopFunding, useRoomFunding, type FundingEvent, type FundingState, type RoomFundingLink } from "../src/lib/room-funding";
 
 type Mine = NonNullable<FundingState["mine"]>;
 const at = (revision: number, over: Partial<FundingState> = {}): FundingState => ({ revision, available: true, ai: { status: "needs_payer" }, funding: null, mine: null, ...over });
@@ -240,7 +240,7 @@ it.each([
     const [url, init] = vi.mocked(fetch).mock.calls.at(-1)!;
     expect(url).toMatch(/room-funding\/start$/);
     expect(new Headers(init!.headers).get("Idempotency-Key")).toBe("key-" + mode);
-    expect(JSON.parse(String(init!.body))).toEqual({ roomId: "r1", mode, creditLimit: 500, termsVersion: "2026-12-26" });
+    expect(JSON.parse(String(init!.body))).toEqual({ roomId: "r1", mode, creditLimit: 500, termsVersion: FUNDING_TERMS });
   }
   expect(asked).toHaveLength(modes.length + 1);
 });

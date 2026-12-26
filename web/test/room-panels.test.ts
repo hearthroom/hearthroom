@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, reactive, ref, type App, type Component } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
+import { FUNDING_TERMS } from "../src/lib/room-funding";
 import { i18n, loadRoomsMessages } from "../src/lib/i18n";
 
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "room", setSurface: () => {} }));
@@ -650,7 +651,7 @@ describe("AI 積分", () => {
     expect(panel.querySelectorAll("button, input")).toHaveLength(1);
     replies["POST /room-funding/start"] = () => ({ body: mineNow() });
     await click("pay-submit");
-    expect(at("start").map((r) => r.body)).toEqual([{ roomId: "r1", mode: "host", termsVersion: "2026-12-26", creditLimit: null }]);
+    expect(at("start").map((r) => r.body)).toEqual([{ roomId: "r1", mode: "host", termsVersion: FUNDING_TERMS, creditLimit: null }]);
     expect(byId("pay-submit")).toBeNull();
     expect(text()).toContain("AI 積分由你支付");
   });

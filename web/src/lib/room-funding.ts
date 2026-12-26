@@ -12,7 +12,7 @@ import { UPSTREAM_API } from "./config";
 export interface RoomFundingLink { roomId: string; revision: number }
 
 /** 「由我支付」與「積分說明」是哪一版。改了面板或說明頁（RoomCreditsPage）的意思，要和計費伺服器一起換。 */
-export const FUNDING_TERMS = "2026-12-26";
+export const FUNDING_TERMS = "2026-12-26-v2-tbd";
 export type FundingMode = "host" | "split";
 export interface FundingStart { roomId: string; mode?: FundingMode; creditLimit: number | null }
 export type FundingAi = "ready" | "needs_payer" | "payer_short" | "card_unavailable" | "off";

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { createApp } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
+import { dateOnly } from "../src/lib/format";
 import { applyLocale, i18n } from "../src/lib/i18n";
 import { FUNDING_TERMS } from "../src/lib/room-funding";
 import RoomCreditsPage from "../src/pages/RoomCreditsPage.vue";
@@ -22,7 +23,8 @@ it.each(["zh-Hant", "zh-Hans", "en", "ja", "ko"])("%s：五段、沒有漏填的
   expect(host.querySelector("section:last-child p:last-child")!.textContent).toContain("24");
   expect(host.textContent).not.toMatch(/[{}]|rooms\./);
   for (const key of ["rooms.pay.title", "rooms.pay.stop", "rooms.pay.method", "rooms.spending.title", "wallet.records"]) expect(host.textContent).toContain(i18n.global.t(key));
-  expect(host.querySelector("time")!.getAttribute("datetime")).toBe(FUNDING_TERMS);
-  expect(host.querySelector("time")!.textContent).toMatch(/2026.*26|26.*2026/);
+  const termsDate = FUNDING_TERMS.slice(0, 10);
+  expect(host.querySelector("time")!.getAttribute("datetime")).toBe(termsDate);
+  expect(host.querySelector("time")!.textContent).toContain(dateOnly(Date.parse(`${termsDate}T12:00:00`) / 1000));
   app.unmount();
 });
