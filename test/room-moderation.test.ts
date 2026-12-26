@@ -1049,14 +1049,79 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       batchSize: 10,
       codeGenerator: () => bfCodes[bfIdx++] ?? "RR-LEGC-4444",
     });
-    expect(bf1).toEqual({ updated: 2, remaining: 0 });
+    expect(bf1).toEqual({ updated: 2, hasMore: false });
     const leg1After = await env.DB.prepare("SELECT short_code FROM room_report_groups WHERE id = ?").bind(legacyId1).first<{ short_code: string }>();
     const leg2After = await env.DB.prepare("SELECT short_code FROM room_report_groups WHERE id = ?").bind(legacyId2).first<{ short_code: string }>();
     expect(new Set([leg1After?.short_code, leg2After?.short_code])).toEqual(new Set(["RR-LEGA-2222", "RR-LEGB-3333"]));
     // Re-running backfill is a pure no-op and never overwrites existing short codes.
     const bf2 = await backfillRoomReportShortCodes(env.DB, { batchSize: 10 });
-    expect(bf2).toEqual({ updated: 0, remaining: 0 });
+    expect(bf2).toEqual({ updated: 0, hasMore: false });
     expect((await env.DB.prepare("SELECT short_code FROM room_report_groups WHERE id = ?").bind(legacyId1).first<{ short_code: string }>())?.short_code).toBe(leg1After?.short_code);
+
+    // Multi-batch backfill read-row bound: 250 legacy NULL rows processed in batches of 100 MUST NOT
+    // scan all remaining rows via COUNT(*); each batch reads <= 201 rows (101 select + 100 updates),
+    // regardless of total backlog size.
+    const bulkNow = Date.now();
+    for (let start = 0; start < 250; start += 50) {
+      const stmts: D1PreparedStatement[] = [];
+      for (let i = start; i < start + 50; i++) {
+        stmts.push(
+          env.DB.prepare(`
+            INSERT INTO room_report_groups (
+              id, short_code, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
+              created_at, due_at, count, revision
+            ) VALUES (?, NULL, ?, ?, 'normal', NULL, 'Wolf', 'v1', 0, NULL, ?, ?, 1, 1)
+          `).bind(crypto.randomUUID(), `RMBULK${String(i).padStart(4, "0")}`, bobId, bulkNow, bulkNow + 86_400_000),
+        );
+      }
+      await env.DB.batch(stmts);
+    }
+    let measuredRowsRead = 0;
+    const countingDb = new Proxy(env.DB, {
+      get(target, prop, receiver) {
+        if (prop === "prepare") {
+          return (sql: string) => {
+            const stmt = target.prepare(sql);
+            const wrapStmt = (s: D1PreparedStatement): D1PreparedStatement => new Proxy(s, {
+              get(st, p, r) {
+                if (p === "bind") return (...args: unknown[]) => wrapStmt(st.bind(...args));
+                if (p === "all" || p === "run") {
+                  return async (...args: unknown[]) => {
+                    const res = await (st[p] as (...a: unknown[]) => Promise<D1Result>)(...args);
+                    measuredRowsRead += Number((res.meta as { rows_read?: number } | undefined)?.rows_read ?? 0);
+                    return res;
+                  };
+                }
+                const v = Reflect.get(st, p, r);
+                return typeof v === "function" ? v.bind(st) : v;
+              },
+            });
+            return wrapStmt(stmt);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    measuredRowsRead = 0;
+    const bulk1 = await backfillRoomReportShortCodes(countingDb, { batchSize: 100 });
+    expect(bulk1).toEqual({ updated: 100, hasMore: true });
+    expect(measuredRowsRead).toBe(201);
+
+    measuredRowsRead = 0;
+    const bulk2 = await backfillRoomReportShortCodes(countingDb, { batchSize: 100 });
+    expect(bulk2).toEqual({ updated: 100, hasMore: true });
+    expect(measuredRowsRead).toBe(201);
+
+    measuredRowsRead = 0;
+    const bulk3 = await backfillRoomReportShortCodes(countingDb, { batchSize: 100 });
+    expect(bulk3).toEqual({ updated: 50, hasMore: false });
+    expect(measuredRowsRead).toBe(100);
+
+    measuredRowsRead = 0;
+    const bulk4 = await backfillRoomReportShortCodes(countingDb, { batchSize: 100 });
+    expect(bulk4).toEqual({ updated: 0, hasMore: false });
+    expect(measuredRowsRead).toBeLessThanOrEqual(1);
 
     // P1 close-race: second reporter reads openGroup G1, reviewer closes G1 via real close route BEFORE reporter's batch runs ->
     // new report MUST succeed into a fresh open group G2 (distinct UUID + distinct shortCode), never 503!
@@ -1114,5 +1179,132 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     expect(newRaceGroup?.closed_at).toBeNull();
     expect(newRaceGroup?.count).toBe(1);
     expect(newRaceGroup?.short_code).toBe(raceSecond.shortCode);
+
+    // Same-reporter follow-up close-race: reporter submits different follow-up evidence while reviewer closes G1
+    // between read and batch -> MUST re-evaluate as a brand-new case (`appended: false`, `audit_log.action = 'received'`,
+    // and increment `game_action_limits` short-window count!).
+    const daveId = await makeMember(71004);
+    const makeTextBridge = (targetAccountKey: string, text: string): RoomReportBridge => ({
+      async extractEvidence({ roomCode }) {
+        return {
+          ok: true,
+          evidence: {
+            roomCode,
+            targetAccountKey,
+            cardId: null,
+            cardVersion: "v1",
+            restricted: false,
+            roomEndedAt: null,
+            retentionMs: 86_400_000,
+            messages: [
+              { seq: 1, at: 1000, speakerRole: "reporter", asLead: false, text: "hello" },
+              { seq: 2, at: 2000, speakerRole: "target", asLead: false, text },
+            ],
+          },
+        };
+      },
+    });
+    const sameNow = Date.now() + 10_000;
+    const sameFirst = await submitRoomReport(env.DB, {
+      roomCode: "ROOMSAME01",
+      reporterId: daveId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeTextBridge(bobId, "first bad message"),
+      now: sameNow,
+    });
+    const limitBefore = await env.DB.prepare(
+      "SELECT count FROM game_action_limits WHERE operation = 'room_report_10m' AND subject = ?",
+    ).bind(daveId).first<{ count: number }>();
+    expect(limitBefore?.count).toBe(1);
+
+    let sameClosedDuringRace = false;
+    const sameRacingDb = new Proxy(env.DB, {
+      get(target, prop, receiver) {
+        if (prop === "batch") {
+          return async (stmts: D1PreparedStatement[]) => {
+            if (!sameClosedDuringRace) {
+              sameClosedDuringRace = true;
+              const res = await call(`/v1/moderation/room-reports/${sameFirst.groupId}/close`, {
+                method: "POST",
+                token: "rev1",
+                body: { result: "dismissed", disposition: "none", internalNote: "Closed during append race", revision: 1, operationId: crypto.randomUUID() },
+              });
+              expect(res.status).toBe(200);
+            }
+            return target.batch(stmts);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const sameSecond = await submitRoomReport(sameRacingDb, {
+      roomCode: "ROOMSAME01",
+      reporterId: daveId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeTextBridge(bobId, "second different bad message"),
+      now: sameNow + 1000,
+    });
+    expect(sameClosedDuringRace).toBe(true);
+    expect(sameSecond.stored).toBe(true);
+    expect(sameSecond.appended).toBe(false);
+    expect(sameSecond.groupId).not.toBe(sameFirst.groupId);
+    expect(sameSecond.shortCode).toMatch(SHORT_CODE_RE);
+    expect(sameSecond.shortCode).not.toBe(sameFirst.shortCode);
+    const sameSecondAudit = await env.DB.prepare(
+      "SELECT action FROM audit_log WHERE subject_kind = 'room_report' AND subject_id = ? AND actor_member_id = ?",
+    ).bind(sameSecond.groupId, daveId).first<{ action: string }>();
+    expect(sameSecondAudit?.action).toBe("received");
+    const limitAfter = await env.DB.prepare(
+      "SELECT count FROM game_action_limits WHERE operation = 'room_report_10m' AND subject = ?",
+    ).bind(daveId).first<{ count: number }>();
+    expect(limitAfter?.count).toBe(2);
+
+    // Same-reporter follow-up with IDENTICAL evidence racing with close -> re-evaluates and deduplicates cleanly!
+    let dedupClosedDuringRace = false;
+    const dedupRacingDb = new Proxy(env.DB, {
+      get(target, prop, receiver) {
+        if (prop === "batch") {
+          return async (stmts: D1PreparedStatement[]) => {
+            if (!dedupClosedDuringRace) {
+              dedupClosedDuringRace = true;
+              const res = await call(`/v1/moderation/room-reports/${sameSecond.groupId}/close`, {
+                method: "POST",
+                token: "rev1",
+                body: { result: "dismissed", disposition: "none", internalNote: "Closed during dedup race", revision: 1, operationId: crypto.randomUUID() },
+              });
+              expect(res.status).toBe(200);
+            }
+            return target.batch(stmts);
+          };
+        }
+        const value = Reflect.get(target, prop, receiver);
+        return typeof value === "function" ? value.bind(target) : value;
+      },
+    });
+    const sameDedup = await submitRoomReport(dedupRacingDb, {
+      roomCode: "ROOMSAME01",
+      reporterId: daveId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeTextBridge(bobId, "second different bad message"),
+      now: sameNow + 2000,
+    });
+    expect(dedupClosedDuringRace).toBe(true);
+    expect(sameDedup.deduplicated).toBe(true);
+    expect(sameDedup.appended).toBe(false);
+    expect(sameDedup.groupId).toBe(sameSecond.groupId);
+    const limitAfterDedup = await env.DB.prepare(
+      "SELECT count FROM game_action_limits WHERE operation = 'room_report_10m' AND subject = ?",
+    ).bind(daveId).first<{ count: number }>();
+    expect(limitAfterDedup?.count).toBe(2);
   });
 });
