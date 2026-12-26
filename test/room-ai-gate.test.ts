@@ -75,7 +75,7 @@ it("關掉之後最多 5 秒就答關，不等一般頁面用的快取", async (
   expect(await everyoneHas(env.DB, "room_ai", ["m"], 0)).toBe(false);
 });
 
-it("代理層依 room_ai 開關與原開房者擋 quote／start／ask（含 /rooms/:code 代理），放行 state／limits／stop／spending／ask/stop", async () => {
+it("代理層依 room_ai 開關與原開房者擋 start／ask（含 /rooms/:code 代理與大小寫重複 roomId 拒絕），放行 state／stop／spending／ask/stop", async () => {
   const [hostIn, hostOut, friend] = [await makeMember(5401), await makeMember(5402), await makeMember(5403)];
   identities({ "tok-friend": 5403 });
   const ROOM_IN = "a".repeat(64);
@@ -166,20 +166,22 @@ it("代理層依 room_ai 開關與原開房者擋 quote／start／ask（含 /roo
     return origFetch(input, init);
   });
 
-  const callProxy = (path: string, method: "GET" | "POST", body?: unknown, token?: string) =>
+  const callProxyRaw = (path: string, method: "GET" | "POST", rawBody?: string, token?: string) =>
     proxyApi(new Request(`https://sukisuki.chat/arkolink-api${path}`, {
       method,
       headers: {
         "CF-Connecting-IP": "203.0.113.7",
-        ...(body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(rawBody !== undefined ? { "Content-Type": "application/json" } : {}),
         ...(token ? bearer(token) : {}),
       },
-      body: body !== undefined ? JSON.stringify(body) : undefined,
+      body: rawBody,
     }), proxyEnv);
+  const callProxy = (path: string, method: "GET" | "POST", body?: unknown, token?: string) =>
+    callProxyRaw(path, method, body !== undefined ? JSON.stringify(body) : undefined, token);
 
-  // 1) off：直接 403 room_funding_unavailable，不查 DO、不轉上游；state／limits／stop／spending／ask/stop 照常放行
+  // 1) off：直接 403 room_funding_unavailable，不查 DO、不轉上游；state／stop／spending／ask/stop 照常放行
   await roomAiGate("off");
-  for (const path of ["/open/v1/room-funding/quote", "/open/v1/room-funding/start", "/open/v1/room-ai/ask", `/rooms/${CODE}/open/v1/room-funding/start`, `/rooms/${CODE}/open/v1/room-ai/ask`]) {
+  for (const path of ["/open/v1/room-funding/start", "/open/v1/room-ai/ask", `/rooms/${CODE}/open/v1/room-funding/start`, `/rooms/${CODE}/open/v1/room-ai/ask`]) {
     const res = await callProxy(path, "POST", { roomId: ROOM_IN }, "tok-friend");
     const json = await res.json();
     expect([res.status, json], path).toEqual([403, { error: "room_funding_unavailable" }]);
@@ -190,7 +192,6 @@ it("代理層依 room_ai 開關與原開房者擋 quote／start／ask（含 /roo
   for (const [path, method, body] of [
     ["/open/v1/room-funding/state?roomId=" + ROOM_IN, "GET", undefined],
     ["/open/v1/room-funding/spending?roomId=" + ROOM_IN, "GET", undefined],
-    ["/open/v1/room-funding/limits", "POST", { roomId: ROOM_IN, creditLimit: 100 }],
     ["/open/v1/room-funding/stop", "POST", { roomId: ROOM_IN, paymentId: "p1" }],
     ["/open/v1/room-ai/ask/stop", "POST", { roomId: ROOM_IN, step: "s1" }],
   ] as const) {
@@ -198,7 +199,7 @@ it("代理層依 room_ai 開關與原開房者擋 quote／start／ask（含 /roo
     expect(res.status, path).toBe(200);
   }
   expect(hostLookupCalls).toEqual([]);
-  expect(upstreamSeen).toHaveLength(5);
+  expect(upstreamSeen).toHaveLength(4);
 
   // 2) group：只在問 DO 一次查原開房者；原開房者在分組內放行（含原樣 body），不在或查不到都擋 403
   upstreamSeen.length = 0;
@@ -224,12 +225,24 @@ it("代理層依 room_ai 開關與原開房者擋 quote／start／ask（含 /roo
   const denyOutAskProxy = await callProxy(`/rooms/${CODE}/open/v1/room-ai/ask`, "POST", { roomId: ROOM_OUT, step: "d1" }, "tok-friend");
   expect(denyOutAskProxy.status).toBe(403);
 
-  // 房間不存在或沒帶 roomId：fail-closed 403
+  // 房間不存在、沒帶 roomId、或頂層出現重複／大小寫變體 roomId（避免繞過 Go 不分大小寫解碼）：一律 fail-closed 403
   expect((await callProxy("/open/v1/room-funding/start", "POST", { roomId: ROOM_GONE })).status).toBe(403);
   expect((await callProxy("/open/v1/room-funding/start", "POST", {})).status).toBe(403);
+  for (const tricky of [
+    `{"roomId":"${ROOM_IN}","roomID":"${ROOM_OUT}"}`,
+    `{"roomId":"${ROOM_IN}","roomId":"${ROOM_OUT}"}`,
+    `{"roomID":"${ROOM_IN}"}`,
+    `{"roomId":"${ROOM_IN}","room\\u0049d":"${ROOM_OUT}"}`,
+  ]) {
+    const res = await callProxyRaw("/open/v1/room-funding/start", "POST", tricky);
+    expect(res.status, tricky).toBe(403);
+    expect(await res.json(), tricky).toEqual({ error: "room_funding_unavailable" });
+  }
+  // 巢狀物件裡的同名鍵不誤殺，只有頂層必須唯一且精確拼寫
+  const okNested = await callProxy("/open/v1/room-ai/ask", "POST", { roomId: ROOM_IN, vars: { roomID: "nested" } });
+  expect(okNested.status).toBe(200);
 
-  // group 下非分組房的 limits／stop 仍放行
-  expect((await callProxy("/open/v1/room-funding/limits", "POST", { roomId: ROOM_OUT, creditLimit: 50 })).status).toBe(200);
+  // group 下非分組房的 stop 仍放行
   expect((await callProxy("/open/v1/room-funding/stop", "POST", { roomId: ROOM_OUT, paymentId: "p2" })).status).toBe(200);
 
   // 3) on：不查 DO，直接轉上游

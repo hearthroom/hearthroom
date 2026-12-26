@@ -101,9 +101,86 @@ function isGatedRoomAiProxyPath(path: string): boolean {
   let decoded: string;
   try { decoded = decodeURIComponent(path); } catch { return true; }
   const norm = decoded.replace(/\/+/g, '/').replace(/\/$/, '');
-  return norm === '/open/v1/room-funding/quote'
-    || norm === '/open/v1/room-funding/start'
+  return norm === '/open/v1/room-funding/start'
     || norm === '/open/v1/room-ai/ask';
+}
+
+/**
+ * 嚴格從原始 JSON 頂層物件取出唯一且精確拼寫的 `roomId`。
+ * 計費伺服器（Go encoding/json）比對欄位不分大小寫，若頂層出現重複鍵或大小寫變體（含 \u 跳脫）
+ * 如 `{"roomId":"a","roomID":"b"}`，必須一律拒絕，避免主站與計費端讀到不同房號。
+ */
+function extractUniqueRoomId(rawBody: string): string | null {
+  let parsed: unknown;
+  try { parsed = JSON.parse(rawBody); } catch { return null; }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+  const val = (parsed as Record<string, unknown>).roomId;
+  if (typeof val !== 'string' || !val || val.length > 128) return null;
+
+  let i = 0;
+  const n = rawBody.length;
+  const skipWs = () => { while (i < n && (rawBody[i] === ' ' || rawBody[i] === '\t' || rawBody[i] === '\r' || rawBody[i] === '\n')) i += 1; };
+  const readString = (): string | null => {
+    if (rawBody[i] !== '"') return null;
+    const start = i;
+    i += 1;
+    while (i < n) {
+      const ch = rawBody[i];
+      if (ch === '\\') { i += 2; continue; }
+      if (ch === '"') {
+        i += 1;
+        try { return JSON.parse(rawBody.slice(start, i)) as string; } catch { return null; }
+      }
+      i += 1;
+    }
+    return null;
+  };
+  const skipValue = (): boolean => {
+    skipWs();
+    if (i >= n) return false;
+    const ch = rawBody[i];
+    if (ch === '"') return readString() !== null;
+    if (ch === '{' || ch === '[') {
+      let depth = 0;
+      while (i < n) {
+        const c = rawBody[i];
+        if (c === '"') { if (readString() === null) return false; continue; }
+        if (c === '{' || c === '[') depth += 1;
+        else if (c === '}' || c === ']') { depth -= 1; if (depth === 0) { i += 1; return true; } }
+        i += 1;
+      }
+      return false;
+    }
+    while (i < n && rawBody[i] !== ',' && rawBody[i] !== '}' && rawBody[i] !== ']') i += 1;
+    return true;
+  };
+
+  skipWs();
+  if (rawBody[i] !== '{') return null;
+  i += 1;
+  skipWs();
+  if (rawBody[i] === '}') return null;
+
+  let roomIdKeys = 0;
+  while (i < n) {
+    skipWs();
+    const key = readString();
+    if (key === null) return null;
+    if (key.toLowerCase() === 'roomid') {
+      if (key !== 'roomId') return null;
+      roomIdKeys += 1;
+      if (roomIdKeys > 1) return null;
+    }
+    skipWs();
+    if (rawBody[i] !== ':') return null;
+    i += 1;
+    if (!skipValue()) return null;
+    skipWs();
+    if (rawBody[i] === ',') { i += 1; continue; }
+    if (rawBody[i] === '}') { i += 1; break; }
+    return null;
+  }
+  return roomIdKeys === 1 ? val : null;
 }
 
 async function readBoundedText(request: Request, maxBytes: number): Promise<string | null> {
@@ -138,8 +215,8 @@ async function readBoundedText(request: Request, maxBytes: number): Promise<stri
 }
 
 /**
- * 站方關掉 room_ai，或分組測試時該房原開房者不在名單內：擋下開始支付／報價／個人提問（403 room_funding_unavailable）。
- * state／limits／stop／spending／ask/stop 一律放行，讓已付款人可查詢、調低上限或停止支付。
+ * 站方關掉 room_ai，或分組測試時該房原開房者不在名單內：擋下開始支付／個人提問（403 room_funding_unavailable）。
+ * state／stop／spending／ask/stop 一律放行，讓已付款人可查詢或停止支付。
  */
 async function enforceRoomAiProxyGate(request: Request, env: Env, effectivePath: string): Promise<{ body?: string } | Response> {
   if (request.method !== 'POST' || !isGatedRoomAiProxyPath(effectivePath)) return {};
@@ -153,12 +230,8 @@ async function enforceRoomAiProxyGate(request: Request, env: Env, effectivePath:
   if (gate.mode === 'off') return roomFundingUnavailable();
   const rawBody = await readBoundedText(request, ROOM_AI_PROXY_MAX_BODY_BYTES);
   if (rawBody === null) return roomFundingUnavailable();
-  let parsed: unknown;
-  try { parsed = JSON.parse(rawBody); } catch { return roomFundingUnavailable(); }
-  const roomId = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-    ? (parsed as Record<string, unknown>).roomId
-    : undefined;
-  if (typeof roomId !== 'string' || !roomId || roomId.length > 128) return roomFundingUnavailable();
+  const roomId = extractUniqueRoomId(rawBody);
+  if (!roomId) return roomFundingUnavailable();
   const at = roomsOf(env);
   if (!at) return roomFundingUnavailable();
   try {
