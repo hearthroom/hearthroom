@@ -148,6 +148,31 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     expect((await mute("DELETE", "manager", target, op)).status).toBe(404);
   });
 
+  it("rooms-preview allows another reviewer to close a shorter sanction after the first reviewer loses access", async () => {
+    const now = Date.now();
+    const first = await makeReviewer(72001), second = await makeReviewer(72002);
+    const reporter = await makeMember(71050), target = await makeMember(71051);
+    await env.DB.prepare("UPDATE members SET account_class='test' WHERE id IN (?, ?)").bind(reporter, target).run();
+    for (const id of [first, second]) {
+      await env.DB.prepare("INSERT INTO test_group_members(group_id, member_id, added_at) VALUES ('rooms-preview', ?, 0)").bind(id).run();
+    }
+    const close = async (roomCode: string, token: string, disposition: string) => {
+      const report = await submitRoomReport(env.DB, {
+        roomCode, reporterId: reporter, targetMemberId: "m_target", anchorSeq: 2,
+        reason: "abuse", operationId: crypto.randomUUID(), roomBridge: makeBridge(target), now,
+      });
+      const response = await call("/v1/moderation/room-reports/" + report.groupId + "/close", {
+        method: "POST", token, body: {revision: 1, result: "upheld", disposition, internalNote: "review", operationId: crypto.randomUUID()},
+      });
+      expect(response.status).toBe(200);
+    };
+    await close("PREVIEW004", "rev1", "room_mute_7d");
+    await env.DB.prepare("DELETE FROM test_group_members WHERE member_id=?").bind(first).run();
+    await close("PREVIEW005", "rev2", "room_mute_1h");
+    expect(await readActiveRoomMute(env.DB, target, now)).toMatchObject({duration: "7d"});
+    expect(await env.DB.prepare("SELECT COUNT(*) AS n FROM room_mute_history WHERE member_id=?").bind(target).first("n")).toBe(2);
+  });
+
   it("rooms-preview never permits self review or sanctions from test to normal, including in D1", async () => {
     const now = Date.now();
     const actor = await makeReviewer(72001), reporter = await makeMember(71050);

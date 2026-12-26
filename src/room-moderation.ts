@@ -846,18 +846,17 @@ export async function closeRoomReportGroup(
   // Apply room_mute sanction atomically (only if target member still exists; never downgrade existing longer mute).
   if (muteDuration !== null) {
     const until = input.now + ROOM_MUTE_DURATION_MS[muteDuration];
-    const takesOver = "(excluded.until >= room_mutes.until)";
+    // A shorter sanction has its own history entry. Do not reapply the older
+    // sanction under a reviewer who may no longer have access to this case.
     writes.push(
       db.prepare(`
         INSERT INTO room_mutes (member_id, duration, until, reason, by_member_id, created_at)
         SELECT ?1, ?2, ?3, ?4, ?5, ?6
         WHERE ${MINE} AND EXISTS (SELECT 1 FROM members WHERE id = ?1 AND account_class = ?)
         ON CONFLICT(member_id) DO UPDATE SET
-          duration = CASE WHEN ${takesOver} THEN excluded.duration ELSE room_mutes.duration END,
-          until = CASE WHEN ${takesOver} THEN excluded.until ELSE room_mutes.until END,
-          reason = CASE WHEN ${takesOver} THEN excluded.reason ELSE room_mutes.reason END,
-          by_member_id = CASE WHEN ${takesOver} THEN excluded.by_member_id ELSE room_mutes.by_member_id END,
-          created_at = CASE WHEN ${takesOver} THEN excluded.created_at ELSE room_mutes.created_at END
+          duration = excluded.duration, until = excluded.until, reason = excluded.reason,
+          by_member_id = excluded.by_member_id, created_at = excluded.created_at
+        WHERE excluded.until >= room_mutes.until
       `).bind(g.target_member_id, muteDuration, until, structuredCode, input.actorId, input.now, auditId, g.target_account_class),
       db.prepare(`
         INSERT INTO room_mute_history (id, member_id, duration, until, reason, by_member_id, group_id, created_at)
