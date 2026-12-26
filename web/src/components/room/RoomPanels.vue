@@ -19,7 +19,7 @@ import { useSession } from "@/lib/session";
 import { mainSiteLinks } from "@/lib/site";
 import { topUpUrl } from "@/lib/topup";
 import { dateTime, whole } from "@/lib/format";
-import { askedRooms, fundingModes, rememberAsked, stopFunding, useRoomFunding, type FundingEvent, type FundingMode, type FundingState, type RoomAskNotice } from "@/lib/room-funding";
+import { askedRooms, fundingModes, fundingRefused, rememberAsked, stopFunding, useRoomFunding, type FundingEvent, type FundingMode, type FundingState, type RoomAskNotice } from "@/lib/room-funding";
 import { useLocalePath } from "@/lib/use-locale";
 import { useRoomsMessages } from "@/lib/games-messages";
 import { installPrompt } from "@/lib/pwa";
@@ -225,6 +225,12 @@ async function beforePay(mode: FundingMode, id?: string) {
 }
 const money = computed(() => { const now = funding.state.value; return now && state.value?.aiOff ? { ...now, ai: { status: "off" as const } } : now; });
 const nameOf = (id: string) => state.value?.members.find((m) => m.id === id)?.name ?? "";
+// 收起表單不等於請求失敗。只在同房、付款版本未前進且尚未收到明確結果時重用。
+const attempts = new Map<string, string>();
+watch([
+  () => state.value?.funding?.roomId,
+  () => Math.max(state.value?.funding?.revision ?? 0, money.value?.revision ?? 0),
+], () => attempts.clear());
 /** 一個人全付時才有。 */
 const payer = computed(() => money.value?.funding?.mode === "host" ? money.value.funding.payers[0] ?? null : null);
 /** 自己這時要付的是哪一種；按了停止分攤仍付到這一局結束，也算。 */
@@ -365,11 +371,13 @@ async function stopPaying() {
     if (!await funding.waitFunding() || !funding.current() || paymentId !== money.value?.mine?.paymentId || money.value.mine.status === "stopping" || !stake.value) return;
     const next = await stopFunding(token, { roomId, paymentId });
     if (state.value?.funding?.roomId !== roomId) return;
+    attempts.clear();
     funding.apply(next);
     // 停止鈕換成別的了：焦點留在面板裡，用鍵盤的人才不會掉出去
     await nextTick();
     if (view.value?.name === "payment" && !body.value?.contains(document.activeElement)) body.value?.focus({ preventScroll: true });
-  } catch {
+  } catch (err) {
+    if (state.value?.funding?.roomId === roomId && fundingRefused(err)) attempts.clear();
     if (view.value) error.value = t("rooms.actionFailed"); else toast.value = { message: t("rooms.actionFailed") };
     void funding.refresh();
   } finally {
@@ -521,7 +529,7 @@ const title = computed(() => {
 
         <!-- 改完上限回到上一張，看得到新的上限 -->
         <RoomPay
-          v-else-if="view.name === 'pay'" :key="`${view.roomId} ${view.modes}`" v-model:title="payTitle" :room-id="view.roomId" :payment-id="money?.mine?.paymentId" :before-pay="beforePay" :modes="payModes(view)" :limit="view.limit" :share="view.share" :about-href="aboutUrl"
+          v-else-if="view.name === 'pay'" :key="`${view.roomId} ${view.modes}`" v-model:title="payTitle" :room-id="view.roomId" :payment-id="money?.mine?.paymentId" :attempts="attempts" :before-pay="beforePay" :modes="payModes(view)" :limit="view.limit" :share="view.share" :about-href="aboutUrl"
           @close="back" @done="paid" @gone="(off) => { closeAll(); if (off) toast = { message: $t('rooms.pay.off') }; funding.refresh(); }"
         />
         <RoomPayment

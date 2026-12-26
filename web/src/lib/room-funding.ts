@@ -65,6 +65,8 @@ export interface FundingSpending {
 export class FundingError extends Error {
   constructor(readonly code: string, readonly status = 0, readonly retryAfter = 0) { super(code); }
 }
+/** 斷線、逾時或服務異常時，付款可能已受理。 */
+export const fundingRefused = (err: unknown): boolean => err instanceof FundingError && err.status >= 400 && err.status < 500 && err.status !== 408;
 export const fundingCode = (err: unknown): string => err instanceof FundingError ? err.code : "";
 
 async function call<T>(token: string, path: string, body?: unknown, key?: string): Promise<T> {

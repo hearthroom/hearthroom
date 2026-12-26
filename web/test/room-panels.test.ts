@@ -672,7 +672,11 @@ describe("AI 積分", () => {
     const answer = (status: number, error: string) => { replies["POST /room-funding/start"] = () => ({ status, body: { error } }); };
     const real = globalThis.fetch;
     vi.stubGlobal("fetch", (url: string, init?: RequestInit) => { const k = new Headers(init?.headers).get("Idempotency-Key"); if (k) keys.push(k); return real(url, init); });
-    answer(503, "temporarily_unavailable"); await click("pay-submit"); await click("pay-submit");
+    answer(503, "temporarily_unavailable"); await click("pay-submit");
+    panels.value.open("members"); await flush();
+    expect(byId("pay-submit")).toBeNull();
+    panels.value.open("payment"); await flush();
+    await click("pay-submit");
     answer(409, "idempotency_conflict"); await click("pay-submit"); await click("pay-submit");
     expect([keys[0] === keys[1], keys[1] === keys[2], keys[2] === keys[3]]).toEqual([true, true, false]);
   });
@@ -1062,6 +1066,43 @@ describe("AI 積分", () => {
       await push(stopping(4));
       expect(byId("pay-limit")).toBeNull();
       expect(byId("payment-stopping")).not.toBeNull();
+    });
+
+    it.each(["refused", "revision", "success"])("結果不明後 %s 使原鍵失效，切回全付真正生效", async (outcome) => {
+      const { push } = await payment(open);
+      const real = globalThis.fetch, keys: string[] = [];
+      const applied = new Set<string>();
+      let active = "";
+      vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+        const key = new Headers(init?.headers).get("Idempotency-Key");
+        if (key) {
+          keys.push(key);
+          const mode = JSON.parse(String(init?.body)).mode;
+          if (keys.length === 2 && outcome === "refused") {
+            replies["POST /room-funding/start"] = { status: 409, body: { error: "room_funding_limit_locked" } };
+          } else {
+            if (!applied.has(key)) { applied.add(key); active = mode; }
+            replies["POST /room-funding/start"] = keys.length === 1
+              ? { status: 503, body: { error: "temporarily_unavailable" } }
+              : { body: mode === "split" ? sharing(3) : mineNow({ mode }, { revision: 4, modes: BOTH }) };
+          }
+        }
+        return real(url, init);
+      });
+      await click("pay-submit");
+      if (outcome === "revision") await push({ ...open, revision: 2 });
+      else {
+        await click("pay-mode-split"); await click("pay-submit");
+        if (outcome === "success") {
+          expect(active).toBe("split");
+          await click("payment-takeover");
+        } else await click("pay-mode-host");
+      }
+      await click("pay-submit");
+      expect(keys).toHaveLength(outcome === "revision" ? 2 : 3);
+      expect(keys.at(-1)).not.toBe(keys[0]);
+      expect(active).toBe("host");
+      expect(applied.size).toBe(outcome === "success" ? 3 : 2);
     });
 
     it("送出途中欄位鎖住，看到的就是送出的；沒收到回應時，換另一種試過再換回來仍用原本那把鍵", async () => {

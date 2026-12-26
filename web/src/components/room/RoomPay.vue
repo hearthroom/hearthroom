@@ -7,13 +7,14 @@
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
-import { FundingError, fundingCode, FUNDING_GONE, startFunding, type FundingMode, type FundingState } from "@/lib/room-funding";
+import { FUNDING_TERMS, FundingError, fundingCode, fundingRefused, FUNDING_GONE, startFunding, type FundingMode, type FundingState } from "@/lib/room-funding";
 import { useSession } from "@/lib/session";
 import { topUpUrl } from "@/lib/topup";
 
 const props = defineProps<{
   roomId: string;
   paymentId?: string;
+  attempts: Map<string, string>;
   beforePay(mode: FundingMode, paymentId?: string): Promise<boolean>;
   /** 「積分說明」的網址 */
   aboutHref: string;
@@ -52,19 +53,18 @@ watch([typed, mode], () => { if (message.value) message.value = ""; });
 const actionOf = (m: FundingMode) => limiting.value ? "rooms.pay.save" : m === "split" ? "rooms.pay.split" : "rooms.pay.title";
 watchEffect(() => { title.value = t(message.value === "short" ? "rooms.pay.shortTitle" : limiting.value ? "rooms.pay.limit" : both.value ? "rooms.pay.method" : actionOf(mode.value)); });
 
-/** 沒收到回應時用同一把鍵重送，不會重複開始；每種內容各記一把，換去試別的再換回來也一樣。伺服器明確拒絕才換新的。 */
-const keys = new Map<string, string>();
 let gone = false;
 onBeforeUnmount(() => { gone = true; });
 const wait = (ms: number) => new Promise((done) => { setTimeout(done, ms); });
 async function submit() {
   const { paymentId } = props;
-  const wanted = creditLimit.value, by = mode.value, same = `${by} ${wanted}`;
+  const wanted = creditLimit.value, by = mode.value;
   if (sending.value || wanted === undefined || tooLow.value || noRoom.value) return;
   sending.value = true;
   message.value = "";
-  const key = keys.get(same) ?? crypto.randomUUID();
-  keys.set(same, key);
+  const attempt = { roomId: props.roomId, mode: by, creditLimit: wanted };
+  const same = JSON.stringify([attempt, FUNDING_TERMS]);
+  let key: string | undefined;
   try {
     for (let tries = 0; ; tries++) {
       try {
@@ -72,7 +72,13 @@ async function submit() {
         if (!token) throw new FundingError("network");
         if (!await props.beforePay(by, paymentId)) throw new FundingError("network");
         if (gone) return;
-        const next = await startFunding(token, { roomId: props.roomId, mode: by, creditLimit: wanted }, key);
+        // 同步期間版本可能前進，第一次送出前才取鍵。自動重試沿用本次請求。
+        if (!key) {
+          key = props.attempts.get(same) ?? crypto.randomUUID();
+          props.attempts.set(same, key);
+        }
+        const next = await startFunding(token, attempt, key);
+        if (props.attempts.get(same) === key) props.attempts.clear();
         if (!gone) emit("done", next);
         return;
       } catch (err) {
@@ -83,9 +89,9 @@ async function submit() {
       }
     }
   } catch (err) {
+    if (key && props.attempts.get(same) === key && fundingRefused(err)) props.attempts.clear();
     if (gone) return;
     const code = fundingCode(err);
-    if (err instanceof FundingError && err.status >= 400 && err.status < 500) keys.delete(same);
     if (FUNDING_GONE.has(code) || code === "room_funding_taken") emit("gone", FUNDING_GONE.has(code));
     else message.value = code === "insufficient_credits" ? "short" : code === "room_funding_terms_changed" ? "terms" : code === "room_funding_limit_locked" ? "locked" : "failed";
   } finally { sending.value = false; }
