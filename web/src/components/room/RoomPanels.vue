@@ -307,11 +307,11 @@ const title = computed(() => {
       </section>
     </Teleport>
 
-    <!-- 放在上面：遊戲照常進行，卡片的輸入框與按鈕多半在下方，不能蓋住 -->
+    <!-- 放在上面：玩家可能還在操作，卡片的輸入框與按鈕多半在下方，不能蓋住 -->
     <Teleport v-if="payBar" to="body">
       <section class="room-bar" role="status" :data-testid="`room-pay-${payBar}`">
         <div class="room-bar__text">
-          <strong>{{ $t("rooms.pay.aiPaused") }}</strong>
+          <strong>{{ $t("rooms.pay.paused") }}</strong>
           <p>{{ $t(payBar === "credits" ? "rooms.pay.creditsShort" : payBar === "limit" ? "rooms.pay.limitShort" : "rooms.pay.dropped") }}</p>
         </div>
         <div class="room-bar__actions">
