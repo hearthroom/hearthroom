@@ -1,10 +1,10 @@
 /** 房間服務的測試工具：真的 Durable Object、真的資料表、真的 WebSocket。import 就會接上每條測試前後的準備與收尾。 */
 import { env, runDurableObjectAlarm, runInDurableObject, SELF, evictDurableObject } from "cloudflare:test";
 import { afterEach, beforeEach, vi, type describe, type expect, type it } from "vitest";
-import { createRoomApi, roomError, type ClientFrame, type RoomEventName } from "../../stage/src/common/room";
+import { createRoomApi, roomError, type ClientFrame, type RoomEventName, type RoomPort } from "../../stage/src/common/room";
 import { createRoomSocket, type RoomTicket, type RoomWebSocketClass } from "../../stage/src/common/room-socket";
 import type { LocalPerson, LocalPersonOptions, LocalRooms, LocalRoomsOptions } from "../../stage/src/common/room-local";
-import type { LocalRoomAiLimits } from "../../stage/src/common/room-ai-local";
+import { LocalRoomAsks, type LocalRoomAiLimits } from "../../stage/src/common/room-ai-local";
 import type { RoomEngine } from "../../stage/src/common/room-engine";
 import type { RoomHarness, TestPerson } from "../../stage/src/common/__tests__/room-conformance";
 import type { Env, PayFrame } from "../src/room";
@@ -88,7 +88,7 @@ const stops: Array<() => void> = [];
 /** 這條測試開過的房間。 */
 const used = new Set<string>();
 type Person = Omit<LocalPerson, "tap" | "reload" | "window"> & Pick<TestPerson, "tap"> & { reload(): Person; window(options?: LocalPersonOptions): Person };
-export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomHarness, "person"> & Pick<LocalRooms, "ai"> & { person(name: string, options?: LocalPersonOptions): Person; billing: ReturnType<typeof fakeBilling> | null; /** 平台頁面收到的支付通知；跟正式的一樣不往卡片送。 */ pays: Array<{ name: string } & PayFrame>;  /** 這個人連不連得到主站；房間服務不受影響。 */ site(name: string, up: boolean): void } {
+export function harness(evict = false, ai?: LocalRoomsOptions["ai"], ask?: LocalRoomsOptions["ask"]): Omit<RoomHarness, "person"> & Pick<LocalRooms, "ai"> & { person(name: string, options?: LocalPersonOptions): Person; billing: ReturnType<typeof fakeBilling> | null; /** 平台頁面收到的支付通知；跟正式的一樣不往卡片送。 */ pays: Array<{ name: string } & PayFrame>;  /** 這個人連不連得到主站；房間服務不受影響。 */ site(name: string, up: boolean): void } {
   const codes = new Set<string>();
   const current = new Map<string, string>();
   const mutes = new Map<string, string[]>();
@@ -110,6 +110,9 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
   /** 主站做的：建好房間馬上開局。 */
   const openAi = async (code: string) => { if (!billing) return; const stub = stubOf(code); const asked = await stub.aiRoster(); if (asked) await stub.aiOpened(billing.open(asked.roster)); };
   let people = 0;
+  /** 本人提問直接叫計費伺服器，不經過房間服務；這裡用同一個假的。 */
+  const asks: LocalRooms["ai"]["asks"] = [];
+  const asking = new Map<string, LocalRoomAsks>();
 
   const person = (name: string, account: string, opts: LocalPersonOptions, num: number): Person => {
     keys.set(name, account);
@@ -155,7 +158,11 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
     sites.set(name, (up) => { siteUp = up; });
     /** 這一刻有沒有一次還沒用掉的點擊；正式的由沙箱宿主看瀏覽器。 */
     let tapped = false;
-    const port = { ...socket, ai: () => !!ai, post(frame: ClientFrame) {
+    const port: RoomPort = { ...socket, ai: () => !!ai, asks: () => !!ask, askOwn: async (call, line) => {
+      const code = current.get(account)!, mine = { ...line, tapped }; tapped = false;
+      if (!asking.has(code)) asking.set(code, new LocalRoomAsks(ask!, (record) => { asks.push(record); }));
+      return asking.get(code)!.ask(account, name, call, mine);
+    }, post(frame: ClientFrame) {
       const { tap: _claimed, ...rest } = frame as ClientFrame & { tap?: boolean };
       const asks = (rest.t === "send" && rest.redo) || (rest.t === "ai" && rest.act === "run" && typeof rest.call.retry === "string");
       if (asks) { socket.post({ ...rest, tap: tapped } as ClientFrame); tapped = false; } else socket.post(rest as ClientFrame);
@@ -171,7 +178,7 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
     busy.push(() => networkUp && reconnecting && !closed);
     return {
       name,
-      sdk: { room: api, on(event: RoomEventName, fn: never) { listeners.set(event, [...(listeners.get(event) ?? []), fn]); }, capabilities: () => ({ rooms: true, ...(ai ? { roomAi: true } : {}) }) } as LocalPerson["sdk"],
+      sdk: { room: api, on(event: RoomEventName, fn: never) { listeners.set(event, [...(listeners.get(event) ?? []), fn]); }, capabilities: () => ({ rooms: true, ...(ai ? { roomAi: true } : {}), ...(ask ? { roomAsk: true } : {}) }) } as LocalPerson["sdk"],
       panels,
       async tap<T = void>(act?: () => T): Promise<Awaited<T>> { port.post({ t: "touch" }); tapped = true; let done: T; try { done = act?.() as T; } finally { tapped = false; } return await done; },
       mute(others) { mutes.set(account, others.map((p) => keys.get(p.name)!)); waiting += 1; void stubOf(current.get(account)!).setMutes(account, mutes.get(account)!).finally(() => { waiting -= 1; touched(); }); },
@@ -209,6 +216,7 @@ export function harness(evict = false, ai?: LocalRoomsOptions["ai"]): Omit<RoomH
       limits: (more: Partial<LocalRoomAiLimits>) => { Object.assign(billing!.limits, more); },
       refuse(code, times = 1) { for (let i = 0; i < times; i += 1) billing!.refusals.push(code); },
       calls: billing?.calls ?? [],
+      asks,
     },
     settle,
     async withdraw(code) { await stubOf(code).withdraw(); },

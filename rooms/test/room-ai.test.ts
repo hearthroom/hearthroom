@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { roomAiConformance } from "../../stage/src/common/__tests__/room-ai-conformance";
 import { harness } from "./harness";
 
-roomAiConformance({ describe, expect, it } as never, "Durable Object", ((ai: never) => {
-  const rooms = harness(false, ai);
+roomAiConformance({ describe, expect, it } as never, "Durable Object", ((ai: never, ask: never) => {
+  const rooms = harness(false, ai, ask);
   return { ...rooms, async settle() { await rooms.settle(); expect(rooms.billing?.problems ?? []).toEqual([]); } };
 }) as never);
