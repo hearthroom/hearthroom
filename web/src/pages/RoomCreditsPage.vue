@@ -13,9 +13,17 @@ import { FUNDING_TERMS } from "@/lib/room-funding";
 
 const { t } = useI18n();
 const ready = useRoomsMessages();
-const SECTIONS = [["charge", 2], ["who", 2], ["stop", 3], ["pause", 3], ["spent", 2]] as const;
+const SECTIONS = [["charge", 2], ["who", 3], ["split", 5], ["stop", 3], ["pause", 3], ["spent", 2]] as const;
 /** 句子裡提到的按鈕與標題直接用面板上的字，兩邊不會寫成兩個名字。 */
-const names = () => ({ pay: t("rooms.pay.title"), stop: t("rooms.pay.stop"), credits: t("rooms.pay.method"), detail: t("rooms.spending.title"), records: t("wallet.records") });
+const names = () => ({
+  pay: t("rooms.pay.title"),
+  split: t("rooms.pay.split"),
+  stop: t("rooms.pay.stop"),
+  stopSplit: t("rooms.pay.stopSplit"),
+  credits: t("rooms.pay.method"),
+  detail: t("rooms.spending.title"),
+  records: t("wallet.records"),
+});
 const termsDate = FUNDING_TERMS.slice(0, 10);
 // 當地中午：只寫日期，不因時區差一天
 const updated = Date.parse(`${termsDate}T12:00:00`) / 1000;

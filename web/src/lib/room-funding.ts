@@ -11,7 +11,10 @@ import { UPSTREAM_API } from "./config";
 /** 房間那一側給的：哪一間、支付狀態第幾版。每次重新連上都換一個新的物件。 */
 export interface RoomFundingLink { roomId: string; revision: number }
 
-/** 「由我支付」與「積分說明」是哪一版。改了面板或說明頁（RoomCreditsPage）的意思，要和計費伺服器一起換。 */
+/**
+ * 「由我支付」「參與分攤」與「積分說明」是哪一版。改了面板或說明頁（RoomCreditsPage）的意思，要和計費伺服器一起換。
+ * TODO(split-pay-open): 平均分攤正式開放當天，將此日期與 scripts/drill-room-ai-killswitch.mjs 的 TERMS、計費伺服器 TermsVersion 一起換成實際開放日期（若同日已上過舊版則升版號）。
+ */
 export const FUNDING_TERMS = "2026-12-26-v2-tbd";
 export type FundingMode = "host" | "split";
 export interface FundingStart { roomId: string; mode?: FundingMode; creditLimit: number | null }
