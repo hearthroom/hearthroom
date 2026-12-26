@@ -150,3 +150,48 @@ it('keeps an internal author notice inside the first 50 only until the recipient
   expect((await list('member')).some(n=>n.id==='letter')).toBe(false);
   expect(await env.DB.prepare("SELECT read_at FROM community_notifications WHERE id='letter'").first('read_at')).toBeTypeOf('number');
 });
+
+const patch=(over:Record<string,unknown>={},key='fixture-key')=>worker.fetch(new Request('https://c.test/internal/enforcement/notices',{method:'PATCH',
+ headers:{'Content-Type':'application/json','X-Hosting-Key':key},body:JSON.stringify(notice({url:URL_NEW,deadline:'2027-01-25T15:59:59Z',...over}))}),options(),createExecutionContext());
+const URL_NEW='https://console.example.test/appeal/n0123456789abcdef0123';
+const all=()=>env.DB.prepare('SELECT * FROM community_notifications ORDER BY id').all<any>().then(r=>r.results);
+
+it('changes only the link and deadline of an existing notice, with the same result every time',async()=>{
+ await post(notice());
+ await env.DB.prepare("UPDATE community_notifications SET read_at=5,push_at=6,extra=json_set(extra,'$.other','kept')").run();
+ const [before]=await all();
+ for(let i=0;i<2;i++){
+  const r=await patch();
+  expect(r.status).toBe(200);
+  expect(await r.json()).toEqual({updated:true,member:true});
+  const after=await all();
+  expect(after).toHaveLength(1);
+  expect({...after[0],extra:JSON.parse(after[0].extra)}).toEqual({...before,path:URL_NEW,extra:{deadline:'2027-01-25T15:59:59.000Z',other:'kept'}});
+ }
+});
+
+it('refuses an update that does not match the stored recipient, kind or notice',async()=>{
+ await makeMember(ACCOUNT+1);
+ await post(notice());
+ await post(notice({eventKey:'enforcement-result:n0123456789abcdef0123',kind:'enforcement_result',decision:'revoked',deadline:undefined}));
+ const before=await all();
+ for(const over of [{accountNumId:ACCOUNT+1},{eventKey:'enforcement-result:n0123456789abcdef0123'},{url:'https://console.example.test/appeal/n9999999999abcdef0123'},{url:URL_NEW+'?x=1'}])
+  expect((await patch(over)).status,JSON.stringify(over)).toBe(409);
+ for(const over of [{kind:'enforcement_result'},{deadline:undefined},{deadline:'soon'},{eventKey:''},{url:'https://evil.test/appeal/n0123456789abcdef0123'},{url:'http://console.example.test/appeal/n0123456789abcdef0123'},{accountNumId:'1'}])
+  expect((await patch(over)).status,JSON.stringify(over)).toBe(400);
+ expect((await patch({},'wrong-key')).status).toBe(401);
+ expect(await all()).toEqual(before);
+});
+
+it('never creates a notice when there is none to update',async()=>{
+ expect(await (await patch()).json()).toEqual({updated:false,member:true,missing:true});
+ expect(await (await patch({accountNumId:39999})).json()).toEqual({updated:false,member:false});
+ expect(await all()).toHaveLength(0);
+ await post(notice());
+ await env.DB.prepare('UPDATE community_notifications SET created_at=?').bind(Date.now()-31*86400000).run();
+ const before=await all();
+ expect(await (await patch()).json()).toEqual({updated:false,member:true,missing:true});
+ expect(await all()).toEqual(before);
+ await env.DB.prepare("UPDATE members SET account_class='test' WHERE id=?").bind(member).run();
+ expect((await patch()).status).toBe(403);
+});
