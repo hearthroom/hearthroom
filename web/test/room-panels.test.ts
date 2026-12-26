@@ -732,7 +732,9 @@ describe("AI 積分", () => {
   it("積分不夠下一則：本人看到儲值，收得起來，原因與停止支付仍在面板裡；補了積分就收掉", async () => {
     const { panels, push } = await start(paused("credits"));
     const bar = byId("room-pay-credits")!;
-    expect(bar.textContent).toContain("AI 暫停中，遊戲照常進行");
+    expect(bar.textContent).toContain("AI 暫停中");
+    // 有些遊戲沒有 AI 就走不下去，不能說遊戲會繼續
+    expect(bar.textContent).not.toContain("照常");
     expect(bar.textContent).toContain("目前積分不足以產生這次回覆。");
     expect(bar.querySelector("a")!.textContent).toBe("儲值");
     await click("room-pay-close");
