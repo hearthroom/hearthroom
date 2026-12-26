@@ -20,8 +20,8 @@ import {
   type Folder,
   type Capabilities,
 } from "@/lib/resource-client";
-import { ApiError } from "@/lib/api";
-import { acceptFor, canonicalType, formatLabel, kindOf, QUICKTIME } from "@/lib/media-type";
+import { ApiError, UNITY_DATA_DISABLED, UNITY_DATA_INVALID } from "@/lib/api";
+import { acceptFor, canonicalType, formatLabel, kindOf, QUICKTIME, UNITY_DATA } from "@/lib/media-type";
 import { buildFolderTree, findByFolderId, findNode, flattenTree, relativeName, type FolderNode } from "@/lib/resource-tree";
 import { collectFolderUrls, writeClipboardLater } from "@/lib/folder-urls";
 import { deleteLibraryFiles, extensionRow, libraryUseReason, shortList, type LibraryExtensionUse, type LibraryUseReason } from "@/lib/library-delete";
@@ -628,6 +628,7 @@ function chooseUpload(kind: "file" | "directory") {
 }
 type UploadEntry = {
   file: File;
+  needsNewFile?: boolean;
   status: "waiting" | "uploading" | "done" | "failed";
   progress: number;
   error: string;
@@ -697,6 +698,10 @@ async function enqueue(files: File[]) {
     if (limits?.maxFileBytes != null && u.file.size > limits.maxFileBytes) {
       u.status = "failed";
       u.error = t("resource.maxFile", { size: size(limits.maxFileBytes) });
+    } else if (/\.(?:br|gz|unityweb)$/i.test(u.file.name)) {
+      u.status = "failed";
+      u.needsNewFile = true;
+      u.error = t("res.error.unityInvalid");
     } else if (canonicalType(u.file) === QUICKTIME) {
       u.status = "failed";
       u.error = t("res.error.mov");
@@ -705,7 +710,8 @@ async function enqueue(files: File[]) {
       !limits.formats.includes(canonicalType(u.file))
     ) {
       u.status = "failed";
-      u.error = t("res.error.type");
+      u.needsNewFile = canonicalType(u.file) === UNITY_DATA;
+      u.error = t(u.needsNewFile ? "res.error.unityDisabled" : "res.error.type");
     }
   }
   await runUploads(false);
@@ -719,6 +725,7 @@ async function runUploads(retry: boolean) {
     for (let index = 0; index < uploads.value.length; index++) {
       const u = uploads.value[index];
       if (disposed) break;
+      if (u.needsNewFile) continue;
       if (u.status !== "waiting" && !(retry && u.status === "failed")) continue;
       uploadPage.value = Math.floor(index / 24) + 1;
       u.status = "uploading";
@@ -734,6 +741,8 @@ async function runUploads(retry: boolean) {
       } catch (e) {
         u.status = "failed";
         u.error = message(e);
+        if (e instanceof ApiError && (e.reason === UNITY_DATA_INVALID || e.reason === UNITY_DATA_DISABLED))
+          u.needsNewFile = true;
       }
     }
   } finally {
@@ -903,7 +912,7 @@ async function previewMove(direction: number) {
             }}
           </h2>
           <button
-            v-if="!uploading && uploads.some((u) => u.status === 'failed')"
+            v-if="!uploading && uploads.some((u) => u.status === 'failed' && !u.needsNewFile)"
             class="btn"
             @click="runUploads(true)"
           >

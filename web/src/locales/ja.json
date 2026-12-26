@@ -1128,6 +1128,8 @@
   "res.error.tooLarge": "1 ファイルは 100 MB までです。",
   "res.error.type": "対応形式：PNG／JPEG／GIF／WebP／SVG、MP4／WebM、MP3／WAV／OGG、WOFF2／WOFF、JS／WASM、JSON。",
   "res.error.mov": "MOV 動画はアップロードできないため、MP4 に書き出してからアップロードしてください。",
+  "res.error.unityDisabled": ".data ファイルはまだアップロードできません。",
+  "res.error.unityInvalid": "この .data ファイルは読み取れません。Unity の Publishing Settings で Compression Format を Disabled にして、書き出し直してください。",
   "res.error.mp3Content": "このファイルを MP3 として読み込めません。MP3 に変換してからアップロードしてください。",
   "res.kind.all": "すべて",
   "res.kind.image": "画像",

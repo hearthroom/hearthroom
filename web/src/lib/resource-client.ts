@@ -1,4 +1,4 @@
-import { ApiError, describeApiError, MP3_CONTENT_MISMATCH } from "./api";
+import { ApiError, describeApiError, MP3_CONTENT_MISMATCH, UNITY_DATA_DISABLED, UNITY_DATA_INVALID } from "./api";
 import { apiBaseOf, type ProviderId } from "./provider";
 import { canonicalType } from "./media-type";
 import { DEFAULT_PROVIDER } from '@/lib/provider';
@@ -262,7 +262,8 @@ export function resourceClient(provider: ProviderId, credentials: string | ((rej
               folderIds,
             }).catch((error: unknown) => {
               // Harbor deleted the rejected payload. Keep the guidance for this File on retry.
-              if (error instanceof ApiError && error.code === "invalid_param" && error.reason === MP3_CONTENT_MISMATCH)
+              if (error instanceof ApiError && error.code === "invalid_param" &&
+                  (error.reason === MP3_CONTENT_MISMATCH || error.reason === UNITY_DATA_INVALID || error.reason === UNITY_DATA_DISABLED))
                 state.contentError = error;
               throw error;
             });

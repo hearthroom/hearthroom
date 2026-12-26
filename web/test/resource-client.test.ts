@@ -211,7 +211,13 @@ it("uses the same issuer for legacy multipart fallback", async () => {
   ).toBe(true);
 });
 
-it.each(["uploadComplete", "upload"])("gives MP3 conversion guidance for %s content rejection", async (failedPath) => {
+it.each([
+  ["uploadComplete", "mp3_content_mismatch", "res.error.mp3Content", "夜巡ED.MP3"],
+  ["upload", "mp3_content_mismatch", "res.error.mp3Content", "夜巡ED.MP3"],
+  ["uploadComplete", "unity_data_disabled", "res.error.unityDisabled", "build.data"],
+  ["uploadComplete", "unity_data_invalid", "res.error.unityInvalid", "build.data"],
+  ["upload", "unity_data_invalid", "res.error.unityInvalid", "build.data"],
+])("gives guidance for %s %s", async (failedPath, reason, key, name) => {
   let completed = false;
   const fetcher = vi.fn(async (url: string) => {
     if (url.endsWith("uploadIntent")) {
@@ -222,7 +228,7 @@ it.each(["uploadComplete", "upload"])("gives MP3 conversion guidance for %s cont
     expect(url.endsWith("/" + failedPath)).toBe(true);
     if (completed) return new Response(JSON.stringify({ error: "upload_missing" }), { status: 404 });
     completed = true;
-    return new Response(JSON.stringify({ error: "invalid_param", detail: { reason: "mp3_content_mismatch" } }), { status: 400 });
+    return new Response(JSON.stringify({ error: "invalid_param", detail: { reason } }), { status: 400 });
   });
   vi.stubGlobal("fetch", fetcher);
   vi.stubGlobal("XMLHttpRequest", class {
@@ -234,8 +240,8 @@ it.each(["uploadComplete", "upload"])("gives MP3 conversion guidance for %s cont
     send() { this.onload(); }
   });
   const client = resourceClient("arkolink", "token");
-  const file = new File(["m4a"], "夜巡ED.MP3", { type: "audio/mp4" });
-  const message = i18n.global.t("res.error.mp3Content");
+  const file = new File(["m4a"], name, { type: "audio/mp4" });
+  const message = i18n.global.t(key);
   await expect(client.upload(file, [], () => {})).rejects.toMatchObject({ message });
   if (failedPath === "uploadComplete") {
     await expect(client.upload(file, [], () => {})).rejects.toMatchObject({ message });

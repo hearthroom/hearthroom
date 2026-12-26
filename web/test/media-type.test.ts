@@ -69,3 +69,12 @@ describe("file picker accept list", () => {
     expect(acceptFor([], "image")).toBe("image/*");
   });
 });
+
+it("recognizes Unity data but only advertises it when offered", () => {
+  const mime = "application/x-unity-web-data";
+  expect(canonicalType(f("Build/game.DATA", "application/octet-stream"))).toBe(mime);
+  expect(kindOf(mime)).toBe("data");
+  expect(formatLabel(mime)).toBe("DATA");
+  expect(acceptFor([mime], "data").split(",")).toContain(".data");
+  expect(acceptFor(["application/json"], "data")).not.toContain(".data");
+});

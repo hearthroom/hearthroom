@@ -1,3 +1,4 @@
+import { checkUnityStream, unityResponse, validUnityData, verifiedReplay } from "./unity-data";
 import { PRIMARY_HOST } from "../shared/site-hosts";
 import { discardBody, encodeGitPath, githubBlockQuery, githubCommit, githubRepository, GITHUB_RAW, SHA256 } from "./game-github";
 import { SANDBOX_CSP } from "./sandbox";
@@ -13,7 +14,7 @@ const MIME: Record<string, string> = {
   svg: "image/svg+xml", woff: "font/woff", woff2: "font/woff2",
   mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg",
   js: "text/javascript", mjs: "text/javascript", wasm: "application/wasm", json: "application/json",
-  pck: "application/octet-stream",
+  data: "application/octet-stream", pck: "application/octet-stream",
 };
 
 const codeStatus = {
@@ -33,6 +34,7 @@ interface Asset {
   hash: string;
   bytes: number;
   signature: string;
+  unity: boolean;
   retry: boolean;
   mime: string | undefined;
 }
@@ -58,7 +60,7 @@ function parseAsset(url: URL): Asset | null {
   const bytes = Number(size);
   if (!Number.isSafeInteger(bytes)) return null;
   const extension = /\.([^.]+)$/.exec(decoded.at(-1)!)?.[1]?.toLowerCase() ?? "";
-  return { ...repository, commit, file, hash: hash.toLowerCase(), bytes, signature, retry: retry === "1",
+  return { ...repository, commit, file, hash: hash.toLowerCase(), bytes, signature, unity: extension === "data", retry: retry === "1",
     mime: Object.hasOwn(MIME, extension) ? MIME[extension] : undefined };
 }
 
@@ -249,7 +251,7 @@ export async function serveGameRelay(request: Request, env: Env, ctx: Pick<Execu
     const source = `${GITHUB_RAW}/${assetPath(asset)}`;
     const dest = request.headers.get("Sec-Fetch-Dest");
     const relayCountries = (env.GAME_RELAY_COUNTRIES ?? "CN").split(",").map(item => item.trim().toUpperCase());
-    if (!asset.retry && country && !relayCountries.includes(country) && (dest === "image" || dest === "audio")) {
+    if (!asset.unity && !asset.retry && country && !relayCountries.includes(country) && (dest === "image" || dest === "audio")) {
       const headers = commonHeaders();
       headers.set("Location", source);
       headers.set("Cache-Control", "no-store");
@@ -258,7 +260,7 @@ export async function serveGameRelay(request: Request, env: Env, ctx: Pick<Execu
     }
 
     const path = `${assetPath(asset)}?h=${asset.hash}`;
-    const key = localKey("asset", path);
+    const key = localKey(asset.unity ? "unity-v1" : "asset", path);
     const negativeKey = localKey("negative", `${path}&n=${asset.bytes}`);
     const prior = await cache.match(negativeKey);
     if (prior) {
@@ -268,7 +270,8 @@ export async function serveGameRelay(request: Request, env: Env, ctx: Pick<Execu
     }
     const headers = assetHeaders(asset);
     const tags = request.headers.get("If-None-Match")?.match(/(?:W\/)?"[^"\r\n]*"|\*/g) ?? [];
-    if (tags.some(tag => tag === "*" || tag.replace(/^W\//, "") === headers.get("ETag"))) {
+    const unchanged = tags.some(tag => tag === "*" || tag.replace(/^W\//, "") === headers.get("ETag"));
+    if (!asset.unity && unchanged) {
       report("hit");
       return new Response(null, { status: 304, headers });
     }
@@ -276,14 +279,20 @@ export async function serveGameRelay(request: Request, env: Env, ctx: Pick<Execu
     if (hit) {
       if (hit.headers.get("X-HR-Relay-Size") === String(asset.bytes)) {
         report("hit", asset.bytes);
-        return new Response(hit.body, { headers });
+        if (asset.unity && unchanged) {
+          await discardBody(hit);
+          return new Response(null, { status: 304, headers });
+        }
+        const result = new Response(hit.body, { headers });
+        return asset.unity ? unityResponse(request, result, asset.bytes) : result;
       }
       await discardBody(hit);
     }
-    const response = await fetch(source, {
+    const fetchFull = () => fetch(source, {
       redirect: "manual", headers: { "Accept-Encoding": "identity" }, cf: { cacheTtl: 0 },
       signal: AbortSignal.timeout(30_000),
     });
+    const response = await fetchFull();
     const tooLarge = Number(response.headers.get("Content-Length")) > MAX_BYTES;
     if (response.status !== 200 || tooLarge) {
       await discardBody(response);
@@ -300,16 +309,31 @@ export async function serveGameRelay(request: Request, env: Env, ctx: Pick<Execu
       return fail(response.status === 200 ? "too_large" : "source_unavailable");
     }
     if (response.body && asset.bytes > BUFFER_LIMIT) {
+      if (asset.unity) {
+        const hashes = await checkUnityStream(response.body, asset.bytes, asset.hash);
+        if (typeof hashes === "string") return fail(hashes);
+        if (unchanged) return new Response(null, { status: 304, headers });
+        const replay = await fetchFull();
+        if (replay.status !== 200 || !replay.body) {
+          await discardBody(replay);
+          return fail("source_unavailable");
+        }
+        const verified = verifiedReplay(replay.body, hashes);
+        return unityResponse(request, streamVerified(asset, verified, cache, key, negativeKey, ctx, report), asset.bytes);
+      }
       return streamVerified(asset, response.body, cache, key, negativeKey, ctx, report);
     }
     const data = response.body ? await buffered(response.body.getReader(), asset.bytes) : (asset.bytes === 0 ? new Uint8Array() : null);
     if (!data || hex(await crypto.subtle.digest("SHA-256", data)) !== asset.hash) {
-      await negative(cache, negativeKey, "hash_mismatch");
+      if (!asset.unity) await negative(cache, negativeKey, "hash_mismatch");
       return fail("hash_mismatch");
     }
+    if (asset.unity && !validUnityData(data)) return fail("type_not_allowed");
     ctx.waitUntil(cachePut(cache, key, cacheResponse(data, ONE_YEAR, { "X-HR-Relay-Size": String(asset.bytes) })));
     report("miss_ok", asset.bytes);
-    return new Response(data, { headers });
+    if (asset.unity && unchanged) return new Response(null, { status: 304, headers });
+    const result = new Response(data, { headers });
+    return asset.unity ? unityResponse(request, result, asset.bytes) : result;
   } catch {
     return fail("source_unavailable");
   }

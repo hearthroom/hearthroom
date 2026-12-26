@@ -371,6 +371,7 @@ it("takes code, data and SVG files and turns a QuickTime video away before uploa
     value: [
       new File(["export {}"], "engine.mjs"),
       new File(["{}"], "save.json", { type: "application/json" }),
+      new File(["x"], "build.data"), new File(["x"], "build.data.br"),
       new File(["x"], "clip.mov", { type: "video/quicktime" }),
     ],
   });
@@ -378,4 +379,10 @@ it("takes code, data and SVG files and turns a QuickTime video away before uploa
   await flush();
   expect(mocks.upload.mock.calls.map((c) => c[0].name)).toEqual(["engine.mjs", "save.json"]);
   expect(root.textContent).toContain(i18n.global.t("res.error.mov"));
+  expect(root.textContent).toContain(i18n.global.t("res.error.unityDisabled"));
+  expect(root.textContent).toContain("Compression Format");
+  root.querySelector<HTMLButtonElement>(".upload-list header .btn:not(.btn--ghost)")?.click();
+  await flush();
+  expect(mocks.upload.mock.calls.map((c) => c[0].name)).not.toContain("build.data.br");
+  expect(root.textContent).toContain("Compression Format");
 });

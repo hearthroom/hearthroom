@@ -1,0 +1,13 @@
+{
+  "draft": true,
+  "tier": "feature",
+  "audience": "authors",
+  "try": "/resources",
+  "title": {
+    "zh-Hant": "寫卡時，可以把 Unity 匯出的未壓縮 .data 檔案上傳到「我的資源」。",
+    "zh-Hans": "写卡时，可以把 Unity 导出的未压缩 .data 文件上传到「我的资源」。",
+    "en": "Card authors can upload uncompressed .data files exported from Unity to My resources.",
+    "ja": "カード作成時に Unity の非圧縮 .data ファイルをマイリソースに追加できます。",
+    "ko": "카드를 만들 때 Unity에서 내보낸 비압축 .data 파일을 내 리소스에 올릴 수 있어요."
+  }
+}

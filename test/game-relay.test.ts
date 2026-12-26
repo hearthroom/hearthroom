@@ -233,3 +233,100 @@ it('keeps signed mainland image and audio requests on the relay and ignores forg
   }
   expect(fetch).toHaveBeenCalledTimes(2);
 });
+
+function unityData(nameLength = 1) {
+  const end = 32 + nameLength;
+  const data = new Uint8Array(end + 4);
+  data.set(encoder.encode("UnityWebData1.0"));
+  const view = new DataView(data.buffer);
+  for (const [i, n] of [end, end, 4, nameLength].entries()) view.setUint32(16 + i * 4, n, true);
+  data.fill(97, 32, end);
+  data.set([65, 66, 67, 68], end);
+  return data;
+}
+
+describe("Unity Web data relay", () => {
+  it("validates the entire directory before serving cold and warm byte ranges", async () => {
+    const data = unityData(5000);
+    const one = await asset("build/g.DATA", "", hex(await crypto.subtle.digest("SHA-256", data)), data.length);
+    const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(data));
+    for (const range of ["bytes=5033-", "bytes=-3"]) {
+      const req = request(one.url, "image", "TW");
+      req.headers.set("Range", range);
+      const result = await get(req);
+      expect(result.status).toBe(206);
+      expect(result.headers.get("Content-Range")).toBe("bytes 5033-5035/5036");
+      expect(result.headers.get("Content-Type")).toBe("application/octet-stream");
+      expect(result.headers.get("X-Content-Type-Options")).toBe("nosniff");
+      expect(result.text).toBe("BCD");
+    }
+    expect((await get(request(one.url))).text.endsWith("ABCD")).toBe(true);
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it("rejects bad directories even with matching hashes, a Range or If-None-Match", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch");
+    for (const [at, n] of [[0, 0], [15, 1], [16, 20], [16, 32], [16, 34], [20, 32], [24, 5], [28, 2]]) {
+      const data = unityData();
+      data[at!] = n!;
+      const one = await asset("game.data", "", hex(await crypto.subtle.digest("SHA-256", data)), data.length);
+      fetch.mockImplementation(async () => new Response(data));
+      for (const tag of ["*", undefined]) {
+        const req = request(one.url, "empty", "CN", tag);
+        req.headers.set("Range", "bytes=34-");
+        const result = await get(req);
+        expect(result.status).toBe(415);
+        expect(result.headers.get("Cache-Control")).toBe("no-store");
+      }
+    }
+    expect(fetch).toHaveBeenCalledTimes(16);
+  });
+});
+
+function largeUnity(size: number, invalid = false) {
+  // A second directory entry straddles a 256 KiB block boundary.
+  const end = 262150 + 12;
+  const prefix = unityData(262138 - 32);
+  const view = new DataView(prefix.buffer);
+  view.setUint32(16, end, true);
+  view.setUint32(20, end, true);
+  view.setUint32(262138, end, true);
+  let position = 0;
+  return new ReadableStream<Uint8Array>({
+    pull(controller) {
+      if (position === size) return controller.close();
+      const chunk = new Uint8Array(Math.min(size - position, 65536));
+      if (position < prefix.length) chunk.set(prefix.subarray(position, position + chunk.length));
+      if (position === 262144) new DataView(chunk.buffer).setUint32(2, invalid ? 13 : 12, true);
+      position += chunk.length;
+      controller.enqueue(chunk);
+    },
+  });
+}
+
+it.each([8 * 1024 * 1024 + 1, 100 * 1024 * 1024])("preflights and streams %i bytes with bounded buffers", async size => {
+  const hash = new crypto.DigestStream("SHA-256");
+  await largeUnity(size).pipeTo(hash);
+  const one = await asset("build/game.data", "", hex(await hash.digest), size);
+  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(largeUnity(size)));
+  for (const range of ["bytes=-4", "bytes=0-3"]) {
+    const req = request(one.url);
+    req.headers.set("Range", range);
+    const result = await get(req);
+    expect(result.status).toBe(206);
+    expect(result.text).toBe(range === "bytes=-4" ? "\0\0\0\0" : "Unit");
+  }
+  expect(fetch).toHaveBeenCalledTimes(2);
+}, 30000);
+
+it("never starts a large download for an invalid late entry, digest or size", async () => {
+  const size = 9 * 1024 * 1024;
+  const one = await asset("build/game.data", "", "f".repeat(64), size);
+  const fetch = vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(new Response(largeUnity(size, true)))
+    .mockResolvedValueOnce(new Response(largeUnity(size)));
+  expect((await get(request(one.url))).status).toBe(415);
+  expect((await get(request(one.url))).status).toBe(409);
+  const huge = await asset("build/game.data", "", one.hash, 100 * 1024 * 1024 + 1);
+  expect((await get(request(huge.url))).status).toBe(413);
+  expect(fetch).toHaveBeenCalledTimes(2);
+});

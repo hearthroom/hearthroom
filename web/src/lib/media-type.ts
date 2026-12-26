@@ -6,6 +6,8 @@
  * 瀏覽器給的 file.type 常是空的（.mjs、.wasm）或別名，所以副檔名認得就以副檔名為準。
  */
 
+export const UNITY_DATA = "application/x-unity-web-data";
+
 /** 副檔名 → 標準型別。.mov 也列著：用來在上傳前認出它、請作者改傳 MP4，不在挑選器上提供。 */
 const EXTENSION_TYPES: Record<string, string> = {
   ".png": "image/png",
@@ -27,6 +29,7 @@ const EXTENSION_TYPES: Record<string, string> = {
   ".mjs": "text/javascript",
   ".wasm": "application/wasm",
   ".json": "application/json",
+  ".data": UNITY_DATA,
   ".pck": "application/x-godot-pck",
 };
 
@@ -61,6 +64,7 @@ const LABELS: Record<string, string> = {
   "application/wasm": "WASM",
   "application/json": "JSON",
   "application/x-godot-pck": "PCK",
+  [UNITY_DATA]: "DATA",
 };
 
 export const QUICKTIME = "video/quicktime";
@@ -78,7 +82,7 @@ export function canonicalType(file: { name: string; type: string }): string {
 /** 資源庫的分類，跟伺服器一致：JS、WASM 是 code，JSON 是 data，其餘看型別前綴。認不出來回空字串。 */
 export function kindOf(type: string): string {
   if (type === "text/javascript" || type === "application/wasm") return "code";
-  if (type === "application/json" || type === "application/x-godot-pck") return "data";
+  if (type === UNITY_DATA || type === "application/json" || type === "application/x-godot-pck") return "data";
   const prefix = type.split("/")[0]!;
   return ["image", "video", "audio", "font"].includes(prefix) ? prefix : "";
 }
