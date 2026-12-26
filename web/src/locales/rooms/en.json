@@ -195,7 +195,7 @@
   "rooms.pay.splitCredits": "You don’t have enough credits for the next reply, so others in the split are covering it for now. You’ll rejoin automatically once you add credits.",
   "rooms.pay.splitLimit": "Your credit limit is too low for the next reply, so others in the split are covering it for now. Raise or remove your limit to rejoin.",
   "rooms.pay.takeoverBody": "AI replies in this room use your credits, one reply at a time, just like your own chats.",
-  "rooms.pay.takeoverNote": "Other members won’t use their credits. If you stop before this game ends, you’ll still pay your split share until this game ends.",
+  "rooms.pay.takeoverNote": "Other members won’t use their credits. If you leave the room or stop covering it before this game ends, you’ll still split credits until this game ends.",
   "rooms.pay.restored": "You stopped covering the whole room. Your split share still continues until this game ends.",
   "rooms.ask.mine": "Private questions use your own credits",
   "rooms.spending.title": "Credits used",

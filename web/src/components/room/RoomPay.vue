@@ -20,7 +20,7 @@ const props = defineProps<{
   /** 有就是改上限（null 是目前沒設），沒有就是開始支付 */
   limit?: number | null;
   /** 他已經在分攤（或按了停止但還在付）時的上限：重新加入，或改成全由他支付 */
-  share?: { limit: number | null };
+  share?: { limit: number | null; /** 這個上限已經不夠下一則回覆 */ short?: boolean };
 }>();
 const title = defineModel<string>("title", { required: true });
 /** done：伺服器收下了。gone：不能由這個人支付（別人先付了、房間沒了），面板收起來重讀狀態；off 是這裡現在不能用 AI。 */
@@ -40,6 +40,8 @@ const creditLimit = computed(() => { const v = typed.value.trim(); return !v || 
 /** 分攤中途填得比原本低。還在打字（位數不夠）時先不說。 */
 const floor = computed(() => mode.value === "split" && (limiting.value || props.share) ? before : null);
 const tooLow = computed(() => floor.value !== null && typeof creditLimit.value === "number" && creditLimit.value < floor.value);
+/** 上限算的是整間房用掉的：分攤時已經不夠，換成一人付帶著同一個數字，下一則就會讓全房停住。 */
+const noRoom = computed(() => !!props.share?.short && before !== null && typeof creditLimit.value === "number" && creditLimit.value <= before);
 const left = ref(false);
 const locked = computed(() => message.value === "locked" || (tooLow.value && (left.value || typed.value.trim().length >= String(floor.value).length)));
 const sending = ref(false);
@@ -55,7 +57,7 @@ onBeforeUnmount(() => { gone = true; });
 const wait = (ms: number) => new Promise((done) => { setTimeout(done, ms); });
 async function submit() {
   const wanted = creditLimit.value, by = mode.value, same = `${by} ${wanted}`;
-  if (sending.value || wanted === undefined || tooLow.value) return;
+  if (sending.value || wanted === undefined || tooLow.value || noRoom.value) return;
   sending.value = true;
   message.value = "";
   const key = keys.get(same) ?? crypto.randomUUID();
@@ -140,15 +142,14 @@ function arrow(e: KeyboardEvent) {
             <input v-model="typed" class="input" inputmode="numeric" maxlength="9" autocomplete="off" :readonly="sending" :data-autofocus="limiting ? '' : undefined" :aria-describedby="`room-pay-limit-${m}`" :aria-invalid="mode === m && (creditLimit === undefined || locked)" data-testid="pay-limit" @change="left = true" />
           </label>
           <p v-if="m === 'split' && mode === m && locked" :id="`room-pay-limit-${m}`" class="pay__error" role="alert" data-testid="pay-limit-locked">{{ $t("rooms.pay.limitLocked") }}</p>
-          <p v-else :id="`room-pay-limit-${m}`" class="muted">{{ $t(m === "split" ? "rooms.pay.ruleLimit" : "rooms.pay.limitNote") }}</p>
+          <p v-else :id="`room-pay-limit-${m}`" class="muted">{{ $t(m === "split" ? "rooms.pay.ruleLimit" : noRoom ? "rooms.pay.limitShort" : "rooms.pay.limitNote") }}</p>
         </div>
-        <!-- 說明頁還沒寫分攤，寫好後兩種都放 -->
-        <p v-if="!limiting && m === 'host'"><a class="link pay__about" :href="aboutHref" target="_blank" rel="noopener" data-testid="pay-about">{{ $t("rooms.pay.about") }}</a></p>
+        <p v-if="!limiting"><a class="link pay__about" :href="aboutHref" target="_blank" rel="noopener" data-testid="pay-about">{{ $t("rooms.pay.about") }}</a></p>
       </div>
     </div>
     <p v-if="message === 'failed'" class="notice notice--error" role="alert">{{ $t("rooms.actionFailed") }}</p>
     <div class="modal__actions">
-      <button type="submit" class="btn btn--primary" :disabled="sending || creditLimit === undefined || tooLow || message === 'locked'" :aria-busy="sending" data-testid="pay-submit"><span class="pay__go"><span v-for="m in modes" :key="m" :class="{ 'pay__page--off': mode !== m }" :aria-hidden="mode !== m || undefined">{{ $t(actionOf(m)) }}</span></span></button>
+      <button type="submit" class="btn btn--primary" :disabled="sending || creditLimit === undefined || tooLow || noRoom || message === 'locked'" :aria-busy="sending" data-testid="pay-submit"><span class="pay__go"><span v-for="m in modes" :key="m" :class="{ 'pay__page--off': mode !== m }" :aria-hidden="mode !== m || undefined">{{ $t(actionOf(m)) }}</span></span></button>
     </div>
   </form>
 </template>

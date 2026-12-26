@@ -195,7 +195,7 @@
   "rooms.pay.splitCredits": "你的積分不夠下一則回覆，目前由其他分攤成員支付。儲值補足後會自動恢復分攤。",
   "rooms.pay.splitLimit": "你設的積分上限不夠下一則回覆，目前由其他分攤成員支付。調高或取消上限就會恢復分攤。",
   "rooms.pay.takeoverBody": "房間裡的 AI 回覆由你支付積分，和平常聊天一樣，回覆一則扣一則。",
-  "rooms.pay.takeoverNote": "其他人不用再付積分。如果你在這一局結束前停止，仍會照分攤支付到這一局結束。",
+  "rooms.pay.takeoverNote": "其他人不用再付積分。如果你在這一局結束前離開房間或停止支付，仍會照分攤支付到這一局結束。",
   "rooms.pay.restored": "已停止由你一人支付，這一局結束前仍會照分攤繼續支付。",
   "rooms.ask.mine": "個人提問的積分由你支付",
   "rooms.spending.title": "積分明細",
