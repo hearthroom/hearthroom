@@ -326,6 +326,12 @@ it("says so when the plan comes back unusable, and hides agent mode where the se
   await generate();
   expect(root.textContent).toContain("The model declined to write this");
   expect(root.textContent).not.toContain("The plan came back unusable");
+  for (const reason of ["limit", "format", "other"]) {
+    mocks.plan.mockRejectedValue(new ApiError(422, "unusable", "plan_unreadable", undefined, reason));
+    await generate();
+    expect(root.textContent).toContain("The plan came back unusable");
+    expect(root.textContent).not.toContain("The model declined to write this");
+  }
   app.unmount();
   root.remove();
   mocks.planEstimate.mockResolvedValue(null);

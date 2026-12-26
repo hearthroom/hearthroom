@@ -40,6 +40,13 @@ describe("generation models", () => {
     await expect(client().plan({ idea: "a", language: "en", hasReference: false, maxImages: 4 })).rejects.toMatchObject({ code: "plan_unreadable", reason: "refused" });
   });
 
+  it("ignores non-string error reasons instead of misclassifying or throwing", async () => {
+    stub(() => json({ error: { code: "plan_unreadable", reason: ["refused"] } }, 422));
+    await expect(client().plan({ idea: "a", language: "en", hasReference: false, maxImages: 4 })).rejects.toMatchObject({ code: "plan_unreadable", reason: "" });
+    stub(() => json({ error: { code: "plan_unreadable", reason: { toString: null } } }, 422));
+    await expect(client().plan({ idea: "a", language: "en", hasReference: false, maxImages: 4 })).rejects.toMatchObject({ code: "plan_unreadable", reason: "" });
+  });
+
   it("keeps how many reference images each model takes, none when Harbor does not say", async () => {
     stub(() => json({ data: [
       { id: "gpt-image-2", name: "GPT Image 2", type: "image", pricing: { credits: { standard: 52 } }, capabilities: { sizes: ["1024x1024"], max_images: 4, max_reference_images: 4 } },

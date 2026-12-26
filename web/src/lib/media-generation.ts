@@ -111,7 +111,7 @@ export function generationClient(provider: ProviderId, credentials: (rejectedTok
         && typeof amount === "number" && Number.isSafeInteger(amount) && amount >= 0) {
         throw new ImageCreditsError(message, amount);
       }
-      throw new ApiError(r.status, message, code, undefined, String(body.error?.reason || ""));
+      throw new ApiError(r.status, message, code, undefined, typeof body.error?.reason === "string" ? body.error.reason : "");
     }
     return { status: r.status, body };
   }

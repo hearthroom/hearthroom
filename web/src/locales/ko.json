@@ -4898,7 +4898,7 @@
   "studio.agent.run": "모두 생성 · 약 {n}포인트",
   "studio.agent.running": "생성 중…",
   "studio.agent.error.unreadable": "쓸 수 있는 계획이 나오지 않았고 대화 요금은 들었으니, 말을 바꿔 다시 시도해 주세요.",
-  "studio.agent.error.refused": "모델이 이 내용은 쓰지 않았고 대화 요금은 들었으니, 내용을 바꿔 다시 시도해 주세요.",
+  "studio.agent.error.refused": "모델이 이 내용 작성을 거절했고 대화 요금은 들었으니, 내용을 바꿔 다시 시도해 주세요.",
   "studio.agent.error.credits": "이 계획을 짜기에 포인트가 부족해요.",
   "studio.agent.error.failed": "계획을 만들지 못했으니 다시 시도해 주세요.",
   "studio.params.uses.tallBg": "세로 배경",
