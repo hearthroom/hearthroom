@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "prebuild": "node ../scripts/check-funding-terms.mjs --build",
     "build": "vue-tsc --noEmit && vite build",
     "preview": "vite preview",
     "test": "node scripts/i18n-check.mjs && node ../stage/scripts/run-tests.mjs --dir test",

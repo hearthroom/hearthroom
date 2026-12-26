@@ -7,7 +7,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, ref, watch, watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
-import { FUNDING_TERMS, FundingError, fundingCode, fundingRefused, FUNDING_GONE, startFunding, type FundingMode, type FundingState } from "@/lib/room-funding";
+import { fundingTerms, FundingError, fundingCode, fundingRefused, FUNDING_GONE, startFunding, type FundingMode, type FundingState } from "@/lib/room-funding";
 import { useSession } from "@/lib/session";
 import { topUpUrl } from "@/lib/topup";
 
@@ -62,8 +62,8 @@ async function submit() {
   if (sending.value || wanted === undefined || tooLow.value || noRoom.value) return;
   sending.value = true;
   message.value = "";
-  const attempt = { roomId: props.roomId, mode: by, creditLimit: wanted };
-  const same = JSON.stringify([attempt, FUNDING_TERMS]);
+  const attempt = { roomId: props.roomId, mode: by, creditLimit: wanted, fromSplit: !!props.share };
+  const same = JSON.stringify([attempt, fundingTerms(attempt)]);
   let key: string | undefined;
   try {
     for (let tries = 0; ; tries++) {

@@ -3,12 +3,11 @@ import { createApp } from "vue";
 import { afterEach, expect, it, vi } from "vitest";
 import { dateOnly } from "../src/lib/format";
 import { applyLocale, i18n } from "../src/lib/i18n";
-import { FUNDING_TERMS } from "../src/lib/room-funding";
 import RoomCreditsPage from "../src/pages/RoomCreditsPage.vue";
 
 afterEach(() => { document.body.innerHTML = ""; });
 
-// 房間面板連過來的說明：不登入也打得開，涵蓋一人支付、平均分攤與各自支付，日期跟著 FUNDING_TERMS，提到的按鈕用面板上的字
+// 房間面板連過來的說明：不登入也打得開，涵蓋一人支付、平均分攤與各自支付，更新日期獨立於版號，提到的按鈕用面板上的字
 it.each(["zh-Hant", "zh-Hans", "en", "ja", "ko"])("%s：六段（含平均分攤與各自支付）、沒有漏填的字、標出版本日期", async (code) => {
   await applyLocale(code);
   const host = document.createElement("div"); document.body.append(host);
@@ -26,7 +25,7 @@ it.each(["zh-Hant", "zh-Hans", "en", "ja", "ko"])("%s：六段（含平均分攤
   for (const key of ["rooms.pay.title", "rooms.pay.split", "rooms.pay.stop", "rooms.pay.stopSplit", "rooms.pay.method", "rooms.spending.title", "wallet.records"]) {
     expect(host.textContent).toContain(i18n.global.t(key));
   }
-  const termsDate = FUNDING_TERMS.slice(0, 10);
+  const termsDate = "2026-12-26";
   expect(host.querySelector("time")!.getAttribute("datetime")).toBe(termsDate);
   expect(host.querySelector("time")!.textContent).toContain(dateOnly(Date.parse(`${termsDate}T12:00:00`) / 1000));
   app.unmount();

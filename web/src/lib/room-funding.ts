@@ -11,13 +11,13 @@ import { UPSTREAM_API } from "./config";
 /** 房間那一側給的：哪一間、支付狀態第幾版。每次重新連上都換一個新的物件。 */
 export interface RoomFundingLink { roomId: string; revision: number; reconnecting?: boolean }
 
-/**
- * 「由我支付」「參與分攤」與「積分說明」是哪一版。改了面板或說明頁（RoomCreditsPage）的意思，要和計費伺服器一起換。
- * TODO(split-pay-open): 平均分攤正式開放當天，將此日期與 scripts/drill-room-ai-killswitch.mjs 的 TERMS、計費伺服器 TermsVersion 一起換成實際開放日期（若同日已上過舊版則升版號）。
- */
-export const FUNDING_TERMS = "2026-12-26-v2-tbd";
+/** 一般全付與停用演練沿用原同意。分攤及從分攤接手全付都涉及局末義務。 */
+export const FUNDING_TERMS = "2026-12-26";
+export const SPLIT_TERMS = "2026-12-26-v2";
+export const FUNDING_UPDATED_DATE = "2026-12-26";
 export type FundingMode = "host" | "split";
-export interface FundingStart { roomId: string; mode?: FundingMode; creditLimit: number | null }
+export interface FundingStart { roomId: string; mode?: FundingMode; creditLimit: number | null; fromSplit?: boolean }
+export const fundingTerms = (input: FundingStart) => input.mode === "split" || input.fromSplit ? SPLIT_TERMS : FUNDING_TERMS;
 export type FundingAi = "ready" | "needs_payer" | "payer_short" | "card_unavailable" | "off";
 export interface FundingPayer { memberId: string; isSelf: boolean }
 export interface FundingState {
@@ -89,7 +89,7 @@ export const fetchFundingSpending = (token: string, roomId: string, cursor = "")
   call<FundingSpending>(token, `/spending${query({ roomId, ...(cursor ? { cursor } : {}) })}`);
 /** 加入、調整上限、恢復分攤與接手都走這裡。只送本人確認的一種方式。 */
 export const startFunding = (token: string, input: FundingStart, key: string) =>
-  call<FundingState>(token, "/start", { roomId: input.roomId, mode: input.mode ?? "host", termsVersion: FUNDING_TERMS, creditLimit: input.creditLimit }, key);
+  call<FundingState>(token, "/start", { roomId: input.roomId, mode: input.mode ?? "host", termsVersion: fundingTerms(input), creditLimit: input.creditLimit }, key);
 /** 停止支付以 paymentId 去重；連不上或計費暫時出錯時補送一次，不會停到別次支付。 */
 export async function stopFunding(token: string, input: { roomId: string; paymentId: string }): Promise<FundingState> {
   try {

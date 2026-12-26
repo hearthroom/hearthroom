@@ -2,14 +2,14 @@
 /**
  * 多人房間的 AI 積分說明：房間面板的「積分說明」連到這裡，另開分頁，不離開房間。
  *
- * 不登入、不在測試分組也打得開。內容的意思改了，FUNDING_TERMS 要和計費伺服器一起換，日期跟著它顯示。
+ * 不登入、不在測試分組也打得開。說明頁的更新日期獨立於每種付款方式的同意版號。
  */
 import { watchEffect } from "vue";
 import { useI18n } from "vue-i18n";
 import { dateOnly } from "@/lib/format";
 import { useRoomsMessages } from "@/lib/games-messages";
 import { pageTitle } from "@/lib/i18n";
-import { FUNDING_TERMS } from "@/lib/room-funding";
+import { FUNDING_UPDATED_DATE as termsDate } from "@/lib/room-funding";
 
 const { t } = useI18n();
 const ready = useRoomsMessages();
@@ -24,7 +24,6 @@ const names = () => ({
   detail: t("rooms.spending.title"),
   records: t("wallet.records"),
 });
-const termsDate = FUNDING_TERMS.slice(0, 10);
 // 當地中午：只寫日期，不因時區差一天
 const updated = Date.parse(`${termsDate}T12:00:00`) / 1000;
 watchEffect(() => { if (ready.value) document.title = pageTitle(t("rooms.credits.title")); });

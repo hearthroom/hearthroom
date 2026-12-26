@@ -22,7 +22,7 @@ import { promisify } from "node:util";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 /** 跟付款畫面的 FUNDING_TERMS 同一版；過期時計費伺服器會拒絕，不會誤付。 */
-const TERMS = "2026-12-26-v2-tbd";
+const TERMS = "2026-12-26";
 const PROBE_MS = 5_000, GAP_MS = 10_000, BOUND_MS = 30_000, WATCH_MS = 60_000, SETTLE_TRIES = 12;
 const KEYS = { "--site": "site", "--billing": "billing", "--card": "card", "--context": "context", "--credit-limit": "creditLimit", "--vars": "vars", "--long-vars": "longVars" };
 

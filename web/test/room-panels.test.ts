@@ -10,7 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, reactive, ref, type App, type Component } from "vue";
 import { createPinia, setActivePinia } from "pinia";
 import { createMemoryHistory, createRouter } from "vue-router";
-import { FUNDING_TERMS } from "../src/lib/room-funding";
 import { i18n, loadRoomsMessages } from "../src/lib/i18n";
 
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "room", setSurface: () => {} }));
@@ -651,7 +650,7 @@ describe("AI 積分", () => {
     expect(panel.querySelectorAll("button, input")).toHaveLength(1);
     replies["POST /room-funding/start"] = () => ({ body: mineNow() });
     await click("pay-submit");
-    expect(at("start").map((r) => r.body)).toEqual([{ roomId: "r1", mode: "host", termsVersion: FUNDING_TERMS, creditLimit: null }]);
+    expect(at("start").map((r) => r.body)).toEqual([{ roomId: "r1", mode: "host", termsVersion: "2026-12-26", creditLimit: null }]);
     expect(byId("pay-submit")).toBeNull();
     expect(text()).toContain("AI 積分由你支付");
   });
@@ -940,7 +939,7 @@ describe("AI 積分", () => {
       await type("300");
       replies["POST /room-funding/start"] = () => ({ body: sharing(2, ["kai"], { creditLimit: 300 }) });
       await click("pay-submit");
-      expect(bodies()).toEqual([{ roomId: "r1", mode: "split", termsVersion: FUNDING_TERMS, creditLimit: 300 }]);
+      expect(bodies()).toEqual([{ roomId: "r1", mode: "split", termsVersion: "2026-12-26-v2", creditLimit: 300 }]);
     });
 
     it("兩種都有：並排給他選，先停在房主支付；方向鍵切得過去，沒選的那一頁點不到", async () => {
@@ -960,7 +959,17 @@ describe("AI 積分", () => {
       await click(host!);
       replies["POST /room-funding/start"] = () => ({ body: { ...mineNow({ mode: "host" }), modes: BOTH } });
       await click("pay-submit");
-      expect(bodies()).toEqual([{ roomId: "r1", mode: "host", termsVersion: FUNDING_TERMS, creditLimit: null }]);
+      expect(bodies()).toEqual([{ roomId: "r1", mode: "host", termsVersion: "2026-12-26", creditLimit: null }]);
+    });
+
+    it("只有一人支付的舊計費端拒絕分攤，表單顯示失敗並允許改選", async () => {
+      await payment(open);
+      await click("pay-mode-split");
+      replies["POST /room-funding/start"] = () => ({ status: 400, body: { error: "invalid_request" } });
+      await click("pay-submit");
+      expect(text()).toContain("這次沒有成功，請再試一次");
+      await click("pay-mode-host");
+      expect(go()).toBe("由我支付");
     });
 
     it("加入後留在 AI 積分，看得到誰在分攤、用了多少、最晚到幾點，沒有別人的花費", async () => {
@@ -1259,7 +1268,7 @@ describe("AI 積分", () => {
       const paying = { ...mineNow({ mode: "host", creditLimit: 200 }), modes: BOTH };
       replies["POST /room-funding/start"] = () => ({ body: paying });
       await click("pay-submit");
-      expect(bodies()).toMatchObject([{ mode: "host", creditLimit: 200 }]);
+      expect(bodies()).toEqual([{ roomId: "r1", mode: "host", creditLimit: 200, termsVersion: "2026-12-26-v2" }]);
       expect(byId("payment-stop")!.textContent).toBe("停止支付");
       // 又停止：回到分攤、付到局末，不說「已停止支付」
       replies["POST /room-funding/stop"] = () => ({ body: stopping(3, {}, { ai: { status: "needs_payer" }, funding: null }) });
