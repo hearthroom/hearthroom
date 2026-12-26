@@ -604,7 +604,7 @@ describe("AI 積分", () => {
     const panels = await mount(RoomPanels, { host });
     const push = async (next: Record<string, unknown>) => { funding = next; host.state = { ...host.state!, funding: { roomId: "r1", revision: Number(next.revision) } }; await flush(); };
     const shut = async (aiOff: boolean) => { host.state = { ...host.state!, aiOff }; await flush(); };
-    return { panels, push, shut };
+    return { panels, push, shut, host };
   }
   const type = async (value: string) => { const e = byId("pay-limit") as HTMLInputElement; e.value = value; e.dispatchEvent(new Event("input", { bubbles: true })); await flush(); };
 
@@ -829,6 +829,340 @@ describe("AI 積分", () => {
     await shut(true);
     expect(byId("pay-limit")).toBeNull();
     expect(byId("payment-stop")).not.toBeNull();
+  });
+
+  describe("平均分攤", () => {
+    const BOTH = ["host", "split"];
+    const shares = (ids: string[]) => ({ mode: "split", payers: ids.map((memberId) => ({ memberId, isSelf: memberId === "kai" })) });
+    const open = { ...none, modes: BOTH };
+    const mine = (more = {}) => ({ paymentId: "s1", mode: "split", status: "active", stopRequested: false, pauseReason: null, endReason: null, creditLimit: 500, spent: 42, latestEndAt: "2026-12-26T14:14:00Z", ...more });
+    const sharing = (revision: number, ids = ["yu", "kai", "mi"], more = {}, over = {}) => ({ revision, available: true, modes: BOTH, ai: { status: "ready" }, funding: ids.length ? shares(ids) : null, mine: mine(more), ...over });
+    const stopping = (revision: number, more = {}, over = {}) => sharing(revision, ["yu", "kai"], { status: "stopping", stopRequested: true, ...more }, over);
+    const payment = async (first: Record<string, unknown>) => { const now = await start(first); now.panels.value.open("payment"); await flush(); return now; };
+    const shown = () => byId("room-panel")!.textContent!.replace(/\s+/g, " ");
+    const page = (mode: string) => byId(`pay-page-${mode}`)!;
+    const bodies = () => at("start").map((r) => r.body);
+    const go = () => byId("pay-submit")!.querySelector(".pay__go > span:not([aria-hidden])")!.textContent;
+    const head = () => document.querySelector(".sheet__title")!.textContent!.trim();
+    const RULES = ["中途離開房間或停止分攤，仍會支付到這一局結束。", "其他分攤的人積分不夠或到上限時，你分攤的積分會變多。", "積分上限只能在開始前設定，開始後只能調高或取消。"];
+
+    const expectCreditsLink = (root: ParentNode, id: string) => {
+      const link = root.querySelector<HTMLAnchorElement>(`a[data-testid="${id}"]`)!;
+      expect(new URL(link.href).pathname).toBe("/room-credits");
+      expect(link.target).toBe("_blank");
+      expect(link.relList.contains("noopener")).toBe(true);
+    };
+
+    it("只有平均分攤：直接是參與分攤，三件事都在按鈕之前，不用再點開", async () => {
+      await payment({ ...none, modes: ["split"] });
+      expect(head()).toBe("參與分攤");
+      expect(document.querySelector("[role=radiogroup]")).toBeNull();
+      for (const rule of RULES) expect(shown()).toContain(rule);
+      expect(shown().indexOf(RULES[2]!)).toBeLessThan(shown().lastIndexOf("參與分攤"));
+      expectCreditsLink(document, "pay-about");
+      await type("300");
+      replies["POST /room-funding/start"] = () => ({ body: sharing(2, ["kai"], { creditLimit: 300 }) });
+      await click("pay-submit");
+      expect(bodies()).toEqual([{ roomId: "r1", mode: "split", termsVersion: FUNDING_TERMS, creditLimit: 300 }]);
+    });
+
+    it("兩種都有：並排給他選，先停在房主支付；方向鍵切得過去，沒選的那一頁點不到", async () => {
+      await payment(open);
+      expect(head()).toBe("AI 積分");
+      const [host, split] = ["host", "split"].map((m) => byId(`pay-mode-${m}`)!);
+      expect([host!.textContent, split!.textContent]).toEqual(["房主支付", "平均分攤"]);
+      expect(host!.getAttribute("aria-checked")).toBe("true");
+      expect([page("host").hasAttribute("inert"), page("split").hasAttribute("inert")]).toEqual([false, true]);
+      expect(go()).toBe("由我支付");
+      host!.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true })); await flush();
+      expect(document.activeElement).toBe(split);
+      expect([page("host").hasAttribute("inert"), page("split").hasAttribute("inert")]).toEqual([true, false]);
+      expect(go()).toBe("參與分攤");
+      // 在分攤填過的上限不會跟著房主支付送出去
+      await type("300");
+      await click(host!);
+      replies["POST /room-funding/start"] = () => ({ body: { ...mineNow({ mode: "host" }), modes: BOTH } });
+      await click("pay-submit");
+      expect(bodies()).toEqual([{ roomId: "r1", mode: "host", termsVersion: FUNDING_TERMS, creditLimit: null }]);
+    });
+
+    it("加入後留在 AI 積分，看得到誰在分攤、用了多少、最晚到幾點，沒有別人的花費", async () => {
+      await payment(open);
+      await click("pay-mode-split");
+      expectCreditsLink(page("split"), "pay-about");
+      replies["POST /room-funding/start"] = () => ({ body: sharing(2) });
+      await click("pay-submit");
+      expect(byId("pay-submit")).toBeNull();
+      expectCreditsLink(document, "payment-about");
+      expect(byId("payment-payers")!.textContent).toBe("小羽、米糰和阿凱（你）");
+      expect(byId("payment-sum")!.textContent).toContain("42 積分");
+      expect(byId("payment-sum")!.textContent).toContain("最晚結束");
+      expect(byId("payment-stop")!.textContent).toBe("停止分攤");
+      expect(document.querySelector(".room-toast")).toBeNull();
+    });
+
+    it("成員面板寫誰在分攤：兩個人以上、只有一位別人、只剩自己", async () => {
+      const { panels, push } = await start({ ...open, revision: 1, ai: { status: "ready" }, funding: shares(["yu", "mi"]) });
+      panels.value.open("members"); await flush();
+      const note = () => byId("room-payment")!.querySelector("small")!.textContent;
+      expect(note()).toBe("由小羽和米糰平均分攤");
+      await push({ ...open, revision: 2, ai: { status: "ready" }, funding: shares(["yu"]) });
+      expect(note()).toBe("目前由小羽分攤");
+      await push({ ...open, revision: 3, ai: { status: "ready" }, funding: shares(["離開的人"]) });
+      expect(note()).toBe("平均分攤");
+      await push(sharing(4, ["kai"]));
+      expect(note()).toBe("目前只有你在分攤");
+      await push(stopping(5));
+      expect(note()).toBe("這一局結束後停止分攤");
+      // 別人在分攤、AI 沒停：不跳橫條
+      expect(byId("room-pay-dropped")).toBeNull();
+    });
+
+    it("只剩自己時在面板裡說清楚，有人加入就不說", async () => {
+      const { push } = await payment(sharing(1, ["kai"]));
+      expect(byId("payment-alone")!.textContent).toBe("目前只有你在分攤，AI 回覆的積分都由你支付。");
+      await push(sharing(2, ["kai", "yu"]));
+      expect(byId("payment-alone")).toBeNull();
+    });
+
+    it("停止：面板留著，說付到這一局結束；不能只改上限，可以重新加入並帶原本的上限", async () => {
+      await payment(sharing(1));
+      replies["POST /room-funding/stop"] = () => ({ body: stopping(2) });
+      byId("payment-stop")!.focus();
+      await click("payment-stop");
+      // 按的那顆不見了，焦點留在面板裡
+      expect(byId("room-panel")!.contains(document.activeElement)).toBe(true);
+      expect(byId("payment-stopping")!.textContent).toBe("這一局結束後停止分攤，結束前仍會繼續支付。");
+      expect(byId("payment-stop")).toBeNull();
+      expect(byId("payment-limit")!.tagName).not.toBe("BUTTON");
+      expect(byId("payment-limit")!.textContent).toContain("500 積分");
+      await click("payment-rejoin");
+      expect(head()).toBe("參與分攤");
+      for (const rule of RULES) expect(shown()).toContain(rule);
+      expect((byId("pay-limit") as HTMLInputElement).value).toBe("500");
+      replies["POST /room-funding/start"] = () => ({ body: sharing(3) });
+      await click("pay-submit");
+      expect(bodies()).toMatchObject([{ mode: "split", creditLimit: 500 }]);
+      expect(byId("payment-stop")).not.toBeNull();
+      expect(byId("payment-stopping")).toBeNull();
+    });
+
+    it("調整上限只能調高或取消：調低當場說明、送不出去；伺服器退回時說同一句", async () => {
+      await payment(sharing(1));
+      await click("payment-limit");
+      const submit = () => byId("pay-submit") as HTMLButtonElement;
+      await type("6");
+      expect(submit().disabled).toBe(true);
+      expect(byId("pay-limit-locked")).toBeNull();
+      await type("499");
+      expect(byId("pay-limit-locked")!.textContent).toBe("這一局不能新增或調低上限，已設的上限只能調高或取消。");
+      expect(byId("pay-limit")!.getAttribute("aria-invalid")).toBe("true");
+      expect(submit().disabled).toBe(true);
+      await type("600");
+      expect(byId("pay-limit-locked")).toBeNull();
+      replies["POST /room-funding/start"] = () => ({ status: 409, body: { error: "room_funding_limit_locked" } });
+      await click("pay-submit");
+      expect(byId("pay-limit-locked")).not.toBeNull();
+      await type("");
+      expect(byId("pay-limit-locked")).toBeNull();
+      replies["POST /room-funding/start"] = () => ({ body: sharing(2, ["yu", "kai"], { creditLimit: null }) });
+      await click("pay-submit");
+      expect(bodies().map((b) => [b.mode, b.creditLimit])).toEqual([["split", 600], ["split", null]]);
+      // 取消以後中途不能再設
+      expect(byId("payment-limit")!.tagName).not.toBe("BUTTON");
+      expect(byId("payment-limit")!.textContent).toContain("未設定");
+    });
+
+    it("停止還在路上時不能改上限或改付法；換一台裝置停了，開著的上限表單也收回，免得存一次就又加入", async () => {
+      const { push } = await payment(sharing(1));
+      const real = globalThis.fetch;
+      let answer = () => {};
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => { if (String(url).includes("/stop")) await new Promise<void>((done) => { answer = done; }); return real(url, init); });
+      replies["POST /room-funding/stop"] = () => ({ body: stopping(2) });
+      await click("payment-stop");
+      expect([byId("payment-limit"), byId("payment-takeover")].map((b) => (b as HTMLButtonElement).disabled)).toEqual([true, true]);
+      answer(); await flush();
+      expect(byId("payment-stopping")).not.toBeNull();
+      await push(sharing(3));
+      await click("payment-limit");
+      expect(byId("pay-limit")).not.toBeNull();
+      await push(stopping(4));
+      expect(byId("pay-limit")).toBeNull();
+      expect(byId("payment-stopping")).not.toBeNull();
+    });
+
+    it("送出途中欄位鎖住，看到的就是送出的；沒收到回應時，換另一種試過再換回來仍用原本那把鍵", async () => {
+      await payment(open);
+      await click("pay-mode-split");
+      await type("500");
+      const keys: string[] = [], real = globalThis.fetch;
+      let answer = () => {};
+      vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => { const k = new Headers(init?.headers).get("Idempotency-Key"); if (k) { keys.push(k); if (keys.length === 1) await new Promise<void>((done) => { answer = done; }); } return real(url, init); });
+      replies["POST /room-funding/start"] = () => ({ status: 503, body: { error: "temporarily_unavailable" } });
+      await click("pay-submit");
+      expect((byId("pay-limit") as HTMLInputElement).readOnly).toBe(true);
+      answer(); await flush();
+      expect((byId("pay-limit") as HTMLInputElement).readOnly).toBe(false);
+      await click("pay-mode-host"); await click("pay-submit");
+      await click("pay-mode-split"); await click("pay-submit");
+      expect(keys[1]).not.toBe(keys[0]);
+      expect(keys[2]).toBe(keys[0]);
+    });
+
+    it("表單開著時少了一種付法：沒選的那種當場拿掉；選中的那種沒了就收起，不默默換成另一種", async () => {
+      const { push } = await payment({ ...open, revision: 1 });
+      await click("pay-mode-split");
+      await type("500");
+      await push({ ...open, revision: 2, modes: ["split"] });
+      expect([byId("pay-mode-host"), byId("pay-page-host")]).toEqual([null, null]);
+      expect([(byId("pay-limit") as HTMLInputElement).value, go()]).toEqual(["500", "參與分攤"]);
+      await push({ ...open, revision: 3, modes: ["host"] });
+      expect(byId("pay-submit")).toBeNull();
+      expect(at("start")).toEqual([]);
+    });
+
+    it("停止之後 AI 才因為沒人付停下：橫條、成員面板和 AI 積分都說暫停，主要動作是重新加入；自己一按就停的不跳橫條", async () => {
+      const alone = (revision: number, more = {}) => stopping(revision, more, { ai: { status: "needs_payer" }, funding: null });
+      const { panels, push } = await start(stopping(1));
+      expect(byId("room-pay-dropped")).toBeNull();
+      await push(alone(2, { pauseReason: "credits" }));
+      expect(byId("room-pay-dropped")!.textContent).toContain("有人支付積分，就能接著用 AI");
+      expect(byId("room-pay-main")!.textContent).toBe("參與分攤");
+      panels.value.open("members"); await flush();
+      expect(byId("room-payment")!.querySelector("small")!.textContent).toBe("AI 暫停中");
+      await click("room-payment");
+      expect(byId("payment-stalled")!.textContent).toContain("AI 暫停中");
+      // 只儲值不會恢復，不把他帶去花錢
+      expect(byId("payment-topup")).toBeNull();
+      expect(byId("payment-rejoin")!.classList.contains("btn--primary")).toBe(true);
+      await click("payment-rejoin");
+      expect((byId("pay-limit") as HTMLInputElement).value).toBe("500");
+      await push(stopping(3));
+      expect(byId("room-pay-dropped")).toBeNull();
+    });
+
+    it("其實加入了、回應沒收到：狀態更新後換成 AI 積分面板，不會無聲關掉", async () => {
+      const { push } = await payment({ ...open, revision: 1 });
+      await click("pay-mode-split");
+      replies["POST /room-funding/start"] = () => ({ status: 503, body: { error: "temporarily_unavailable" } });
+      await click("pay-submit");
+      await push(sharing(2));
+      expect(byId("pay-submit")).toBeNull();
+      expect(byId("payment-stop")!.textContent).toBe("停止分攤");
+    });
+
+    it("自己的上限已經不夠時改成全付：要調高或取消才送得出去，不會一按就讓全房停住", async () => {
+      await payment(sharing(1, ["yu"], { status: "paused", pauseReason: "limit" }));
+      await click("payment-takeover");
+      const submit = () => byId("pay-submit") as HTMLButtonElement;
+      expect(submit().disabled).toBe(true);
+      expect(shown()).toContain("你設的積分上限不夠下一則回覆，調高或取消上限就能繼續。");
+      await type("600");
+      expect(submit().disabled).toBe(false);
+      await type("");
+      expect(submit().disabled).toBe(false);
+    });
+
+    it("離開的人還在一起付：名字留著，不寫成只有一個人在分攤；沒見過的人就不列名單", async () => {
+      const { panels, push, host } = await start(sharing(1, ["yu", "kai"]));
+      const note = () => byId("room-payment")!.querySelector("small")!.textContent;
+      host.state = { ...host.state!, members: host.state!.members.filter((m) => m.id !== "yu") }; await flush();
+      panels.value.open("members"); await flush();
+      expect(note()).toBe("由小羽和阿凱（你）平均分攤");
+      await push(sharing(2, ["沒見過", "kai"]));
+      expect(note()).toBe("平均分攤");
+      await click("room-payment");
+      expect(byId("payment-payers")).toBeNull();
+    });
+
+    it("沒設過上限的人重新加入：不給上限欄位", async () => {
+      await payment(stopping(1, { creditLimit: null }));
+      await click("payment-rejoin");
+      expect(byId("pay-limit")).toBeNull();
+      expect(shown()).toContain(RULES[0]);
+    });
+
+    it.each([["credits", "你的積分不夠下一則回覆，目前由其他分攤成員支付。儲值補足後會自動恢復分攤。", "payment-topup"], ["limit", "你設的積分上限不夠下一則回覆，目前由其他分攤成員支付。調高或取消上限就會恢復分攤。", "payment-adjust"]])("自己付不出來（%s）、別人照付：不跳橫條，原因和能做的事在面板裡", async (pauseReason, why, button) => {
+      const { push } = await payment(sharing(1, ["yu", "mi"], { status: "paused", pauseReason }));
+      expect(document.querySelector(".room-bar")).toBeNull();
+      expect(byId("payment-paused")!.textContent).toBe(why);
+      expect(byId("payment-payers")!.textContent).toBe("小羽和米糰");
+      expect(byId(button)).not.toBeNull();
+      // 大家都付不出來，AI 停了才出橫條；只剩停止的人時伺服器說的是沒有人支付，也要出
+      await push(sharing(2, [], { status: "paused", pauseReason }, { ai: { status: "payer_short" }, funding: shares([]) }));
+      expect(byId(`room-pay-${pauseReason}`)).not.toBeNull();
+      await push(sharing(3, [], { status: "paused", pauseReason }, { ai: { status: "needs_payer" } }));
+      expect(byId(`room-pay-${pauseReason}`)).not.toBeNull();
+      await push(sharing(4));
+      expect(document.querySelector(".room-bar")).toBeNull();
+    });
+
+    it("大家都付不出來時，沒參與的人看到可以支付，不說是誰、為什麼", async () => {
+      await start({ ...open, modes: ["split"], ai: { status: "payer_short" }, funding: shares([]) });
+      const bar = byId("room-pay-dropped")!;
+      expect(bar.textContent).toContain("有人支付積分，就能接著用 AI");
+      expect(byId("room-pay-main")!.textContent).toBe("參與分攤");
+      await click("room-pay-main");
+      expect(head()).toBe("參與分攤");
+    });
+
+    it("分攤的人改成由自己全付：先說停止後仍要分攤，也看得到會套用的上限；付了留在面板", async () => {
+      await payment(sharing(1));
+      await click("payment-takeover");
+      expect(head()).toBe("由我支付");
+      expect(shown()).toContain("如果你在這一局結束前離開房間或停止支付，仍會照分攤支付到這一局結束。");
+      expect(shown()).not.toContain("隨時可以停止");
+      expect((byId("pay-limit") as HTMLInputElement).value).toBe("500");
+      expect(shown()).toContain("這個房間用到上限時，AI 會暫停。");
+      // 改成一人付是新的一筆，上限可以比分攤時低
+      await type("200");
+      const paying = { ...mineNow({ mode: "host", creditLimit: 200 }), modes: BOTH };
+      replies["POST /room-funding/start"] = () => ({ body: paying });
+      await click("pay-submit");
+      expect(bodies()).toMatchObject([{ mode: "host", creditLimit: 200 }]);
+      expect(byId("payment-stop")!.textContent).toBe("停止支付");
+      // 又停止：回到分攤、付到局末，不說「已停止支付」
+      replies["POST /room-funding/stop"] = () => ({ body: stopping(3, {}, { ai: { status: "needs_payer" }, funding: null }) });
+      await click("payment-stop");
+      // 面板開著：寫在面板裡，不用會被蓋住的提示
+      expect(byId("payment-stopping")!.textContent).toBe("已停止由你一人支付，這一局結束前仍會照分攤繼續支付。");
+      expect(document.querySelector(".room-toast")).toBeNull();
+      expect(text()).not.toContain("已停止支付");
+      expect(byId("room-pay-dropped")).toBeNull();
+    });
+
+    it("沒設上限的人改成全付：不出現上限欄位", async () => {
+      await payment(sharing(1, ["yu", "kai"], { creditLimit: null }));
+      await click("payment-takeover");
+      expect(byId("pay-limit")).toBeNull();
+    });
+
+    it("接手的人又停了：「你不用付」的提示跟著收掉，不和暫停的橫條互相矛盾", async () => {
+      const { push } = await start(sharing(1));
+      const taken = { modes: BOTH, mine: mine({ status: "ended", endReason: "taken_over" }) };
+      await push({ ...others(2), ...taken });
+      expect(document.querySelector(".room-toast")!.textContent).toContain("你不用付");
+      await push({ ...open, revision: 3, mine: taken.mine });
+      expect(byId("room-pay-dropped")).not.toBeNull();
+      expect(document.querySelector(".room-toast")).toBeNull();
+    });
+
+    it("別人接手全付：開著的面板收掉，只說由誰支付", async () => {
+      const { push } = await payment(sharing(1));
+      await click("payment-limit");
+      await push({ ...others(2), modes: BOTH, mine: mine({ status: "ended", endReason: "taken_over" }) });
+      expect(byId("room-panel")).toBeNull();
+      expect(text()).toContain("AI 積分由小羽支付，你不用付");
+    });
+
+    it("卡片只有平均分攤：沒有「由我支付」；開關關掉後仍能停止，不能重新加入", async () => {
+      const { push } = await payment(sharing(1, undefined, {}, { modes: ["split"] }));
+      expect(byId("payment-takeover")).toBeNull();
+      await push(sharing(2, undefined, {}, { modes: [] }));
+      expect(byId("payment-stop")).not.toBeNull();
+      await push(stopping(3, {}, { modes: [] }));
+      expect(byId("payment-rejoin")).toBeNull();
+    });
   });
 
   describe("本人提問（軍師）", () => {

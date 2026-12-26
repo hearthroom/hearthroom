@@ -23,6 +23,8 @@ export type RoomResult = "upheld" | "dismissed";
 
 interface CaseBase {
   id: string;
+  /** 唸得出來的短編號，只用來溝通與查找；開始處理、結案一律送 id。舊案件補上之前是空的。 */
+  shortCode?: string | null;
   cardId: number | null;
   /** 各語言的卡名；卡已刪或伺服器沒給就用編號。 */
   cardNames?: Record<string, string> | null;

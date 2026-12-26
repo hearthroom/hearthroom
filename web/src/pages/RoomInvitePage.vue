@@ -127,6 +127,8 @@ async function enter(spectator: boolean) {
 
 <style scoped>
 .room-invite p { margin: 0; }
+/* 韓文在空白處換行，不從詞中間斷開；一個詞比一行還長時仍要斷，不能撐出畫面 */
+.room-invite:lang(ko) { word-break: keep-all; overflow-wrap: anywhere; }
 .room-invite__message { max-width: 460px; min-height: 60vh; display: grid; align-content: center; justify-items: center; gap: var(--s-4); text-align: center; }
 .room-invite__message p, .room-invite__title { text-wrap: pretty; }
 .room-invite__message .btn { max-width: 100%; height: auto; min-height: var(--h-lg); padding-block: var(--s-2); white-space: normal; }
@@ -147,7 +149,7 @@ async function enter(spectator: boolean) {
 
 /* 手機：封面吃剩下的高度，放不下就縮到看不見，文字與按鈕不縮 */
 @media (max-width: 760px) {
-  .room-invite:not(.room-invite--plain) { height: calc(100dvh - var(--site-header-h, var(--header-h))); min-height: min-content; display: flex; flex-direction: column; }
+  .room-invite:not(.room-invite--plain) { height: calc(100dvh - var(--site-header-h, var(--header-h)) - var(--site-notice-h, 0px)); min-height: min-content; display: flex; flex-direction: column; }
   .room-invite__card { flex: 1; width: 100%; min-height: 0; margin: 0; display: flex; flex-direction: column; border-radius: 0; box-shadow: none; background: none; }
   .room-invite__cover { flex: 1 1 0; min-height: 0; max-height: 300px; }
   .room-invite__body { flex: none; justify-content: flex-start; gap: var(--s-2); padding: var(--s-3) var(--s-4) calc(var(--s-3) + env(safe-area-inset-bottom)); }

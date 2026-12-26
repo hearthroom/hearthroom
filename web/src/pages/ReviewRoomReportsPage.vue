@@ -8,6 +8,7 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { RouterLink, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
+import RoomCaseCode from "@/components/room/RoomCaseCode.vue";
 import RoomReportCase from "@/components/room/RoomReportCase.vue";
 import { useRoomModerationMessages } from "@/lib/games-messages";
 import { ROOM_QUEUE_PAGE, caseCard, caseTarget, fetchRoomQueue, muteLabel, muteOf, roomModerationError, spanLabel, useMinute, type RoomCaseRow } from "@/lib/room-moderation";
@@ -97,7 +98,7 @@ async function closed() {
         <p v-if="tab === 'open'" class="muted">{{ $t("roomReview.empty.openBody") }}</p>
       </div>
       <ul v-else class="rooms__rows">
-        <li v-for="row in items" :key="row.id">
+        <li v-for="row in items" :key="row.id" class="rooms__item" :class="{ 'rooms__item--on': row.id === selected }">
           <RouterLink class="rooms__row" :to="query({ case: row.id })" :aria-current="row.id === selected ? 'true' : undefined" :data-case="row.id">
             <span class="rooms__who"><strong>{{ caseTarget(row) }}</strong><span v-if="row.restricted" class="rooms__tag">R18</span></span>
             <span v-if="row.closedAt" class="rooms__side">{{ monthDayTime(row.closedAt) }}</span>
@@ -105,6 +106,7 @@ async function closed() {
             <span class="rooms__meta">{{ caseCard(row) }}{{ $t("roomReview.separator") }}{{ $t("roomReview.count", { n: row.count }, row.count) }}</span>
             <span class="rooms__meta rooms__state">{{ row.closedAt ? outcome(row) : handler(row) }}</span>
           </RouterLink>
+          <RoomCaseCode v-if="row.shortCode" class="rooms__code" :code="row.shortCode" />
         </li>
       </ul>
       <div v-if="offset || more" class="rooms__pager">
@@ -133,9 +135,12 @@ async function closed() {
 .rooms__empty { display: grid; gap: var(--s-1); justify-items: center; text-align: center; padding: var(--s-7) var(--s-5) var(--s-8); }
 .rooms__empty p { margin: 0; font-size: 14px; }
 .rooms__rows { list-style: none; margin: 0; padding: 0; }
-.rooms__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--s-3); padding: var(--s-3) var(--s-4); border-top: 1px solid var(--line); color: var(--text); text-decoration: none; }
-.rooms__row:hover { background: var(--surface-2); }
-.rooms__row[aria-current] { background: var(--accent-soft); }
+.rooms__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px var(--s-3); padding: var(--s-3) var(--s-4); color: var(--text); text-decoration: none; }
+.rooms__item { border-top: 1px solid var(--line); }
+.rooms__item:hover { background: var(--surface-2); }
+.rooms__item--on, .rooms__item--on:hover { background: var(--accent-soft); }
+/* 編號自己是一顆按鈕，不放在連結裡面；貼著上一行 */
+.rooms__code { padding: 0 var(--s-4) var(--s-2); margin-top: calc(-1 * var(--s-2)); }
 .rooms__row:focus-visible { outline-offset: -2px; }
 .rooms__who { display: flex; align-items: center; gap: var(--s-2); min-width: 0; }
 .rooms__who strong { font-weight: 600; overflow-wrap: anywhere; }
