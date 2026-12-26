@@ -8,7 +8,7 @@ import { boardScrollPosition } from "./lib/board-memory";
 import { whenScrollable } from "./lib/scroll-restore";
 import { stageSite } from "@stage-site";
 import { createRouter, createWebHistory, START_LOCATION, type LocationQuery, type RouteLocationNormalized, type RouteRecordRaw } from "vue-router";
-import { LOCALE_CODES, SOURCE_LOCALE, applyLocale, detectLocale, i18n, loadComponentsMessages, pageTitle, updateHreflang } from "./lib/i18n";
+import { LOCALE_CODES, SOURCE_LOCALE, activateLocale, loadLocale, detectLocale, i18n, loadComponentsMessages, pageTitle, updateHreflang } from "./lib/i18n";
 import { useSession } from "./lib/session";
 import { signedInGuess, signedInHint } from "./lib/signin-hint";
 import { can } from "./lib/provider";
@@ -289,7 +289,9 @@ function onlyTagsChanged(to: LocationQuery, from: LocationQuery): boolean {
 const isLocaleCode = (v: unknown): v is string => typeof v === "string" && LOCALE_CODES.includes(v);
 
 /** 目前路徑的語言。主站看前綴，沒有就是預設語言；卡片 App 網域看 ?lang=，沒有就照瀏覽器偏好。 */
-export const localeOf = (route: { params: Record<string, unknown>; query?: Record<string, unknown> }) => {
+export const localeOf = (route: { params: Record<string, unknown>; query?: Record<string, unknown>; matched?: RouteLocationNormalized["matched"] }) => {
+  // 首屏先掛頁首，useRoute() 此時還沒有網址參數。沿用 main.ts 已套用的語言。
+  if (route.matched === START_LOCATION.matched) return String(i18n.global.locale.value);
   if (isPlayHost()) return isLocaleCode(route.query?.lang) ? route.query.lang : detectLocale();
   return (route.params.locale as string) || SOURCE_LOCALE;
 };
@@ -382,12 +384,8 @@ router.beforeEach(async (to) => {
   }
   // 換語言之前就把這一頁的文案包備好，畫面不會先冒出一排鍵名；載不到就讓這次導航失敗，跟頁面程式碼載不到一樣
   if (to.meta.componentsMessages) await loadComponentsMessages(locale);
-  await applyLocale(locale);
-  // The Worker selects the site manifest in the initial HTML. Replacing it here
-  // lets Chrome observe two names for the same installed app during one load.
-  // 每次導航先給一個跟著語言走的預設標題；有自己標題的頁面（卡片、作者）掛載後會覆寫。
-  // 少了這行，分頁標題會一直停在 index.html 裡那個寫死的中文。
-  document.title = to.meta.componentsMessages ? pageTitle(String(i18n.global.t("componentLibrary.title"))) : pageTitle();
+  // 先備好文案，頁面仍可能載入失敗或被取消。確認成功才切換目前介面的語言。
+  await loadLocale(locale);
 
   // 這一家沒有的功能就沒有那一頁。擋在登入之前——不該為了一個進不去的頁先要人登入。
   // 入口本身也會依能力隱藏；這裡守的是直接貼網址與舊書籤。帶 meta.page 的由 FeatureGate 決定，不在這裡轉走。
@@ -478,10 +476,14 @@ router.beforeEach((to) => settingsRedirect(to) ?? true);
 router.beforeEach((to) => { setSurface(surfaceOf(to.path)); });
 
 router.afterEach((to, from, failure) => {
-  if (!failure) ga4PageView();
+  if (failure) return;
+  const locale = localeOf(to);
+  activateLocale(locale);
+  // 頁面可在掛載後覆寫這個預設標題。
+  document.title = to.meta.componentsMessages ? pageTitle(String(i18n.global.t("componentLibrary.title"))) : pageTitle();
+  ga4PageView();
   const initial = from === START_LOCATION;
-  if (!failure && !isPlayHost() && (initial || to.path !== from.path)) {
-    const locale = localeOf(to);
+  if (!isPlayHost() && (initial || to.path !== from.path)) {
     const barePath = locale === SOURCE_LOCALE ? to.path : to.path.replace(`/${locale}`, "") || "/";
     updateHreflang(barePath, initial);
     updateMarkdownTwin(barePath, locale);

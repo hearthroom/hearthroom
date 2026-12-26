@@ -23,7 +23,7 @@ const mocks = vi.hoisted(() => ({ session: { ready: false, me: null as null | { 
 vi.mock("../src/lib/stage-preload", () => ({ preloadStage: async () => {} }));
 vi.mock("../src/lib/session", () => ({ useSession: () => mocks.session }));
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "", setSurface: () => {} }));
-vi.mock("../src/lib/i18n", () => ({ LOCALE_CODES: ["zh-Hant", "zh-Hans", "en", "ja", "ko"], SOURCE_LOCALE: "zh-Hant", applyLocale: async () => {}, detectLocale: () => "zh-Hant", pageTitle: () => "Fixture", updateHreflang: () => {} }));
+vi.mock("../src/lib/i18n", () => ({ LOCALE_CODES: ["zh-Hant", "zh-Hans", "en", "ja", "ko"], SOURCE_LOCALE: "zh-Hant", activateLocale: () => {}, loadLocale: async () => {}, detectLocale: () => "zh-Hant", pageTitle: () => "Fixture", updateHreflang: () => {} }));
 vi.mock("../src/pages/BoardPage.vue", () => ({ default: { template: "<div />" } }));
 vi.mock("../src/pages/MyCardsPage.vue", () => ({ default: { template: "<div />" } }));
 vi.mock("../src/pages/LoginPage.vue", () => ({ default: { template: "<div />" } }));

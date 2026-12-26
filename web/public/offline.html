@@ -36,7 +36,12 @@
           ko: ["오프라인 상태입니다", "네트워크에 연결할 수 없습니다. 연결이 복구되면 다시 시도하세요.", "다시 시도"]
         };
         var seg = location.pathname.split("/")[1];
-        var lang = L[seg] ? seg : (function (n) {
+        function known(code) { return Object.prototype.hasOwnProperty.call(L, code); }
+        var saved;
+        if (!known(seg)) {
+          try { saved = localStorage.getItem("hearthroom.locale"); } catch (_) { /* 無法讀取時用瀏覽器語言 */ }
+        }
+        var lang = known(seg) ? seg : known(saved) ? saved : (function (n) {
           n = String(n || "").toLowerCase();
           if (n.indexOf("zh") === 0) return /tw|hk|mo|hant/.test(n) ? "zh-Hant" : "zh-Hans";
           if (n.indexOf("ja") === 0) return "ja";

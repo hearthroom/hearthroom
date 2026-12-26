@@ -9,7 +9,7 @@ vi.mock("../src/lib/session", () => ({ useSession: () => ({ restore: async () =>
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "", setSurface: () => {} }));
 vi.mock("../src/lib/i18n", () => ({
   LOCALE_CODES: ["zh-Hant", "zh-Hans", "en", "ja", "ko"], SOURCE_LOCALE: "zh-Hant",
-  applyLocale: () => new Promise<void>((r) => { mocks.locale = r; }),
+  activateLocale: () => {}, loadLocale: () => new Promise<void>((r) => { mocks.locale = r; }),
   detectLocale: () => "zh-Hant", pageTitle: () => "Fixture", updateHreflang: () => {},
 }));
 // 首頁已經打包進主程式；拿另一個照樣按需載入的頁（搜尋）來驗

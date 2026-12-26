@@ -8,7 +8,7 @@ vi.mock("../src/lib/session", () => ({ useSession: () => ({ restore: async () =>
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "", setSurface: () => {} }));
 vi.mock("../src/lib/i18n", () => ({
   LOCALE_CODES: ["zh-Hant", "zh-Hans", "en", "ja", "ko"], SOURCE_LOCALE: "zh-Hant",
-  applyLocale: async () => {}, detectLocale: () => "en", pageTitle: () => "Fixture", updateHreflang: () => {},
+  activateLocale: () => {}, loadLocale: async () => {}, detectLocale: () => "en", pageTitle: () => "Fixture", updateHreflang: () => {},
 }));
 vi.mock("../src/pages/BoardPage.vue", () => ({ default: { template: "<div />" } }));
 vi.mock("../src/pages/RouteHandoffPage.vue", () => ({ default: { template: "<div />" } }));

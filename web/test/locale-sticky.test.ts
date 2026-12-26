@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { createApp, nextTick, type App } from "vue";
+import { createApp, h, nextTick, type App } from "vue";
+import { useLocalePath } from "../src/lib/use-locale";
 import * as i18nMod from "../src/lib/i18n";
 import { applyLocale, detectLocale, i18n } from "../src/lib/i18n";
 
@@ -47,6 +48,74 @@ afterEach(() => {
   localStorage.removeItem(i18nMod.LOCALE_STORAGE_KEY ?? "hearthroom.locale");
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+});
+
+it("首屏路由未確認時，頁首與站內連結沿用初始化的簡體", async () => {
+  setBrowserLanguages(["zh-TW"]);
+  await applyLocale("zh-Hans");
+  const remove = router.beforeResolve(() => false);
+  try {
+    host = document.createElement("div");
+    app = createApp({
+      setup() {
+        const { lp } = useLocalePath();
+        return () => [h(LocaleSwitch), h("a", { href: lp("/search") })];
+      },
+    }).use(router).use(i18n);
+    app.mount(host);
+    expect(host.querySelector("a")?.getAttribute("href")).toBe("/zh-Hans/search");
+    expect(host.querySelector(".lang__label")?.textContent).toBe("简体中文");
+  } finally {
+    remove();
+  }
+});
+
+it("換頁取消時，原頁語言、文件語言與標題都不變", async () => {
+  setBrowserLanguages(["zh-TW"]);
+  await router.push({ path: "/zh-Hans", force: true });
+  expect(i18n.global.locale.value).toBe("zh-Hans");
+  document.title = "原頁";
+  const remove = router.beforeResolve(() => false);
+  try {
+    await router.push("/settings");
+    expect(router.currentRoute.value.path).toBe("/zh-Hans");
+    expect(i18n.global.locale.value).toBe("zh-Hans");
+    expect(document.documentElement.lang).toBe("zh-Hans");
+    expect(document.title).toBe("原頁");
+  } finally {
+    remove();
+  }
+});
+
+it("目的頁下載失敗，重試成功後才換語言", async () => {
+  setBrowserLanguages(["zh-TW"]);
+  await router.push({ path: "/zh-Hans", force: true });
+  expect(i18n.global.locale.value).toBe("zh-Hans");
+  document.title = "原頁";
+  const error = new Error("Failed to fetch dynamically imported module");
+  let fail = true;
+  const removeRoute = router.addRoute({
+    path: "/lazy-page",
+    component: async () => {
+      if (fail) throw error;
+      return { template: "<div />" };
+    },
+  });
+  const removeError = router.onError(() => {});
+  try {
+    await expect(router.push("/lazy-page")).rejects.toBe(error);
+    expect(router.currentRoute.value.path).toBe("/zh-Hans");
+    expect(i18n.global.locale.value).toBe("zh-Hans");
+    expect(document.documentElement.lang).toBe("zh-Hans");
+    expect(document.title).toBe("原頁");
+    fail = false;
+    await router.push("/lazy-page");
+    expect(document.documentElement.lang).toBe("zh-Hant");
+    expect(document.title).not.toBe("原頁");
+  } finally {
+    removeRoute();
+    removeError();
+  }
 });
 
 describe("手動切換語言記憶與首次導航", () => {

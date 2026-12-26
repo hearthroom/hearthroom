@@ -1,0 +1,17 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "換頁失敗時，介面不會再自己切換語言。",
+    "zh-Hans": "切换页面失败时，界面不会再自动切换语言。",
+    "en": "The interface now keeps its language when a page fails to load.",
+    "ja": "ページの移動に失敗しても、表示言語が勝手に切り替わらなくなりました。",
+    "ko": "페이지 이동에 실패해도 화면 언어가 바뀌지 않아요."
+  },
+  "body": {
+    "zh-Hant": "網路慢時，即使上一頁還沒載入完就點了連結，介面也會維持原本的語言。",
+    "zh-Hans": "网络慢时，即使上一页还没加载完就点了链接，界面也会保留原来的语言。",
+    "en": "On a slow connection, you can follow a link before the current page finishes loading without changing the language.",
+    "ja": "通信が遅く、ページの読み込みが終わる前にリンクを開いても、表示言語はそのままです。",
+    "ko": "인터넷이 느려서 현재 페이지가 다 뜨기 전에 링크를 눌러도 같은 언어로 표시돼요."
+  }
+}
