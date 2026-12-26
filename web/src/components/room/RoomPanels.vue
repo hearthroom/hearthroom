@@ -317,6 +317,9 @@ async function stopPaying() {
     const token = await session.accessToken();
     if (!token) throw new Error("session required");
     funding.apply(await stopFunding(token, { roomId, paymentId }));
+    // 停止鈕換成別的了：焦點留在面板裡，用鍵盤的人才不會掉出去
+    await nextTick();
+    if (view.value?.name === "payment" && !body.value?.contains(document.activeElement)) body.value?.focus({ preventScroll: true });
   } catch {
     if (view.value) error.value = t("rooms.actionFailed"); else toast.value = { message: t("rooms.actionFailed") };
     void funding.refresh();

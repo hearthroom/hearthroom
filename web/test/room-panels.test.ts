@@ -919,7 +919,10 @@ describe("AI 積分", () => {
     it("停止：面板留著，說付到這一局結束；不能只改上限，可以重新加入並帶原本的上限", async () => {
       await payment(sharing(1));
       replies["POST /room-funding/stop"] = () => ({ body: stopping(2) });
+      byId("payment-stop")!.focus();
       await click("payment-stop");
+      // 按的那顆不見了，焦點留在面板裡
+      expect(byId("room-panel")!.contains(document.activeElement)).toBe(true);
       expect(byId("payment-stopping")!.textContent).toBe("這一局結束後停止分攤，結束前仍會繼續支付。");
       expect(byId("payment-stop")).toBeNull();
       expect(byId("payment-limit")!.tagName).not.toBe("BUTTON");
