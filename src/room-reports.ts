@@ -3,6 +3,7 @@ import { normalizeRoomCode, normalizeRoomMemberId } from "./member-blocks";
 import { operationOf } from "./moderation";
 import { bumpOp } from "./ops-metrics";
 import { readRoomAlertThresholds } from "./room-alerts";
+import { parseRoomReportShortCode, roomReportShortCode } from "./room-report-code";
 import { HttpError, pickLocale, type Localized } from "./types";
 
 /**
@@ -105,6 +106,7 @@ export interface RoomReportBridge {
 export interface SubmitRoomReportResult {
   id: string;
   groupId: string;
+  shortCode: string;
   reason: RoomReportReason;
   createdAt: number;
   status: "received";
@@ -118,6 +120,7 @@ export interface SubmitRoomReportResult {
 export interface MyRoomReportItem {
   id: string;
   groupId: string;
+  shortCode: string;
   cardName: string | null;
   reason: RoomReportReason;
   createdAt: number;
@@ -373,6 +376,7 @@ function replayResultOrConflict(
   return {
     id: priorOp.id,
     groupId: priorOp.group_id,
+    shortCode: roomReportShortCode(priorOp.group_id),
     reason: priorOp.reason,
     createdAt: priorOp.created_at,
     status: "received",
@@ -380,6 +384,21 @@ function replayResultOrConflict(
     appended: false,
     replay: true,
   };
+}
+
+/** Allocates a fresh UUID whose 40-bit short-code prefix does not collide with any existing group. */
+async function allocateUniqueGroupId(db: D1Database): Promise<string> {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const candidate = crypto.randomUUID();
+    const parsed = parseRoomReportShortCode(roomReportShortCode(candidate));
+    if (!parsed) return candidate;
+    const exists = await db
+      .prepare("SELECT 1 FROM room_report_groups WHERE id >= ?1 AND id < ?2 LIMIT 1")
+      .bind(parsed.uuidPrefix, parsed.upperBound)
+      .first();
+    if (!exists) return candidate;
+  }
+  return crypto.randomUUID();
 }
 
 /**
@@ -876,6 +895,7 @@ export async function submitRoomReport(
         return {
           id: priorClosed.id,
           groupId: priorClosed.group_id,
+          shortCode: roomReportShortCode(priorClosed.group_id),
           reason: priorClosed.reason,
           createdAt: priorClosed.created_at,
           status: "received",
@@ -1026,6 +1046,7 @@ export async function submitRoomReport(
       return {
         id: replaceReportId,
         groupId: openGroup.id,
+        shortCode: roomReportShortCode(openGroup.id),
         reason,
         createdAt: input.now,
         status: "received",
@@ -1065,7 +1086,7 @@ export async function submitRoomReport(
     }
 
     const dueAt = input.now + NORMAL_SLA_MS;
-    const fallbackGroupId = crypto.randomUUID();
+    const fallbackGroupId = openGroup ? openGroup.id : await allocateUniqueGroupId(db);
     const reportId = crypto.randomUUID();
     const auditId = crypto.randomUUID();
     const reporterCode = await reporterCodeOf(input.reporterId);
@@ -1290,6 +1311,7 @@ export async function submitRoomReport(
     return {
       id: reportId,
       groupId: finalGroupId,
+      shortCode: roomReportShortCode(finalGroupId),
       reason,
       createdAt: input.now,
       status: "received",
@@ -1342,6 +1364,7 @@ export async function myRoomReports(
       return {
         id: r.id,
         groupId: r.group_id,
+        shortCode: roomReportShortCode(r.group_id),
         cardName,
         reason: r.reason,
         createdAt: r.created_at,

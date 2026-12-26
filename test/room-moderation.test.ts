@@ -717,6 +717,11 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
         "EXPLAIN QUERY PLAN SELECT duration, created_at, until FROM room_mute_history WHERE member_id = ? AND cleared_at IS NULL ORDER BY created_at DESC, id DESC LIMIT 1",
         ["m1"],
       ],
+      [
+        "shortCodeLookup",
+        "EXPLAIN QUERY PLAN SELECT * FROM room_report_groups g WHERE g.id >= ?1 AND g.id < ?2 LIMIT 2",
+        ["a3f9c021-4b", "a3f9c021-4b\uffff"],
+      ],
     ] as const;
 
     for (const [name, sql, binds] of queries) {
@@ -727,5 +732,194 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       expect(plan, `${name} must NOT full-table SCAN, got: ${plan}`).not.toMatch(/\bSCAN\s+\w+(?!\s+USING\s+(?:COVERING\s+)?INDEX)\b/);
       expect(plan, `${name} must NOT use TEMP B-TREE, got: ${plan}`).not.toContain("TEMP B-TREE");
     }
+  });
+
+  it("keeps normal-account pending room reports visible and closable when rooms gate is OFF (preserving QA test isolation), and supports deterministic non-PII shortCode lookup", async () => {
+    const aliceId = await makeMember(71001);
+    const bobId = await makeMember(71002);
+    const rev1Id = await makeReviewer(72001);
+    const rev2Id = await makeReviewer(72002);
+    const revCnId = await makeReviewer(72003);
+    const revYoungId = await makeReviewer(72004);
+    await makeAgent(72006);
+    const qa1Id = await makeMember(71050);
+    const qa2Id = await makeMember(71051);
+
+    await env.DB.batch([
+      env.DB.prepare("UPDATE members SET age_verified_at = 1, country_region = 'TW' WHERE id IN (?, ?)").bind(rev1Id, rev2Id),
+      env.DB.prepare("UPDATE members SET age_verified_at = 1, country_region = 'CN' WHERE id = ?").bind(revCnId),
+      env.DB.prepare("UPDATE members SET age_verified_at = NULL, country_region = 'US' WHERE id = ?").bind(revYoungId),
+      env.DB.prepare("UPDATE members SET account_class = 'test' WHERE id IN (?, ?)").bind(qa1Id, qa2Id),
+      // Explicitly keep master rooms gate OFF (e.g. emergency close): normal-account pending cases must still be visible & closable!
+      env.DB.prepare("UPDATE feature_gates SET mode = 'off', group_id = NULL WHERE feature = 'rooms'"),
+    ]);
+
+    const repNormal = await submitRoomReport(env.DB, {
+      roomCode: "ROOMCODE01",
+      reporterId: aliceId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "abuse",
+      note: "verbal harassment",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, false),
+      now: Date.now(),
+    });
+    const repRestricted = await submitRoomReport(env.DB, {
+      roomCode: "ROOMCODE02",
+      reporterId: aliceId,
+      targetMemberId: "m_bob",
+      anchorSeq: 2,
+      reason: "spam",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(bobId, true),
+      now: Date.now() + 1000,
+    });
+    const repQa = await submitRoomReport(env.DB, {
+      roomCode: "ROOMCODEQA",
+      reporterId: qa1Id,
+      targetMemberId: "m_qa2",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: makeBridge(qa2Id, false),
+      now: Date.now() + 2000,
+    });
+    await recordMemberRoomParticipation(env.DB, { memberId: rev2Id, roomCode: "ROOMCODE01", now: Date.now() });
+
+    // 1. Even with rooms gate OFF (/v1/me/features omits rooms), the exact tab-count probe used by
+    // CommunityManagementLayout (`?tab=open&offset=0&limit=1`) returns exact scoped `total` for authorized human reviewers,
+    // while keeping unauth 401, non-reviewer 403, AI agent 403 agent_not_allowed, and QA test cases strictly isolated!
+    const feats = await (await call("/v1/me/features", { token: "rev1" })).json() as { rooms?: boolean };
+    expect(feats.rooms).toBeUndefined();
+    expect((await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1")).status).toBe(401);
+    expect((await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "alice" })).status).toBe(403);
+    const agentQueueRes = await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "agent" });
+    expect(agentQueueRes.status).toBe(403);
+    expect(await agentQueueRes.text()).toContain("agent_not_allowed");
+
+    const tabCountRev1 = await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "rev1" });
+    expect(tabCountRev1.status).toBe(200);
+    expect(tabCountRev1.headers.get("Cache-Control")).toBe("private, no-store");
+    expect((await tabCountRev1.json() as { total: number }).total).toBe(2);
+    expect((await (await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "rev2" })).json() as { total: number }).total).toBe(1);
+    expect((await (await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "revCn" })).json() as { total: number }).total).toBe(1);
+    expect((await (await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "revYoung" })).json() as { total: number }).total).toBe(1);
+
+    // 2. Short code format: readable unambiguous RR-XXXX-XXXX, deterministic, unique, leaks ZERO player identity!
+    const SHORT_CODE_RE = /^RR-[A-HJ-NP-Z2-9]{4}-[A-HJ-NP-Z2-9]{4}$/;
+    const q1 = await (await call("/v1/moderation/room-reports?tab=open", { token: "rev1" })).json() as {
+      total: number;
+      items: Array<{ id: string; shortCode: string }>;
+    };
+    expect(q1.total).toBe(2);
+    const rowNormal = q1.items.find((x) => x.id === repNormal.groupId)!;
+    const rowRestricted = q1.items.find((x) => x.id === repRestricted.groupId)!;
+    expect(rowNormal.shortCode).toMatch(SHORT_CODE_RE);
+    expect(rowRestricted.shortCode).toMatch(SHORT_CODE_RE);
+    expect(rowNormal.shortCode).not.toBe(rowRestricted.shortCode);
+    expect(repNormal.shortCode).toBe(rowNormal.shortCode);
+    // Reporter's own receipt list also returns the exact same shortCode (zero target identity leaked).
+    const myReps = await (await call("/v1/me/room-reports", { token: "alice" })).json() as {
+      items: Array<{ groupId: string; shortCode: string }>;
+    };
+    expect(myReps.items.find((x) => x.groupId === repNormal.groupId)?.shortCode).toBe(rowNormal.shortCode);
+    // Must not contain player handles, member IDs, or room code.
+    const bobHandle = await handleOf(bobId);
+    const aliceHandle = await handleOf(aliceId);
+    for (const forbidden of [bobId, aliceId, bobHandle, aliceHandle, "ROOMCODE01"]) {
+      expect(rowNormal.shortCode.toLowerCase()).not.toContain(forbidden.toLowerCase());
+    }
+
+    // 3. Lookup by shortCode (canonical, lowercase, dashless, #prefix) AND full UUID works on detail AND queue search (`?q=` & `tab=all&q=`)!
+    for (const variant of [rowNormal.shortCode, rowNormal.shortCode.toLowerCase(), rowNormal.shortCode.replace(/-/g, ""), `#${rowNormal.shortCode}`]) {
+      const res = await call(`/v1/moderation/room-reports/${encodeURIComponent(variant)}`, { token: "rev1" });
+      expect(res.status).toBe(200);
+      const detail = await res.json() as { id: string; shortCode: string };
+      expect(detail.id).toBe(repNormal.groupId);
+      expect(detail.shortCode).toBe(rowNormal.shortCode);
+    }
+    const searchByUuid = await (await call(`/v1/moderation/room-reports?tab=all&q=${repNormal.groupId}`, { token: "rev1" })).json() as {
+      total: number;
+      items: Array<{ id: string; shortCode: string }>;
+    };
+    expect(searchByUuid.total).toBe(1);
+    expect(searchByUuid.items[0]).toMatchObject({ id: repNormal.groupId, shortCode: rowNormal.shortCode });
+    const searchOpen = await (await call(`/v1/moderation/room-reports?tab=open&q=${encodeURIComponent(rowNormal.shortCode.toLowerCase())}`, { token: "rev1" })).json() as {
+      total: number;
+      items: Array<{ id: string; shortCode: string }>;
+    };
+    expect(searchOpen.total).toBe(1);
+    expect(searchOpen.items.map((x) => x.id)).toEqual([repNormal.groupId]);
+
+    const searchAll = await (await call(`/v1/moderation/room-reports?tab=all&q=${encodeURIComponent(rowRestricted.shortCode.replace(/-/g, ""))}`, { token: "rev1" })).json() as {
+      total: number;
+      items: Array<{ id: string; shortCode: string }>;
+    };
+    expect(searchAll.total).toBe(1);
+    expect(searchAll.items.map((x) => x.id)).toEqual([repRestricted.groupId]);
+    // tab=all without q is rejected with 400 (prevents unbounded mixed scan).
+    expect((await call("/v1/moderation/room-reports?tab=all", { token: "rev1" })).status).toBe(400);
+
+    // 4. Security guards on shortCode lookup: recused -> 404 & empty search; R18 -> 403 & empty search; QA test class -> 404 & empty search!
+    expect((await call(`/v1/moderation/room-reports/${rowNormal.shortCode}`, { token: "rev2" })).status).toBe(404);
+    expect(await (await call(`/v1/moderation/room-reports?tab=all&q=${rowNormal.shortCode}`, { token: "rev2" })).json()).toEqual({ items: [], total: 0, hasNext: false });
+
+    expect((await call(`/v1/moderation/room-reports/${rowRestricted.shortCode}`, { token: "revCn" })).status).toBe(403);
+    expect(await (await call(`/v1/moderation/room-reports?tab=all&q=${rowRestricted.shortCode}`, { token: "revCn" })).json()).toEqual({ items: [], total: 0, hasNext: false });
+
+    expect(repQa.shortCode).toMatch(SHORT_CODE_RE);
+    expect((await call(`/v1/moderation/room-reports/${repQa.shortCode}`, { token: "rev1" })).status).toBe(404);
+    expect(await (await call(`/v1/moderation/room-reports?tab=all&q=${repQa.shortCode}`, { token: "rev1" })).json()).toEqual({ items: [], total: 0, hasNext: false });
+
+    // 5. Claim & close via shortCode succeed while rooms gate is OFF, write canonical UUID into audit_log,
+    // and decrement open queue `total` from 2 -> 1; closed case remains findable via tab=all&q=shortCode!
+    const claimRes = await call(`/v1/moderation/room-reports/${rowNormal.shortCode}/claim`, {
+      method: "POST", token: "rev1", body: { revision: 1, operationId: crypto.randomUUID() },
+    });
+    expect(claimRes.status).toBe(200);
+    expect(await claimRes.json()).toMatchObject({ id: repNormal.groupId, shortCode: rowNormal.shortCode, revision: 2, claimed: true });
+    const closeRes = await call(`/v1/moderation/room-reports/${rowNormal.shortCode}/close`, {
+      method: "POST", token: "rev1",
+      body: { result: "dismissed", disposition: "none", internalNote: "No violation", revision: 2, operationId: crypto.randomUUID() },
+    });
+    expect(closeRes.status).toBe(200);
+    expect(await closeRes.json()).toMatchObject({ id: repNormal.groupId, shortCode: rowNormal.shortCode, revision: 3, result: "dismissed", disposition: "none" });
+    const auditActions = (await env.DB.prepare(
+      "SELECT action FROM audit_log WHERE subject_kind='room_report' AND subject_id=? ORDER BY created_at ASC",
+    ).bind(repNormal.groupId).all<{ action: string }>()).results.map((r) => r.action);
+    expect(auditActions).toContain("claimed");
+    expect(auditActions).toContain("closed");
+
+    expect((await (await call("/v1/moderation/room-reports?tab=open&offset=0&limit=1", { token: "rev1" })).json() as { total: number }).total).toBe(1);
+    const searchClosed = await (await call(`/v1/moderation/room-reports?tab=all&q=${rowNormal.shortCode}`, { token: "rev1" })).json() as {
+      total: number;
+      items: Array<{ id: string; shortCode: string; closedAt: number | null }>;
+    };
+    expect(searchClosed.total).toBe(1);
+    expect(searchClosed.items[0].id).toBe(repNormal.groupId);
+    expect(searchClosed.items[0].shortCode).toBe(rowNormal.shortCode);
+    expect(searchClosed.items[0].closedAt).toBeTypeOf("number");
+    // Unrecognized search query returns empty without error; oversized query returns 400.
+    expect(await (await call("/v1/moderation/room-reports?tab=all&q=not-a-valid-code", { token: "rev1" })).json()).toEqual({ items: [], total: 0, hasNext: false });
+    expect((await call(`/v1/moderation/room-reports?tab=open&q=${"x".repeat(101)}`, { token: "rev1" })).status).toBe(400);
+
+    // 6. Synthetic 40-bit prefix collision handling: 2 visible rows -> 409 room_report_code_ambiguous;
+    // when one of the two colliding rows is recused, caller gets the other visible row with zero oracle!
+    const basePrefix = repNormal.groupId.slice(0, 11); // xxxxxxxx-xx
+    const collidingId = `${basePrefix}ff-4fff-8fff-ffffffffffff`;
+    await env.DB.prepare(`
+      INSERT INTO room_report_groups (
+        id, room_code, target_member_id, target_account_class, card_id, card_name, card_version, restricted, room_ended_at,
+        created_at, due_at, count, revision
+      ) VALUES (?, 'ROOMCOLLID', ?, 'normal', NULL, 'Wolf', 'v1', 0, NULL, ?, ?, 1, 1)
+    `).bind(collidingId, bobId, Date.now(), Date.now() + 86_400_000).run();
+    const ambigRes = await call(`/v1/moderation/room-reports/${rowNormal.shortCode}`, { token: "rev1" });
+    expect(ambigRes.status).toBe(409);
+    expect(await ambigRes.text()).toContain("room_report_code_ambiguous");
+    // rev2 is recused from ROOMCODE01 (repNormal), NOT from ROOMCOLLID -> sees ONLY collidingId (zero oracle on repNormal!)
+    const rev2NonAmbig = await call(`/v1/moderation/room-reports/${rowNormal.shortCode}`, { token: "rev2" });
+    expect(rev2NonAmbig.status).toBe(200);
+    expect((await rev2NonAmbig.json() as { id: string }).id).toBe(collidingId);
   });
 });
