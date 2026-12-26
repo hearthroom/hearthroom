@@ -68,7 +68,15 @@ export const fetchFundingSpending = (token: string, roomId: string, cursor = "")
 /** 開始支付；已經在支付的人再送一次就是換上限，中間不停。 */
 export const startFunding = (token: string, input: { roomId: string; creditLimit: number | null }, key: string) =>
   call<FundingState>(token, "/start", { roomId: input.roomId, mode: "host", termsVersion: FUNDING_TERMS, creditLimit: input.creditLimit }, key);
-export const stopFunding = (token: string, input: { roomId: string; paymentId: string }) => call<FundingState>(token, "/stop", input);
+/** 停止支付以 paymentId 去重；連不上或計費暫時出錯時補送一次，不會停到別次支付。 */
+export async function stopFunding(token: string, input: { roomId: string; paymentId: string }): Promise<FundingState> {
+  try {
+    return await call<FundingState>(token, "/stop", input);
+  } catch (err) {
+    if (!(err instanceof FundingError) || (err.status !== 0 && err.status < 500)) throw err;
+    return call<FundingState>(token, "/stop", input);
+  }
+}
 
 /** 這間房沒有支付這回事：沒開放、卡片不支援、已經離開。畫面整個不出現。 */
 export const FUNDING_GONE: ReadonlySet<string> = new Set(["room_funding_unavailable", "room_funding_unsupported"]);
