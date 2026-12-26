@@ -265,12 +265,14 @@ sdk.on('dispose', () => clearInterval(clock))
 #### Synopsis
 
 ```ts
-sdk.capabilities(): { contexts: boolean; channels: boolean; modelPicker: boolean; runningBubble: boolean }
+sdk.capabilities(): { contexts: boolean; channels: boolean; modelPicker: boolean; runningBubble: boolean; rooms: boolean; roomAi: boolean; roomAsk: boolean }
 ```
 
 #### Description
 
 The call is synchronous. The values can change while the page is open. Read them when they are needed.
+
+For multiplayer cards, also check `rooms`, `roomAi` and `roomAsk` separately. See [Multiplayer rooms](rooms.md).
 
 #### Return value
 

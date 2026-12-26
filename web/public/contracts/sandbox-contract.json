@@ -91,6 +91,11 @@
       "model.get",
       "on",
       "role.get",
+      "room.ai.ask",
+      "room.ai.paying",
+      "room.ai.run",
+      "room.ai.running",
+      "room.ai.status",
       "room.connection",
       "room.create",
       "room.data.get",
@@ -216,7 +221,9 @@
       "room.data.write",
       "room.lead.claim",
       "room.lead.release",
-      "room.lead.pass"
+      "room.lead.pass",
+      "room.ai.run",
+      "room.ai.ask"
     ],
     "signatures": {
       "archive.fork": {
@@ -334,7 +341,7 @@
       },
       "capabilities": {
         "params": [],
-        "returns": "{ contexts: boolean; channels: boolean; modelPicker: boolean; runningBubble: boolean }"
+        "returns": "{ contexts: boolean; channels: boolean; modelPicker: boolean; runningBubble: boolean; rooms: boolean; roomAi: boolean; roomAsk: boolean }"
       },
       "channel.append": {
         "params": [
@@ -723,6 +730,274 @@
         "params": [],
         "returns": "{ name: string; avatarUrl: string }"
       },
+      "room.ai.ask": {
+        "params": [
+          {
+            "name": "context",
+            "type": "string"
+          },
+          {
+            "name": "vars",
+            "type": "Record<string, unknown>"
+          },
+          {
+            "name": "options",
+            "type": "RoomAskOptions"
+          }
+        ],
+        "returns": "Promise<RoomAiResult>"
+      },
+      "room.ai.paying": {
+        "params": [],
+        "returns": "boolean"
+      },
+      "room.ai.run": {
+        "params": [
+          {
+            "name": "context",
+            "type": "string"
+          },
+          {
+            "name": "vars",
+            "type": "Record<string, unknown>"
+          },
+          {
+            "name": "options",
+            "type": "RoomAiRunOptions"
+          }
+        ],
+        "returns": "Promise<RoomAiResult>"
+      },
+      "room.ai.running": {
+        "params": [],
+        "returns": "RoomAiRunning[]"
+      },
+      "room.ai.status": {
+        "params": [],
+        "returns": "RoomAiStatus"
+      },
+      "room.connection": {
+        "params": [],
+        "returns": "RoomConnection"
+      },
+      "room.create": {
+        "params": [
+          {
+            "name": "options",
+            "type": "RoomCreateOptions"
+          }
+        ],
+        "returns": "Promise<RoomInfo>"
+      },
+      "room.data.get": {
+        "params": [
+          {
+            "name": "key",
+            "type": "string"
+          }
+        ],
+        "returns": "unknown"
+      },
+      "room.data.keys": {
+        "params": [],
+        "returns": "string[]"
+      },
+      "room.data.remove": {
+        "params": [
+          {
+            "name": "key",
+            "type": "string"
+          },
+          {
+            "name": "options",
+            "type": "{ ifVersion?: string | null }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "room.data.set": {
+        "params": [
+          {
+            "name": "key",
+            "type": "string"
+          },
+          {
+            "name": "value",
+            "type": "unknown"
+          },
+          {
+            "name": "options",
+            "type": "RoomSetOptions",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<{ version: string }>"
+      },
+      "room.data.version": {
+        "params": [
+          {
+            "name": "key",
+            "type": "string"
+          }
+        ],
+        "returns": "string | null"
+      },
+      "room.data.write": {
+        "params": [
+          {
+            "name": "changes",
+            "type": "RoomChange[]"
+          }
+        ],
+        "returns": "Promise<{ versions: Record<string, string | null> }>"
+      },
+      "room.end": {
+        "params": [],
+        "returns": "Promise<void>"
+      },
+      "room.forward": {
+        "params": [
+          {
+            "name": "seq",
+            "type": "number"
+          },
+          {
+            "name": "to",
+            "type": "RoomAudience"
+          }
+        ],
+        "returns": "Promise<{ seq: number }>"
+      },
+      "room.info": {
+        "params": [],
+        "returns": "RoomInfo | null"
+      },
+      "room.join": {
+        "params": [
+          {
+            "name": "options",
+            "type": "{ code?: string; spectator?: boolean }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<RoomInfo>"
+      },
+      "room.lead.claim": {
+        "params": [],
+        "returns": "Promise<RoomLead>"
+      },
+      "room.lead.get": {
+        "params": [],
+        "returns": "RoomLead"
+      },
+      "room.lead.pass": {
+        "params": [
+          {
+            "name": "memberId",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "room.lead.release": {
+        "params": [],
+        "returns": "Promise<void>"
+      },
+      "room.leave": {
+        "params": [],
+        "returns": "Promise<void>"
+      },
+      "room.limits": {
+        "params": [],
+        "returns": "typeof ROOM_LIMITS & PublicRoomTextLimits"
+      },
+      "room.link": {
+        "params": [],
+        "returns": "string"
+      },
+      "room.members": {
+        "params": [],
+        "returns": "RoomMember[]"
+      },
+      "room.messages": {
+        "params": [
+          {
+            "name": "options",
+            "type": "{ after?: number; limit?: number }",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<{ items: RoomMessage[]; more: boolean }>"
+      },
+      "room.next": {
+        "params": [
+          {
+            "name": "options",
+            "type": "RoomCreateOptions",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<RoomInfo>"
+      },
+      "room.now": {
+        "params": [],
+        "returns": "number"
+      },
+      "room.open": {
+        "params": [
+          {
+            "name": "panel",
+            "type": "RoomPanel"
+          },
+          {
+            "name": "memberId",
+            "type": "string",
+            "optional": true
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "room.pending": {
+        "params": [],
+        "returns": "'invite' | 'rejoin' | null"
+      },
+      "room.remove": {
+        "params": [
+          {
+            "name": "memberId",
+            "type": "string"
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "room.send": {
+        "params": [
+          {
+            "name": "options",
+            "type": "RoomSendOptions"
+          }
+        ],
+        "returns": "Promise<{ seq: number | null }>"
+      },
+      "room.spectate": {
+        "params": [
+          {
+            "name": "on",
+            "type": "boolean"
+          }
+        ],
+        "returns": "Promise<void>"
+      },
+      "room.update": {
+        "params": [
+          {
+            "name": "options",
+            "type": "RoomUpdateOptions"
+          }
+        ],
+        "returns": "Promise<void>"
+      },
       "save.get": {
         "params": [
           {
@@ -1004,6 +1279,33 @@
       "MessageEvent": "interface MessageEvent extends CardToolOutput {\n  id: string\n  role: 'user' | 'ai'\n  content: string\n  serverId: string | null\n}",
       "MessageSendOptions": "interface MessageSendOptions {\n  tool?: string\n  as?: 'card'\n  from?: {\n    context: string\n    instance?: string\n    source?: string\n  }\n  batch?: string\n  messages?: ClientMessage[]\n}",
       "ModelCapabilities": "interface ModelCapabilities {\n  tools: CapabilityState\n  forcedTools: CapabilityState\n  jsonSchema: CapabilityState\n  imageInput: CapabilityState\n}",
+      "Outcome": "interface Outcome {\n  toolCall?: CardToolCall | null\n  reason?: string\n  reasonCode?: string\n}",
+      "PublicRoomTextLimits": "interface PublicRoomTextLimits {\n  maxExternalLinks: number | null\n  textPerWindow: number | null\n  textWindowMs: number | null\n  leadTextPerWindow: number | null\n  leadTextWindowMs: number | null\n  maxConsecutiveRepeat: number | null\n  repeatWindowMs: number | null\n}",
+      "RoomAiEnded": "interface RoomAiEnded extends RoomAiRef {\n  retry: RoomAiRetry\n  status: 'complete' | 'interrupted' | 'stopped' | 'failed'\n  reason?: string\n}",
+      "RoomAiEvent": "interface RoomAiEvent {\n  status: RoomAiStatus\n  running: RoomAiRunning[]\n  ended?: RoomAiEnded\n}",
+      "RoomAiMark": "interface RoomAiMark extends RoomAiRef, Outcome {\n  retry: RoomAiRetry\n  status: 'complete' | 'interrupted' | 'stopped'\n}",
+      "RoomAiRef": "interface RoomAiRef {\n  context: string\n  instance: string\n  source: string\n  step: string\n}",
+      "RoomAiResult": "interface RoomAiResult extends Outcome {\n  status: RoomAiEnded['status']\n  text: string\n  reused: boolean\n  sameInput: boolean\n  needsRetry: boolean\n}",
+      "RoomAiRetry": "type RoomAiRetry = number | string | null",
+      "RoomAiRunOptions": "interface RoomAiRunOptions {\n  step: string\n  retry?: number | string\n  to?: RoomAudience\n  instance?: string\n  source?: string\n  tool?: string\n  worldbooks?: string[]\n  label?: string\n  messages?: ClientMessage[]\n  signal?: AbortSignal\n}",
+      "RoomAiRunning": "interface RoomAiRunning extends RoomAiRef {\n  retry: RoomAiRetry\n  startedAt: number\n}",
+      "RoomAiStatus": "type RoomAiStatus = \"ready\" | \"needs_payer\" | \"payer_short\" | \"card_unavailable\" | \"off\"",
+      "RoomAskOptions": "interface RoomAskOptions extends Omit<RoomAiRunOptions, 'to' | 'retry'> {\n  retry?: string\n}",
+      "RoomAudience": "type RoomAudience = 'everyone' | 'lead' | string[]",
+      "RoomChange": "interface RoomChange {\n  key: string\n  value?: unknown\n  remove?: true\n  ifVersion?: string | null\n  readers?: RoomAudience\n  writers?: RoomAudience\n}",
+      "RoomConnection": "type RoomConnection = 'online' | 'reconnecting' | 'replaced' | 'closed'",
+      "RoomCreateOptions": "interface RoomCreateOptions {\n  capacity: number\n  spectators?: number\n  lead?: 'auto' | 'manual'\n  dataWriters?: 'lead' | 'everyone'\n  graceSeconds?: number\n  leadSeconds?: number\n  presence?: 'everyone' | 'lead'\n}",
+      "RoomEndReason": "type RoomEndReason = 'ended' | 'left' | 'removed' | 'expired' | 'next' | 'withdrawn'",
+      "RoomEvents": "interface RoomEvents {\n  'room:change': {\n    info: RoomInfo\n    members: RoomMember[]\n    connection: RoomConnection\n  }\n  'room:message': RoomMessage\n  'room:data': {\n    key: string\n    value: unknown\n    version: string | null\n    removed: boolean\n  }\n  'room:lead': RoomLead\n  'room:end': {\n    reason: RoomEndReason\n    next?: string\n  }\n  'room:ai': RoomAiEvent\n}",
+      "RoomInfo": "interface RoomInfo {\n  code: string\n  self: string\n  host: string\n  capacity: number\n  spectators: number\n  locked: boolean\n  graceSeconds: number\n  leadSeconds: number\n  presence: 'everyone' | 'lead'\n  leadMode: 'auto' | 'manual'\n  leadPaused: boolean\n  dataWriters: 'lead' | 'everyone'\n  createdAt: number\n  endsAt: number\n  closingAt: number | null\n  next: string | null\n}",
+      "RoomLead": "interface RoomLead {\n  id: string | null\n  term: number\n  self: boolean\n}",
+      "RoomMember": "interface RoomMember {\n  id: string\n  name: string\n  avatarUrl: string\n  spectator: boolean\n  presence: RoomPresence | null\n  awayAt: number | null\n  muted: boolean\n  joinedAt: number\n}",
+      "RoomMessage": "interface RoomMessage {\n  seq: number | null\n  from: string | null\n  name: string\n  lead: boolean\n  to: RoomAudience\n  text: string | null\n  data: unknown\n  at: number\n  by?: string\n  muted?: true\n  ai?: RoomAiMark\n  redo?: RoomAiRef\n}",
+      "RoomPanel": "type RoomPanel = 'invite' | 'members' | 'member' | 'payment'",
+      "RoomPresence": "type RoomPresence = 'online' | 'away' | 'offline'",
+      "RoomSendOptions": "interface RoomSendOptions {\n  text?: string\n  data?: unknown\n  to?: RoomAudience\n  keep?: boolean\n  asLead?: boolean\n  redo?: Pick<RoomAiRef, 'context' | 'step'> & Partial<RoomAiRef>\n}",
+      "RoomSetOptions": "type RoomSetOptions = Pick<RoomChange, 'ifVersion' | 'readers' | 'writers'>",
+      "RoomUpdateOptions": "interface RoomUpdateOptions {\n  locked?: boolean\n  capacity?: number\n  spectators?: number\n  presence?: 'everyone' | 'lead'\n}",
       "ShareAudience": "type ShareAudience = 'author' | 'link' | 'public'",
       "SharePoll": "interface SharePoll {\n  key: string\n  options: string[]\n}",
       "ShareQr": "interface ShareQr {\n  size: number\n  path: string\n}",
@@ -1601,7 +1903,9 @@
           "data",
           "at",
           "by?",
-          "muted?"
+          "muted?",
+          "ai?",
+          "redo?"
         ],
         "room:data": [
           "key",
@@ -1617,6 +1921,11 @@
         "room:end": [
           "reason",
           "next?"
+        ],
+        "room:ai": [
+          "status",
+          "running",
+          "ended?"
         ]
       },
       "endReasons": [
@@ -1627,7 +1936,6 @@
         "next",
         "withdrawn"
       ],
-      "withdrawn": "the card can no longer be played: room:change first carries info.closingAt (60 seconds ahead); play and saving keep working until then, the platform tells the players, then room:end with reason withdrawn",
       "replayedToLateSubscribers": false,
       "readCurrentWith": [
         "room.info",
@@ -1636,7 +1944,6 @@
         "room.lead.get",
         "room.messages"
       ],
-      "visibility": "messages and values are sent only to the members they are addressed to; the lead can hold the full state, so developer tools on that device can show it",
       "errorData": {
         "VERSION_MISMATCH": [
           "version"
@@ -1662,6 +1969,9 @@
           "maxKeys",
           "maxBytes",
           "reason?"
+        ],
+        "AI_UNAVAILABLE": [
+          "status"
         ]
       },
       "errors": [
@@ -1680,10 +1990,66 @@
         "NOT_IN_ROOM",
         "NOT_ALLOWED",
         "CONTENT_BLOCKED",
+        "AI_UNAVAILABLE",
         "PAUSED",
         "BUSY"
       ],
-      "accountIds": "never exposed; member ids are valid only inside this room"
+      "accountIds": "never exposed; member ids are valid only inside this room",
+      "ai": {
+        "capability": "capabilities().roomAi",
+        "withoutHost": "NOT_SUPPORTED",
+        "caller": "the lead only",
+        "statuses": [
+          "ready",
+          "needs_payer",
+          "payer_short",
+          "card_unavailable",
+          "off"
+        ],
+        "stepMaxLength": 128,
+        "retryMaxLength": 64,
+        "returns": [
+          "status",
+          "text",
+          "toolCall?",
+          "reason?",
+          "reasonCode?",
+          "reused",
+          "sameInput",
+          "needsRetry"
+        ],
+        "sameStep": "the same context, instance, source, step and retry returns the same reply and is charged once per room, also after a reload or a new lead; sameInput is false when vars differ. Put the round in step when one room plays several rounds",
+        "retry": "a new reply for a step that already has one: the seq of a redo message, or any text when the lead taps",
+        "needsRetry": "true (complete, interrupted, stopped): calling again with the same step and retry only returns this reply, so pass a new retry to get another. false (failed, not charged): call again with the same step and retry and it runs again",
+        "redo": "room.send({ redo: { context, instance, source, step } }) asks the lead to redo that step; only inside a tap, otherwise UNAUTHORIZED; sent to the lead unless to says otherwise",
+        "freeRetriesPerStep": "retries not confirmed as a tap by the paying player are limited; past the limit LIMIT_REACHED with data.reason retries",
+        "message": "a finished reply is also a kept room message with from null and ai { context, instance, source, step, retry, status, toolCall? }; cards cannot make one",
+        "visibility": "replies, running and ended reach only the lead and the members in to; everyone else sees only status",
+        "paused": "PAUSED means nobody is playing; the lead gets room:ai when someone is back, then call again with the same step",
+        "failed": "status failed resolves, is not charged and leaves no message; call again with the same step",
+        "paying": "paying() is true only for the member who pays right now; nobody learns from the SDK who else pays. room:ai fires for the members it changes for",
+        "panel": "room.open('payment') opens the platform payment panel; only inside a tap",
+        "ask": {
+          "capability": "capabilities().roomAsk",
+          "withoutHost": "NOT_SUPPORTED",
+          "caller": "any member, about any context declared with room.role personal",
+          "pays": "the member who asks, from their own credits; not affected by who pays for the shared AI or whether that is paused",
+          "returns": [
+            "status",
+            "text",
+            "toolCall?",
+            "reason?",
+            "reasonCode?",
+            "reused",
+            "sameInput",
+            "needsRetry"
+          ],
+          "tap": "a new question must be asked inside a tap, otherwise UNAUTHORIZED; the same step returns the same answer without a tap, also after a reload, and is charged once",
+          "retry": "any text, for a new answer to a step that already has one",
+          "oneAtATime": "BUSY while another question of the same member is being answered",
+          "notEnoughCredits": "AI_UNAVAILABLE with data.status payer_short"
+        }
+      }
     },
     "stage": {
       "modes": [
@@ -1810,7 +2176,8 @@
     "VERSION_MISMATCH",
     "NOT_IN_ROOM",
     "NOT_ALLOWED",
-    "CONTENT_BLOCKED"
+    "CONTENT_BLOCKED",
+    "AI_UNAVAILABLE"
   ],
   "events": {
     "names": [
@@ -1835,7 +2202,8 @@
       "room:message",
       "room:data",
       "room:lead",
-      "room:end"
+      "room:end",
+      "room:ai"
     ],
     "replayedToLateSubscribers": [
       "message:mount",
@@ -1935,7 +2303,13 @@
       "generation:phase": "{ phase: 'idle' | 'preparing' | 'summarizing' | 'thinking' | 'writing'; since: number }",
       "generation:outcome": "TurnOutcome | null",
       "share:change": "undefined",
-      "state:change": "CardStatePayload"
+      "state:change": "CardStatePayload",
+      "room:change": "RoomEvents['room:change']",
+      "room:message": "RoomEvents['room:message']",
+      "room:data": "RoomEvents['room:data']",
+      "room:lead": "RoomEvents['room:lead']",
+      "room:end": "RoomEvents['room:end']",
+      "room:ai": "RoomEvents['room:ai']"
     },
     "roles": [
       "user",
@@ -2768,67 +3142,8 @@
     }
   },
   "unreleased": [
-    "error:CONTENT_BLOCKED",
-    "error:NOT_ALLOWED",
-    "error:NOT_IN_ROOM",
-    "error:OUTDATED",
-    "error:ROOM_FULL",
-    "error:ROOM_UNAVAILABLE",
-    "error:VERSION_MISMATCH",
-    "event:room:change",
-    "event:room:data",
-    "event:room:end",
-    "event:room:lead",
-    "event:room:message",
     "fact:save.versions",
-    "fact:sdk.room.accountIds",
-    "fact:sdk.room.blockedText",
-    "fact:sdk.room.capability",
-    "fact:sdk.room.codePattern",
-    "fact:sdk.room.connects",
-    "fact:sdk.room.endReasons",
-    "fact:sdk.room.errorData",
-    "fact:sdk.room.errors",
-    "fact:sdk.room.events",
-    "fact:sdk.room.formats",
-    "fact:sdk.room.limits",
-    "fact:sdk.room.readCurrentWith",
-    "fact:sdk.room.replayedToLateSubscribers",
-    "fact:sdk.room.requiresProtocol",
-    "fact:sdk.room.textLimits",
-    "fact:sdk.room.visibility",
-    "fact:sdk.room.withdrawn",
-    "fact:sdk.room.withoutHost",
-    "method:room.connection",
-    "method:room.create",
-    "method:room.data.get",
-    "method:room.data.keys",
-    "method:room.data.remove",
-    "method:room.data.set",
-    "method:room.data.version",
-    "method:room.data.write",
-    "method:room.end",
-    "method:room.forward",
-    "method:room.info",
-    "method:room.join",
-    "method:room.lead.claim",
-    "method:room.lead.get",
-    "method:room.lead.pass",
-    "method:room.lead.release",
-    "method:room.leave",
-    "method:room.limits",
-    "method:room.link",
-    "method:room.members",
-    "method:room.messages",
-    "method:room.next",
-    "method:room.now",
-    "method:room.open",
-    "method:room.pending",
-    "method:room.remove",
-    "method:room.send",
-    "method:room.spectate",
-    "method:room.update",
     "method:save.version"
   ],
-  "stageCommit": "49f2134f0d8d5c8dffa33507b49ac3f407825e4a"
+  "stageCommit": "4844bb78e99c1baa80225560c6c9fb662d70294b"
 }

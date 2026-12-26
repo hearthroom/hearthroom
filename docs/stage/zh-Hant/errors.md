@@ -55,6 +55,7 @@ load()
 | `NOT_ELIGIBLE` | 玩家不能參加，例如還沒有玩過這張卡。 |
 | `NOT_SUPPORTED` | 這個頁面沒有這項功能。要先檢查 `sdk.capabilities()`。 |
 | `OPTION_INVALID` | 選項不在宣告的選項裡。 |
+| `OUTDATED` | 內容已經在別處改變，沒有寫入。 |
 | `PAUSED` | 卡片長時間呼叫得太頻繁。等 `error.data.retryAfter` 秒。 |
 | `RATE_LIMITED` | 短時間內呼叫太多次。有 `error.data.retryAfter` 時，等那個秒數。 |
 | `SHARED_DISABLED` | 作者或平台關閉了這張卡的共用資料。 |

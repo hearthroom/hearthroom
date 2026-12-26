@@ -55,6 +55,7 @@ To tell causes with the same code apart, check before the call. For example, rea
 | `NOT_ELIGIBLE` | The player cannot take part, for example because they have not played this card yet. |
 | `NOT_SUPPORTED` | This page does not have the function. Check `sdk.capabilities()` first. |
 | `OPTION_INVALID` | The option is not one of those declared. |
+| `OUTDATED` | The value was changed elsewhere, and nothing was written. |
 | `PAUSED` | The card called too often for too long. Wait `error.data.retryAfter` seconds. |
 | `RATE_LIMITED` | Too many calls in a short time. When `error.data.retryAfter` is there, wait that many seconds. |
 | `SHARED_DISABLED` | The author or the platform has switched off the shared data of this card. |

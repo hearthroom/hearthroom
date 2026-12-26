@@ -1,5 +1,5 @@
 {
-  "stageCommit": "49f2134f0d8d5c8dffa33507b49ac3f407825e4a",
+  "stageCommit": "4844bb78e99c1baa80225560c6c9fb662d70294b",
   "topics": [
     {
       "id": "start",
@@ -301,6 +301,19 @@
       }
     },
     {
+      "id": "rooms",
+      "title": {
+        "en": "Multiplayer rooms",
+        "zh-Hant": "多人房間",
+        "zh-Hans": "多人房间"
+      },
+      "summary": {
+        "en": "Use sdk.room to connect two players, exchange messages, share private data, hand over control and call room AI.",
+        "zh-Hant": "用 sdk.room 讓兩位玩家開房、加入和傳訊，再加入私密資料、主控交接與房間 AI。",
+        "zh-Hans": "用 sdk.room 让两位玩家开房、加入和传讯，再加入私密资料、主控交接与房间 AI。"
+      }
+    },
+    {
       "id": "errors",
       "title": {
         "en": "Error codes",
@@ -341,6 +354,12 @@
     "event:message:unmount": "2026-10-06",
     "event:model:change": "2026-10-08",
     "event:ready": "2026-10-06",
+    "event:room:ai": "2026-12-26",
+    "event:room:change": "2026-12-26",
+    "event:room:data": "2026-12-26",
+    "event:room:end": "2026-12-26",
+    "event:room:lead": "2026-12-26",
+    "event:room:message": "2026-12-26",
     "event:share:change": "2026-10-25",
     "event:stage:close": "2026-10-06",
     "event:state:change": "2026-11-09",
@@ -399,6 +418,40 @@
     "method:model.get": "2026-10-08",
     "method:on": "2026-10-06",
     "method:role.get": "2026-10-06",
+    "method:room.ai.ask": "2026-12-26",
+    "method:room.ai.paying": "2026-12-26",
+    "method:room.ai.run": "2026-12-26",
+    "method:room.ai.running": "2026-12-26",
+    "method:room.ai.status": "2026-12-26",
+    "method:room.connection": "2026-12-26",
+    "method:room.create": "2026-12-26",
+    "method:room.data.get": "2026-12-26",
+    "method:room.data.keys": "2026-12-26",
+    "method:room.data.remove": "2026-12-26",
+    "method:room.data.set": "2026-12-26",
+    "method:room.data.version": "2026-12-26",
+    "method:room.data.write": "2026-12-26",
+    "method:room.end": "2026-12-26",
+    "method:room.forward": "2026-12-26",
+    "method:room.info": "2026-12-26",
+    "method:room.join": "2026-12-26",
+    "method:room.lead.claim": "2026-12-26",
+    "method:room.lead.get": "2026-12-26",
+    "method:room.lead.pass": "2026-12-26",
+    "method:room.lead.release": "2026-12-26",
+    "method:room.leave": "2026-12-26",
+    "method:room.limits": "2026-12-26",
+    "method:room.link": "2026-12-26",
+    "method:room.members": "2026-12-26",
+    "method:room.messages": "2026-12-26",
+    "method:room.next": "2026-12-26",
+    "method:room.now": "2026-12-26",
+    "method:room.open": "2026-12-26",
+    "method:room.pending": "2026-12-26",
+    "method:room.remove": "2026-12-26",
+    "method:room.send": "2026-12-26",
+    "method:room.spectate": "2026-12-26",
+    "method:room.update": "2026-12-26",
     "method:save.get": "2026-10-06",
     "method:save.keys": "2026-10-06",
     "method:save.limits": "2026-12-20",

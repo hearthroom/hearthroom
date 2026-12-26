@@ -265,12 +265,14 @@ sdk.on('dispose', () => clearInterval(clock))
 #### 語法
 
 ```ts
-sdk.capabilities(): { contexts: boolean; channels: boolean; modelPicker: boolean; runningBubble: boolean }
+sdk.capabilities(): { contexts: boolean; channels: boolean; modelPicker: boolean; runningBubble: boolean; rooms: boolean; roomAi: boolean; roomAsk: boolean }
 ```
 
 #### 說明
 
 這是同步呼叫。頁面打開期間，數值可能改變，要在需要時讀取。
+
+多人卡還要分別檢查 `rooms`、`roomAi` 和 `roomAsk`。參見[多人房間](rooms.md)。
 
 #### 回傳值
 
