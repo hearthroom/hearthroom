@@ -40,4 +40,4 @@ if (host !== panel || (dual && current !== split)) {
   fail(`網站全付 ${panel}、分攤 ${split}，計費端全付 ${host}、現行版 ${current}（${server}）`);
 }
 console.log(mode === "--json" ? JSON.stringify({ version: panel, website: page, server })
-  : `✅ 全付與演練 ${panel}${dual ? "，分攤與接手 " + split : "（僅全付）"}，計費端 ${server}`);
+  : `✅ 全付與演練 ${panel}${dual ? "，分攤與接手 " + split : "（僅全付）"}，網站 ${page ?? "建置工作樹"}，計費端 ${server}`);
