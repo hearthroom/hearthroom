@@ -14,12 +14,14 @@ import { useRoomModerationMessages } from "@/lib/games-messages";
 import { ROOM_QUEUE_PAGE, caseCard, caseTarget, fetchRoomQueue, muteLabel, muteOf, roomModerationError, spanLabel, useMinute, type RoomCaseRow } from "@/lib/room-moderation";
 import { monthDayTime } from "@/lib/format";
 import { useSession } from "@/lib/session";
+import { useLocalePath } from "@/lib/use-locale";
 
 const { t } = useI18n();
 const ready = useRoomModerationMessages();
 const route = useRoute();
 const router = useRouter();
 const session = useSession();
+const { lp } = useLocalePath();
 const now = useMinute();
 
 const tab = computed<"open" | "closed">(() => route.query.tab === "closed" ? "closed" : "open");
@@ -29,6 +31,8 @@ const query = (next: Record<string, string | undefined>) => ({ query: { ...route
 
 const items = ref<RoomCaseRow[]>([]);
 const total = ref<number | null>(null);
+const blocked = ref(0);
+const byRegion = ref(false);
 const more = ref(false);
 const loading = ref(true);
 const error = ref("");
@@ -39,13 +43,17 @@ onBeforeUnmount(() => { generation++; });
 
 async function load() {
   const run = ++generation;
-  loading.value = true; error.value = "";
+  loading.value = true; error.value = ""; blocked.value = 0;
   try {
     const token = await session.accessToken();
     if (!token) throw new Error("session required");
     const queue = await fetchRoomQueue(token, tab.value, offset.value);
     if (run !== generation) return;
-    items.value = queue.items; more.value = queue.hasNext; total.value = queue.total ?? null;
+    items.value = queue.items;
+    more.value = queue.hasNext;
+    blocked.value = tab.value === "open" ? queue.blockedCount ?? 0 : 0;
+    byRegion.value = queue.blockedReason === "region";
+    total.value = queue.total === undefined ? null : queue.total + blocked.value;
   } catch (err) {
     if (run === generation) { items.value = []; error.value = roomModerationError(err, "load"); }
   } finally { if (run === generation) loading.value = false; }
@@ -88,16 +96,20 @@ async function closed() {
         </nav>
       </div>
       <p v-if="done" ref="doneBox" class="notice rooms__note" role="status" tabindex="-1">{{ $t("roomReview.close.done") }}</p>
+      <div v-if="blocked > 0" class="notice rooms__note" role="status">
+        <p>{{ $t(byRegion ? "roomReview.locked.region" : "roomReview.locked.age", { n: blocked }, blocked) }}</p>
+        <RouterLink v-if="!byRegion" class="btn btn--sm" :to="lp('/settings/content')">{{ $t("roomReview.locked.action") }}</RouterLink>
+      </div>
       <div v-if="error" class="notice notice--error rooms__note" role="alert">
         <p>{{ $t(`roomReview.error.${error}`) }}</p>
         <button v-if="error === 'load'" type="button" class="btn btn--sm" @click="load">{{ $t("roomReview.reload") }}</button>
       </div>
       <div v-else-if="loading && !items.length" class="rooms__wait"><div v-for="n in 4" :key="n" class="ghost" /></div>
-      <div v-else-if="!items.length" class="rooms__empty">
+      <div v-else-if="!items.length && !blocked" class="rooms__empty">
         <strong>{{ $t(`roomReview.empty.${tab}`) }}</strong>
         <p v-if="tab === 'open'" class="muted">{{ $t("roomReview.empty.openBody") }}</p>
       </div>
-      <ul v-else class="rooms__rows">
+      <ul v-else-if="items.length" class="rooms__rows">
         <li v-for="row in items" :key="row.id" class="rooms__item" :class="{ 'rooms__item--on': row.id === selected }">
           <RouterLink class="rooms__row" :to="query({ case: row.id })" :aria-current="row.id === selected ? 'true' : undefined" :data-case="row.id">
             <span class="rooms__who"><strong>{{ caseTarget(row) }}</strong><span v-if="row.restricted" class="rooms__tag">R18</span></span>

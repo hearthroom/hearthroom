@@ -87,6 +87,28 @@ beforeEach(async () => {
 afterEach(() => { app?.unmount(); app = null; document.body.innerHTML = ""; vi.unstubAllGlobals(); });
 
 describe("列表", () => {
+  it.each(["age", "region"])("受限的待處理案件只有計數，直接開啟說明原因 %s", async (reason) => {
+    replies["GET /moderation/room-reports"] = { body: { items: [], total: 0, hasNext: false, blockedCount: 2, blockedReason: reason } };
+    replies["GET /moderation/room-reports/g1"] = { status: 403, body: { error: "age_verification_required", reason } };
+    await open();
+    expect(text()).toContain("有 2 件限制級檢舉");
+    expect(text()).not.toContain("沒有待處理的檢舉");
+    expect(byId("rooms-tab-open")?.textContent).toContain("2");
+    const links = document.querySelectorAll('a[href="/settings/content"]');
+    expect(links).toHaveLength(reason === "age" ? 2 : 0);
+    expect(document.querySelector(".case")?.textContent).toContain(reason === "age" ? "完成年齡驗證" : "你所在的地區無法查看");
+    if (reason === "region") expect(text()).not.toContain("年齡驗證");
+    await router.push("/review/rooms?tab=closed"); await flush();
+    expect(text()).not.toContain("限制級檢舉");
+  });
+  it("待處理徽章計入受限件，仍列出可讀案件", async () => {
+    replies["GET /moderation/room-reports"] = { body: { items: [makeCase()], total: 1, hasNext: false, blockedCount: 2, blockedReason: "age" } };
+    await open("/review/rooms");
+    expect(byId("rooms-tab-open")?.textContent).toContain("3");
+    expect(text()).toContain("有 2 件限制級檢舉");
+    expect(text()).toContain("米糰");
+  });
+
   it("寫出對象、卡名、份數、期限與誰在處理；選了哪一件寫在網址", async () => {
     replies["GET /moderation/room-reports"] = { body: { total: 2, hasNext: false, items: [
       makeCase({ dueAt: Date.now() - HOUR - 60_000, assignedTo: "qiao", mine: false }),

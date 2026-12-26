@@ -112,6 +112,12 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
       call("/v1/moderation/members/" + await handleOf(id) + "/room-mute", {
         method, token, body: {duration: "1h", reason: "review", operationId: op},
       });
+    // A pending count must not cross the test boundary or reveal a case by code.
+    await env.DB.prepare("UPDATE room_report_groups SET restricted=1").run();
+    await env.DB.prepare("UPDATE members SET age_verified_at=NULL WHERE id IN (?,?,?)").bind(mgr,qaReviewer,reviewer).run();
+    expect(await list("manager")).toEqual({items: [], total: 0, hasNext: false, blockedCount: 1, blockedReason: "age"});
+    expect(await list("manager", "tab=all&q=" + qa.shortCode)).toEqual({items: [], total: 0, hasNext: false});
+    await env.DB.prepare("UPDATE room_report_groups SET restricted=0").run();
     expect((await list("manager")).total).toBe(1);
     expect((await claim()).status).toBe(404);
     expect((await mute("PUT")).status).toBe(404);
@@ -122,6 +128,14 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     expect((await mute("PUT", "rev2", normal)).status).toBe(404);
     expect((await mute("PUT", "rev1")).status).toBe(403);
     await recordMemberRoomParticipation(env.DB, { memberId: reviewer, roomCode: "PREVIEW001", cardName: "Room", now });
+    await env.DB.prepare("UPDATE room_report_groups SET restricted=1").run();
+    expect(await list("manager", "tab=open&limit=1")).toEqual({items: [], total: 0, hasNext: false, blockedCount: 2, blockedReason: "age"});
+    expect(await list("rev2")).toMatchObject({total: 0, blockedCount: 1});
+    expect(await list("rev1")).toMatchObject({total: 0, blockedCount: 1});
+    expect((await call(detail, {token:"rev1"})).status).toBe(404);
+    expect(await list("manager", "tab=all&q=" + qa.shortCode)).toEqual({items: [], total: 0, hasNext: false});
+    expect(await list("manager", "tab=closed")).toEqual({items: [], total: 0, hasNext: false});
+    await env.DB.prepare("UPDATE room_report_groups SET restricted=0").run();
     expect((await call(detail, {token:"rev1"})).status).toBe(404);
     expect((await list("rev1", "tab=all&q=" + qa.shortCode)).total).toBe(0);
     expect((await call(base + "/" + qa.shortCode, {token:"manager"})).status).toBe(200);
@@ -262,6 +276,11 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
     for (const token of ["revCn", "revYoung"]) {
       const q = await (await call("/v1/moderation/room-reports?tab=open", { token })).json() as { items: Array<{ id: string }> };
       expect(q.items.map((x) => x.id)).toEqual([repNormal.groupId]);
+      expect(q).toMatchObject({total: 1, blockedCount: 1, blockedReason: token === "revCn" ? "region" : "age"});
+      expect(JSON.stringify(q)).not.toContain(repRestricted.groupId);
+      const byCode = await call(`/v1/moderation/room-reports/${repRestricted.shortCode}`, { token });
+      expect(byCode.status).toBe(403);
+      expect(await byCode.json()).toMatchObject({error: "age_verification_required", reason: token === "revCn" ? "region" : "age"});
       const denied = await call(`/v1/moderation/room-reports/${repRestricted.groupId}`, { token });
       expect(denied.status).toBe(403);
       expect(await denied.text()).toContain("age_verification_required");

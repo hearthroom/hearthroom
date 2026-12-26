@@ -67,15 +67,15 @@ const DETAIL_REPORTS_MAX = 50;
 const RESTRICTED_LIVE_SQL =
   "(g.restricted = 1 OR (g.card_id IS NOT NULL AND EXISTS (SELECT 1 FROM cards c WHERE c.id = g.card_id AND c.rating = 'R')))";
 
-const ROOM_REPORT_VISIBILITY_SQL = `
+const ROOM_REPORT_SCOPE_SQL = `
   g.target_member_id <> ?1
   AND (g.target_account_class = ?3 OR ?3 = 'both')
   AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
   AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
   AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
   AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
-  AND (?2 = 1 OR NOT ${RESTRICTED_LIVE_SQL})
 `;
+const ROOM_REPORT_VISIBILITY_SQL = `${ROOM_REPORT_SCOPE_SQL} AND (?2 = 1 OR NOT ${RESTRICTED_LIVE_SQL})`;
 
 export function isRoomMuteDuration(v: unknown): v is RoomMuteDuration {
   return typeof v === "string" && (ROOM_MUTE_DURATIONS as readonly string[]).includes(v);
@@ -149,12 +149,17 @@ export async function readTargetMuteHistory(
   };
 }
 
+async function restrictedReason(db: D1Database, reviewerId: string): Promise<"region" | "age" | null> {
+  const state = await db.prepare(`
+    SELECT country_region IS 'CN' AS region, age_verified_at IS NOT NULL AS verified
+    FROM members WHERE id = ?
+  `).bind(reviewerId).first<{ region: number; verified: number }>();
+  if (state?.region) return "region";
+  return state?.verified ? null : "age";
+}
+
 export async function reviewerCanReadRestricted(db: D1Database, reviewerId: string): Promise<boolean> {
-  const ok = await db
-    .prepare("SELECT 1 FROM members WHERE id = ? AND age_verified_at IS NOT NULL AND country_region IS NOT 'CN'")
-    .bind(reviewerId)
-    .first();
-  return Boolean(ok);
+  return (await restrictedReason(db, reviewerId)) === null;
 }
 
 export async function reviewerStaffRole(db: D1Database, reviewerId: string): Promise<"reviewer" | "manager" | "owner"> {
@@ -294,8 +299,9 @@ async function assertReviewerCanAccessGroup(
     throw new HttpError(404, "room_report_not_found");
   }
   const isRestricted = group.restricted === 1 || group.live_restricted === 1 || cardRating?.rating === "R";
-  if (isRestricted && !(await reviewerCanReadRestricted(db, actorId))) {
-    throw new HttpError(403, "age_verification_required");
+  if (isRestricted) {
+    const reason = await restrictedReason(db, actorId);
+    if (reason) throw new HttpError(403, "age_verification_required", undefined, { reason });
   }
   return isRestricted;
 }
@@ -394,8 +400,8 @@ export async function listRoomReportQueue(
     }
   }
 
-  const [allowRestricted, scope] = await Promise.all([
-    reviewerCanReadRestricted(db, actorId),
+  const [blockedReason, scope] = await Promise.all([
+    restrictedReason(db, actorId),
     reviewScope(db, actorId),
   ]);
 
@@ -413,7 +419,14 @@ export async function listRoomReportQueue(
       ? "ORDER BY g.due_at ASC, g.created_at ASC"
       : "ORDER BY g.closed_at DESC, g.id ASC";
 
-  const baseBinds: unknown[] = [actorId, allowRestricted ? 1 : 0, scope, ...qBinds];
+  // 只對整個待處理分頁計數。指定短編號或 UUID 時不能用數字探知受限案件。
+  // 同一次 COUNT 套用相同的測試範圍及迴避條件，列表與分頁仍只看可見列。
+  const countBlocked = blockedReason !== null && opts.tab === "open" && !q;
+  const countSql = countBlocked
+    ? `SELECT COUNT(*) AS n, COUNT(*) FILTER (WHERE ?2 = 0 AND ${RESTRICTED_LIVE_SQL}) AS blocked
+       FROM room_report_groups g WHERE ${statusSql}${ROOM_REPORT_SCOPE_SQL}`
+    : `SELECT COUNT(*) AS n FROM room_report_groups g WHERE ${whereSql}`;
+  const baseBinds: unknown[] = [actorId, blockedReason === null ? 1 : 0, scope, ...qBinds];
   const limitParam = baseBinds.length + 1;
   const offsetParam = baseBinds.length + 2;
 
@@ -434,11 +447,7 @@ export async function listRoomReportQueue(
       ${orderSql}
       LIMIT ?${limitParam} OFFSET ?${offsetParam}
     `).bind(...baseBinds, pageSize + 1, offset).all<GroupRow>(),
-    db.prepare(`
-      SELECT COUNT(*) AS n
-      FROM room_report_groups g
-      WHERE ${whereSql}
-    `).bind(...baseBinds).first<{ n: number }>(),
+    db.prepare(countSql).bind(...baseBinds).first<{ n: number; blocked?: number }>(),
   ]);
 
   const parseCardNames = (raw: string | null | undefined): Record<string, string> | null => {
@@ -477,7 +486,11 @@ export async function listRoomReportQueue(
     evidencePurged: g.evidence_purged_at !== null,
   }));
 
-  return { items, total: totalRow?.n ?? items.length, hasNext };
+  const blockedCount = totalRow?.blocked ?? 0;
+  return {
+    items, total: (totalRow?.n ?? items.length) - blockedCount, hasNext,
+    ...(blockedCount && blockedReason ? { blockedCount, blockedReason } : {}),
+  };
 }
 
 export async function getRoomReportDetail(

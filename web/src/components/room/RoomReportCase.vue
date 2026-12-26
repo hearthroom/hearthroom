@@ -21,11 +21,13 @@ import {
   roomModerationError, spanLabel, useMinute, type CloseInput, type EvidenceLine, type RoomCase, type RoomCaseReport, type RoomCaseRow, type RoomDisposition, type RoomResult,
 } from "@/lib/room-moderation";
 import { useSession } from "@/lib/session";
+import { useLocalePath } from "@/lib/use-locale";
 
 const props = defineProps<{ id: string; back: RouteLocationRaw }>();
 const emit = defineEmits<{ touched: [change: Partial<RoomCaseRow> & { id: string }]; closed: [] }>();
 const { t } = useI18n();
 const session = useSession();
+const { lp } = useLocalePath();
 const reviewer = useReviewer();
 const now = useMinute();
 
@@ -56,7 +58,10 @@ async function load() {
     await nextTick();
     heading.value?.focus({ preventScroll: true });
   } catch (err) {
-    if (alive) { data.value = null; loadError.value = roomModerationError(err, "load"); }
+    if (alive) {
+      data.value = null;
+      loadError.value = err instanceof ApiError && err.reason === "region" ? "region" : roomModerationError(err, "load");
+    }
   } finally { if (alive) loading.value = false; }
 }
 async function loadMore() {
@@ -182,6 +187,10 @@ onMounted(load);
       {{ $t("roomReview.back") }}
     </RouterLink>
     <div v-if="loading && !data" class="case__wait"><div class="ghost" /><div class="ghost" /></div>
+    <div v-else-if="loadError === 'age' || loadError === 'region'" class="notice" role="status">
+      <p>{{ $t(loadError === "region" ? "roomReview.locked.regionOne" : "roomReview.error.age") }}</p>
+      <RouterLink v-if="loadError === 'age'" class="btn btn--sm" :to="lp('/settings/content')">{{ $t("roomReview.locked.action") }}</RouterLink>
+    </div>
     <div v-else-if="loadError" class="notice notice--error" role="alert">
       <p>{{ $t(`roomReview.error.${loadError}`) }}</p>
       <button v-if="loadError === 'load'" type="button" class="btn btn--sm" @click="load">{{ $t("roomReview.reload") }}</button>

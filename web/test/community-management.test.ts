@@ -6,7 +6,7 @@ import { i18n } from '../src/lib/i18n';
 const mocks = vi.hoisted(() => ({
   summary: { reviewer: true, pending: 5, reviews: 2, cases: 3, role: 'reviewer' },
   queue: vi.fn(async () => ({ items: [] })),
-  rooms: { fail: true, total: 0 },
+  rooms: { fail: true, total: 0, blockedCount: 0 },
   moderation: vi.fn(async (_path: string) => ({ items: [], hasNext: false })),
 }));
 vi.mock('../src/lib/session', () => ({ useSession: () => ({ me: { accountNumId: 7 }, accessToken: async () => 'synthetic' }) }));
@@ -21,7 +21,7 @@ vi.mock('../src/lib/community', async (original) => ({
   communityRequest: async (path: string) => {
     if (path.startsWith('/moderation/room-reports?')) {
       if (mocks.rooms.fail) throw new Error('agent_not_allowed');
-      return { items: [], hasNext: false, total: mocks.rooms.total };
+      return { items: [], hasNext: false, total: mocks.rooms.total, blockedCount: mocks.rooms.blockedCount };
     }
     if (path === '/moderation/capabilities') return { moderationV2: false };
     if (path.endsWith('/count')) return { pending: 4 };
@@ -90,6 +90,12 @@ it('answers a typed /review/rooms like any unknown address while rooms are close
   await visit('/review/rooms');
   await vi.waitFor(() => expect(host.textContent).toContain(i18n.global.t('notFound.back')));
   expect(host.querySelector('.community-management')).toBeNull();
+  mocks.rooms.blockedCount = 2;
+  await visit('/review/members');
+  expect(host.querySelector('a[href="/review/rooms"] .review-badge')?.textContent).toBe('2');
+  await visit('/review/rooms');
+  expect(host.querySelector('.community-management')).not.toBeNull();
+  mocks.rooms.blockedCount = 0;
   // 還有沒處理完的、或正在看某一件：開關關著也要能處理完
   await visit('/review/rooms?case=g1');
   expect(host.querySelector('.community-management')).not.toBeNull();

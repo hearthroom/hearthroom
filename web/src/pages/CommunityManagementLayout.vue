@@ -63,7 +63,7 @@ watch([() => route.path, () => reviewer.reviewer, () => session.me?.accountNumId
   try {
     const token = await session.accessToken();
     const queue = token && await fetchRoomQueue(token, 'open', 0, 1);
-    if (queue) next = queue.total ?? queue.items.length;
+    if (queue) next = (queue.total ?? queue.items.length) + (queue.blockedCount ?? 0);
   } catch { /* 讀不到就不顯示；直接打網址時頁面會說明原因 */ }
   if (routeKey === route.path && account === session.me?.accountNumId) { pendingRooms.value = next; roomsAsked.value = true; }
 }, { immediate: true });

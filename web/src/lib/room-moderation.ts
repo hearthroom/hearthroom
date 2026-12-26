@@ -43,7 +43,13 @@ interface CaseBase {
   disposition: RoomDisposition | null;
 }
 export type RoomCaseRow = CaseBase;
-export interface RoomQueue { items: RoomCaseRow[]; hasNext: boolean; total?: number }
+export interface RoomQueue {
+  items: RoomCaseRow[];
+  hasNext: boolean;
+  total?: number;
+  blockedCount?: number;
+  blockedReason?: "age" | "region";
+}
 
 export interface EvidenceLine {
   seq: number;
@@ -82,7 +88,11 @@ export const fetchRoomQueue = (token: string, tab: "open" | "closed", offset = 0
   communityRequest<RoomQueue>(`${ROOM_QUEUE_API}?tab=${tab}&offset=${offset}&limit=${limit}`, token);
 /** 每讀一次都會留下查看紀錄，所以動作之後不為了更新畫面而重讀。 */
 export const fetchRoomCase = (token: string, id: string, offset = 0) =>
-  communityRequest<RoomCase>(`${ROOM_QUEUE_API}/${encodeURIComponent(id)}?offset=${offset}`, token);
+  communityRequest<RoomCase>(`${ROOM_QUEUE_API}/${encodeURIComponent(id)}?offset=${offset}`, token, "GET", undefined, undefined, (failure) => {
+    if (failure.error === "age_verification_required" && failure.reason === "region") {
+      throw new ApiError(403, i18n.global.t("roomReview.locked.regionOne"), failure.error, undefined, "region");
+    }
+  });
 export const claimRoomCase = (token: string, id: string, body: { revision: number; operationId: string }) =>
   communityRequest<{ revision: number }>(`${ROOM_QUEUE_API}/${encodeURIComponent(id)}/claim`, token, "POST", body);
 
