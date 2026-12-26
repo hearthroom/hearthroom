@@ -1,7 +1,7 @@
 import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { conflictOnDuplicate } from "./comment-moderation";
-import { memberByHandle } from "./members";
+import { HANDLE_RE } from "./members";
 import { operationOf } from "./moderation";
 import { bumpOp } from "./ops-metrics";
 import {
@@ -64,7 +64,11 @@ function requiredReason(v: unknown, maxLen = 2000): string {
 }
 
 async function targetMemberIdOf(c: Ctx): Promise<string> {
-  const id = await memberByHandle(c.env.DB, (c.req.param("handle") ?? "").replace(/^@/, "").toLowerCase());
+  // Public memberByHandle omits QA accounts. Room moderation applies its own actor/target scope.
+  const handle = (c.req.param("handle") ?? "").replace(/^@/, "").toLowerCase();
+  const id = HANDLE_RE.test(handle)
+    ? await c.env.DB.prepare("SELECT id FROM members WHERE handle = ?").bind(handle).first<string>("id")
+    : null;
   if (!id) throw new HttpError(404, "community_member_missing");
   const fenced = await c.env.DB.prepare("SELECT 1 FROM legacy_account_fence WHERE member_id = ?").bind(id).first();
   if (fenced) throw new HttpError(404, "community_member_missing");

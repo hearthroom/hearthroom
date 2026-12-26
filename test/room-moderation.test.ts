@@ -77,6 +77,107 @@ beforeEach(async () => {
 afterEach(restoreUpstream);
 
 describe("room moderation API, RBAC, audit trail, closure policy, and room-mute (Phase 3)", () => {
+  it("rooms-preview grants QA cases to listed humans only, including claim, close, mute history and removal", async () => {
+    const now = Date.now();
+    const mgr = await makeReviewer(72005), reviewer = await makeReviewer(72001);
+    const qaReviewer = await makeReviewer(72002);
+    const fetchMe = upstream.fetchMe;
+    upstream.fetchMe = async (e, token, provider) => token === "rev2"
+      ? {accountNumId: 72002, accountClass: "test", testState: "active", testGeneration: 1}
+      : fetchMe(e, token, provider);
+    const reporter = await makeMember(71050), target = await makeMember(71051);
+    const normal = await makeMember(71002);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE reviewers SET role='manager' WHERE member_id IN (?, ?)").bind(mgr, qaReviewer),
+      env.DB.prepare("UPDATE members SET account_class='test', test_generation=1 WHERE id IN (?, ?, ?)").bind(reporter, target, qaReviewer),
+    ]);
+    const report = (roomCode: string, reporterId: string, id: string) => submitRoomReport(env.DB, {
+      roomCode, reporterId, targetMemberId: "m_target", anchorSeq: 2, reason: "abuse",
+      operationId: crypto.randomUUID(), roomBridge: makeBridge(id), now,
+    });
+    const qa = await report("PREVIEW001", reporter, target);
+    const prod = await report("PREVIEW002", await makeMember(71001), normal);
+    const base = "/v1/moderation/room-reports";
+    const detail = base + "/" + qa.groupId;
+    const list = async (token: string, query = "tab=open") =>
+      (await call(base + "?" + query, { token })).json() as Promise<{total: number; items: {id: string}[]}>;
+    const preview = (id: string) => env.DB.prepare("INSERT INTO test_group_members VALUES ('rooms-preview', ?, 0)").bind(id).run();
+    const remove = () => env.DB.prepare("DELETE FROM test_group_members WHERE group_id='rooms-preview' AND member_id=?").bind(mgr).run();
+    const operationId = crypto.randomUUID();
+    const claim = () => call(detail + "/claim", {method: "POST", token: "manager", body: {revision: 1, operationId}});
+    const close = () => call(detail + "/close", {method: "POST", token: "manager", body: {
+      revision: 2, result: "upheld", disposition: "room_mute_1h", internalNote: "confirmed", operationId: crypto.randomUUID(),
+    }});
+    const mute = async (method: string, token = "manager", id = target, op = crypto.randomUUID()) =>
+      call("/v1/moderation/members/" + await handleOf(id) + "/room-mute", {
+        method, token, body: {duration: "1h", reason: "review", operationId: op},
+      });
+    expect((await list("manager")).total).toBe(1);
+    expect((await claim()).status).toBe(404);
+    expect((await mute("PUT")).status).toBe(404);
+    for (const id of [mgr, reviewer, qaReviewer]) await preview(id);
+    expect((await list("manager")).total).toBe(2);
+    expect((await list("rev2")).items.map(x => x.id)).toEqual([qa.groupId]);
+    expect((await call(base + "/" + prod.groupId, {token:"rev2"})).status).toBe(404);
+    expect((await mute("PUT", "rev2", normal)).status).toBe(404);
+    expect((await mute("PUT", "rev1")).status).toBe(403);
+    await recordMemberRoomParticipation(env.DB, { memberId: reviewer, roomCode: "PREVIEW001", cardName: "Room", now });
+    expect((await call(detail, {token:"rev1"})).status).toBe(404);
+    expect((await list("rev1", "tab=all&q=" + qa.shortCode)).total).toBe(0);
+    expect((await call(base + "/" + qa.shortCode, {token:"manager"})).status).toBe(200);
+    expect((await claim()).status).toBe(200);
+    await remove();
+    expect((await claim()).status).toBe(404);
+    expect((await close()).status).toBe(404);
+    await preview(mgr);
+    expect((await close()).status).toBe(200);
+    expect(await (await call(detail, {token:"manager"})).json()).toMatchObject({targetMuteHistory:{count:1}});
+    expect((await list("manager", "tab=closed")).total).toBe(1);
+    expect(await roomMutedUntil(env.DB, normal, now)).toBe(false);
+    await remove();
+    expect((await list("manager", "tab=closed")).total).toBe(0);
+    expect((await call(detail, {token:"manager"})).status).toBe(404);
+    expect((await mute("DELETE")).status).toBe(404);
+    expect(await roomMutedUntil(env.DB, target, now)).toBeTruthy();
+    await preview(mgr);
+    const op = crypto.randomUUID();
+    expect((await mute("DELETE", "manager", target, op)).status).toBe(200);
+    expect(await roomMutedUntil(env.DB, target, now)).toBe(false);
+    expect((await mute("PUT")).status).toBe(200);
+    await remove();
+    expect((await mute("DELETE", "manager", target, op)).status).toBe(404);
+  });
+
+  it("rooms-preview never permits self review or sanctions from test to normal, including in D1", async () => {
+    const now = Date.now();
+    const actor = await makeReviewer(72001), reporter = await makeMember(71050);
+    const qa = await makeMember(71051), normal = await makeMember(71002);
+    const agent = await makeAgent(72006);
+    await env.DB.prepare("UPDATE members SET account_class='test' WHERE id IN (?, ?)").bind(reporter, qa).run();
+    for (const id of [actor, qa, agent, normal]) {
+      await env.DB.prepare("INSERT INTO test_group_members (group_id, member_id, added_at) VALUES ('rooms-preview', ?, 0)").bind(id).run();
+    }
+    const own = await submitRoomReport(env.DB, {
+      roomCode: "PREVIEW003", reporterId: await makeMember(71001), targetMemberId: "m_target",
+      anchorSeq: 2, reason: "abuse", operationId: crypto.randomUUID(), roomBridge: makeBridge(actor), now,
+    });
+    const base = "/v1/moderation/room-reports";
+    expect((await call(base + "/" + own.groupId, {token: "rev1"})).status).toBe(404);
+    expect(await (await call(base, {token: "rev1"})).json()).toMatchObject({total: 0});
+    const write = (by: string, target: string) => env.DB.prepare(
+      "INSERT INTO room_mutes(member_id, duration, until, reason, by_member_id, created_at) VALUES (?, '1h', ?, 'review', ?, ?)",
+    ).bind(target, now + 3600000, by, now).run();
+    for (const [by, target] of [[qa, normal], [normal, qa], [agent, qa]]) {
+      await expect(write(by, target)).rejects.toThrow(/test_account_operation_not_allowed/);
+    }
+    await write(actor, qa);
+    await env.DB.prepare("DELETE FROM test_group_members WHERE member_id=?").bind(actor).run();
+    await expect(env.DB.prepare("UPDATE room_mutes SET duration='6h' WHERE member_id=?").bind(qa).run())
+      .rejects.toThrow(/test_account_operation_not_allowed/);
+    await expect(env.DB.prepare("INSERT INTO room_mute_history(id, member_id, duration, until, reason, by_member_id, created_at) VALUES (?, ?, '1h', ?, 'review', ?, ?)")
+      .bind(crypto.randomUUID(), qa, now + 3600000, actor, now).run()).rejects.toThrow(/test_account_operation_not_allowed/);
+  });
+
   it("enforces human-only staff RBAC, self-review/participant recusal, adult+region gate on restricted rooms, and logs evidence_viewed without verbatim text", async () => {
     const aliceId = await makeMember(71001);
     const bobId = await makeMember(71002);
@@ -657,14 +758,14 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
          LEFT JOIN members am ON am.id = g.assigned_to
          WHERE g.closed_at IS NULL
            AND g.target_member_id <> ?1
-           AND g.target_account_class = 'normal'
+           AND (g.target_account_class = ?2 OR ?2 = 'both')
            AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
          ORDER BY g.due_at ASC, g.created_at ASC
          LIMIT 31 OFFSET 0`,
-        ["rev1"],
+        ["rev1", "both"],
       ],
       [
         "closedQueue",
@@ -674,14 +775,14 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
          LEFT JOIN members tm ON tm.id = g.target_member_id
          WHERE g.closed_at IS NOT NULL
            AND g.target_member_id <> ?1
-           AND g.target_account_class = 'normal'
+           AND (g.target_account_class = ?2 OR ?2 = 'both')
            AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
          ORDER BY g.closed_at DESC, g.id ASC
          LIMIT 31 OFFSET 0`,
-        ["rev1"],
+        ["rev1", "both"],
       ],
       [
         "detailReports",
@@ -732,15 +833,15 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
          LEFT JOIN members am ON am.id = g.assigned_to
          WHERE g.closed_at IS NULL
            AND g.target_member_id <> ?1
-           AND g.target_account_class = 'normal'
+           AND (g.target_account_class = ?2 OR ?2 = 'both')
            AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
-           AND g.short_code = ?2
+           AND g.short_code = ?3
          ORDER BY g.id ASC
          LIMIT 31 OFFSET 0`,
-        ["rev1", "RR-ABCD-EFGH"],
+        ["rev1", "both", "RR-ABCD-EFGH"],
       ],
       [
         "shortCodeQueueAllCount",
@@ -748,13 +849,13 @@ describe("room moderation API, RBAC, audit trail, closure policy, and room-mute 
          SELECT COUNT(*) AS n
          FROM room_report_groups g
          WHERE g.target_member_id <> ?1
-           AND g.target_account_class = 'normal'
+           AND (g.target_account_class = ?2 OR ?2 = 'both')
            AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
            AND NOT EXISTS (SELECT 1 FROM member_recent_rooms mr WHERE mr.member_id = ?1 AND mr.room_code = g.room_code)
-           AND g.short_code = ?2`,
-        ["rev1", "RR-ABCD-EFGH"],
+           AND g.short_code = ?3`,
+        ["rev1", "both", "RR-ABCD-EFGH"],
       ],
       [
         "backfillMissingShortCode",

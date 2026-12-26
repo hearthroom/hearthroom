@@ -9,8 +9,8 @@ import { HttpError } from "./types";
  *
  * Security & privacy invariants:
  * - Strictly human reviewers only (`humanOnly` enforced at route layer; AI review agents forbidden).
- * - Account-class isolation: uses `g.target_account_class` with `LEFT JOIN members` so production
- *   reviewers never see QA `test` cases AND deleted target accounts never vanish from the queue.
+ * - Account-class isolation: uses `g.target_account_class` with `LEFT JOIN members` so deleted targets stay
+ *   reviewable. Only listed normal reviewers can also handle test cases. Test reviewers stay test-only.
  * - Anti-oracle recusal: a reviewer who is the target, in `room_report_group_participants`,
  *   reporter/target in the same `room_code`, or in `member_recent_rooms` receives `404 room_report_not_found`
  *   (identical to a nonexistent group ID) and never sees the group in queue.
@@ -69,7 +69,7 @@ const RESTRICTED_LIVE_SQL =
 
 const ROOM_REPORT_VISIBILITY_SQL = `
   g.target_member_id <> ?1
-  AND g.target_account_class = ?3
+  AND (g.target_account_class = ?3 OR ?3 = 'both')
   AND NOT EXISTS (SELECT 1 FROM room_report_group_participants gp WHERE gp.group_id = g.id AND gp.member_id = ?1)
   AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.reporter_member_id = ?1)
   AND NOT EXISTS (SELECT 1 FROM room_reports r WHERE r.room_code = g.room_code AND r.target_member_id = ?1)
@@ -175,9 +175,27 @@ async function resolveElevatedPrivilege(
   return checkCommunityAdmin ? await checkCommunityAdmin() : false;
 }
 
-async function accountClassOf(db: D1Database, memberId: string): Promise<"normal" | "test"> {
-  const row = await db.prepare("SELECT account_class FROM members WHERE id = ?").bind(memberId).first<{ account_class: string }>();
-  return row?.account_class === "test" ? "test" : "normal";
+// Resolve once per request from the primary, independently of the rooms gate and its cache.
+// Repeat the same check in the mutation itself in case preview access was just revoked.
+type ReviewScope = "normal" | "test" | "both";
+const scopeSql = (actor: string) => `SELECT CASE
+  WHEN account_class = 'test' THEN 'test'
+  WHEN EXISTS (SELECT 1 FROM test_group_members WHERE group_id = 'rooms-preview' AND member_id = ${actor}) THEN 'both'
+  ELSE 'normal' END AS scope FROM members WHERE id = ${actor}`;
+
+async function reviewScope(db: D1Database, actorId: string): Promise<ReviewScope> {
+  const scope = await db.prepare(scopeSql("?1")).bind(actorId).first<ReviewScope>("scope");
+  if (!scope) throw new HttpError(403, "moderation_forbidden");
+  return scope;
+}
+
+const groupAllowed = `(${scopeSql("?1")}) IN (target_account_class, 'both')`;
+const targetAllowed = (actor: string, target: string) =>
+  `EXISTS (SELECT 1 FROM members WHERE id = ${target} AND (${scopeSql(actor)}) IN (account_class, 'both'))`;
+
+async function assertMuteTarget(db: D1Database, actorId: string, targetId: string) {
+  const found = await db.prepare(`SELECT 1 WHERE ${targetAllowed("?1", "?2")}`).bind(actorId, targetId).first();
+  if (!found) throw new HttpError(404, "community_member_missing");
 }
 
 type PriorAuditRow = {
@@ -251,9 +269,9 @@ async function assertReviewerCanAccessGroup(
   group: GroupRow,
   actorId: string,
 ): Promise<boolean> {
-  const actorClass = await accountClassOf(db, actorId);
+  const scope = await reviewScope(db, actorId);
   const targetClass = group.target_account_class === "test" ? "test" : "normal";
-  if (actorClass !== targetClass) {
+  if (scope !== "both" && scope !== targetClass) {
     throw new HttpError(404, "room_report_not_found");
   }
   if (group.target_member_id === actorId) {
@@ -376,9 +394,9 @@ export async function listRoomReportQueue(
     }
   }
 
-  const [allowRestricted, actorClass] = await Promise.all([
+  const [allowRestricted, scope] = await Promise.all([
     reviewerCanReadRestricted(db, actorId),
-    accountClassOf(db, actorId),
+    reviewScope(db, actorId),
   ]);
 
   const statusSql = opts.tab === "open"
@@ -395,7 +413,7 @@ export async function listRoomReportQueue(
       ? "ORDER BY g.due_at ASC, g.created_at ASC"
       : "ORDER BY g.closed_at DESC, g.id ASC";
 
-  const baseBinds: unknown[] = [actorId, allowRestricted ? 1 : 0, actorClass, ...qBinds];
+  const baseBinds: unknown[] = [actorId, allowRestricted ? 1 : 0, scope, ...qBinds];
   const limitParam = baseBinds.length + 1;
   const offsetParam = baseBinds.length + 2;
 
@@ -628,7 +646,7 @@ export async function claimRoomReportGroup(
       db.prepare(`
         UPDATE room_report_groups
         SET assigned_to = ?1, claimed_at = ?2, revision = revision + 1
-        WHERE id = ?3 AND closed_at IS NULL AND revision = ?4
+        WHERE id = ?3 AND closed_at IS NULL AND revision = ?4 AND ${groupAllowed}
           AND (assigned_to IS NULL OR (assigned_to <> ?1 AND due_at <= ?2))
       `).bind(input.actorId, input.now, g.id, input.revision),
       auditStmtIfChanged(db, {
@@ -773,7 +791,7 @@ export async function closeRoomReportGroup(
           operation_id = ?6,
           evidence_purged_at = ?2,
           revision = revision + 1
-      WHERE id = ?7 AND closed_at IS NULL AND revision = ?8
+      WHERE id = ?7 AND closed_at IS NULL AND revision = ?8 AND ${groupAllowed}
         AND (assigned_to IS NULL OR assigned_to = ?1)
     `).bind(
       input.actorId,
@@ -833,19 +851,19 @@ export async function closeRoomReportGroup(
       db.prepare(`
         INSERT INTO room_mutes (member_id, duration, until, reason, by_member_id, created_at)
         SELECT ?1, ?2, ?3, ?4, ?5, ?6
-        WHERE ${MINE} AND EXISTS (SELECT 1 FROM members WHERE id = ?1)
+        WHERE ${MINE} AND EXISTS (SELECT 1 FROM members WHERE id = ?1 AND account_class = ?)
         ON CONFLICT(member_id) DO UPDATE SET
           duration = CASE WHEN ${takesOver} THEN excluded.duration ELSE room_mutes.duration END,
           until = CASE WHEN ${takesOver} THEN excluded.until ELSE room_mutes.until END,
           reason = CASE WHEN ${takesOver} THEN excluded.reason ELSE room_mutes.reason END,
           by_member_id = CASE WHEN ${takesOver} THEN excluded.by_member_id ELSE room_mutes.by_member_id END,
           created_at = CASE WHEN ${takesOver} THEN excluded.created_at ELSE room_mutes.created_at END
-      `).bind(g.target_member_id, muteDuration, until, structuredCode, input.actorId, input.now, auditId),
+      `).bind(g.target_member_id, muteDuration, until, structuredCode, input.actorId, input.now, auditId, g.target_account_class),
       db.prepare(`
         INSERT INTO room_mute_history (id, member_id, duration, until, reason, by_member_id, group_id, created_at)
         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
-        WHERE ${MINE} AND EXISTS (SELECT 1 FROM members WHERE id = ?2)
-      `).bind(crypto.randomUUID(), g.target_member_id, muteDuration, until, structuredCode, input.actorId, g.id, input.now, auditId),
+        WHERE ${MINE} AND EXISTS (SELECT 1 FROM members WHERE id = ?2 AND account_class = ?)
+      `).bind(crypto.randomUUID(), g.target_member_id, muteDuration, until, structuredCode, input.actorId, g.id, input.now, auditId, g.target_account_class),
     );
   }
 
@@ -906,6 +924,7 @@ export async function setRoomMute(
   },
 ) {
   if (!isRoomMuteDuration(input.duration)) throw new HttpError(400, "invalid_arguments");
+  await assertMuteTarget(db, input.actorId, input.memberId);
   const elevated = await resolveElevatedPrivilege(db, input.actorId, input.checkCommunityAdmin);
   if (!elevated) throw new HttpError(403, "moderation_forbidden");
   await assertNotRecusedForMember(db, input.actorId, input.memberId);
@@ -940,11 +959,11 @@ export async function setRoomMute(
       ? db.prepare(`
           UPDATE room_mutes
           SET duration = ?1, until = ?2, reason = ?3, by_member_id = ?4, created_at = ?5
-          WHERE member_id = ?6 AND until = ?7 AND created_at = ?8
+          WHERE member_id = ?6 AND until = ?7 AND created_at = ?8 AND ${targetAllowed("?4", "?6")}
         `).bind(input.duration, until, input.reason.slice(0, 500), input.actorId, input.now, input.memberId, before.until, before.created_at)
       : db.prepare(`
           INSERT OR IGNORE INTO room_mutes (member_id, duration, until, reason, by_member_id, created_at)
-          VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+          SELECT ?1, ?2, ?3, ?4, ?5, ?6 WHERE ${targetAllowed("?5", "?1")}
         `).bind(input.memberId, input.duration, until, input.reason.slice(0, 500), input.actorId, input.now);
 
     results = await db.batch([
@@ -1005,6 +1024,7 @@ export async function clearRoomMute(
     now: number;
   },
 ) {
+  await assertMuteTarget(db, input.actorId, input.memberId);
   const elevated = await resolveElevatedPrivilege(db, input.actorId, input.checkCommunityAdmin);
   if (!elevated) throw new HttpError(403, "moderation_forbidden");
 
@@ -1035,8 +1055,8 @@ export async function clearRoomMute(
   let results: D1Result[];
   try {
     results = await db.batch([
-      db.prepare("DELETE FROM room_mutes WHERE member_id = ?1 AND until = ?2 AND created_at = ?3")
-        .bind(input.memberId, before.until, before.created_at),
+      db.prepare(`DELETE FROM room_mutes WHERE member_id = ?1 AND until = ?2 AND created_at = ?3 AND ${targetAllowed("?4", "?1")}`)
+        .bind(input.memberId, before.until, before.created_at, input.actorId),
       auditStmtIfChanged(db, {
         id: auditId,
         subjectKind: "room_mute",
