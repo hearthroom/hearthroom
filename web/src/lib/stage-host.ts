@@ -23,7 +23,7 @@ import { recordConversation } from '@/lib/library';
 import { DEFAULT_PROVIDER, apiBaseOf, can, currentProvider, type ProviderId } from '@/lib/provider';
 import type { Me } from '@/lib/api';
 import { UPSTREAM_API } from "@/lib/config";
-import { deleteCardSave, fetchCardSaves, fetchSandboxSources, putCardSave, replayCardSaves, writeCardSaveChecked } from "@/lib/api";
+import { deleteCardSave, fetchCardSaves, registerPlayWindow, writeCardSave, fetchSandboxSources, putCardSave, replayCardSaves, writeCardSaveChecked } from "@/lib/api";
 import { createSaveReplay, type SaveReplay } from "@/lib/save-replay";
 import { confirmDialog } from "@/lib/confirm";
 import { askAdult } from "@/lib/adult-ask";
@@ -200,7 +200,8 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
   type Prefetch = { roleId: string; token: string; started: number; value: ReturnType<typeof fetchCardSaves> };
   let pending: Prefetch | null = null;
   let generation = 0;
-  const invalidate = () => { generation++; pending = null; };
+  let registered: { roleId: string; value: Awaited<ReturnType<typeof fetchCardSaves>> } | null = null;
+  const invalidate = () => { generation++; pending = null; registered = null; };
   // 同一頁離開再進同一張卡：上一次的存檔可能還在路上，這時讀到的是舊的，卡片接著存就把剛存的那筆蓋掉。
   // 所以讀之前先等它們有結果（成敗都算）；一直沒有結果也最多等 4 秒，不能讓卡片打不開。
   const writing = new Map<string, Set<Promise<unknown>>>();
@@ -340,27 +341,54 @@ export function sandboxOptions(hostname: string, session: Pick<Session, 'accessT
       load: async (roleId:string)=>structuredClone(reviewSaves.get(roleId)??{}),
       set: async (roleId:string,key:string,value:unknown)=>{const saved=reviewSaves.get(roleId)??{};saved[key]=structuredClone(value);reviewSaves.set(roleId,saved);},
       remove: async (roleId:string,key:string)=>{const saved=reviewSaves.get(roleId);if(saved)delete saved[key];},
+      windows: {
+        register: async (roleId: string) => structuredClone(reviewSaves.get(roleId) ?? {}),
+        write: async (roleId: string, key: string, change: { value: unknown } | { remove: true }) => {
+          const saved = reviewSaves.get(roleId) ?? {};
+          if ("value" in change) saved[key] = structuredClone(change.value);
+          else delete saved[key];
+          reviewSaves.set(roleId, saved);
+        },
+      },
     } : guest ? {
       load: async (_roleId: string) => ({} as Record<string, unknown>),
       set: async (_roleId: string, _key: string, _value: unknown) => {},
       remove: async (_roleId: string, _key: string) => {},
+      windows: { register: async () => ({} as Record<string, unknown>), write: async () => {} },
     } : {
       load: async (roleId: string) => (await readSaves(roleId)).saves,
       set: (roleId: string, key: string, value: unknown) => plainWrite(roleId, key, { value }, (t, rev) => putCardSave(roleId, key, value, t, provider, rev)),
       remove: (roleId: string, key: string) => plainWrite(roleId, key, { remove: true }, (t) => deleteCardSave(roleId, key, t, provider)),
+      // 同一局一個視窗：登記與寫入都說出是哪段對話、哪個視窗（舞台的 canvas-play-window／canvas-play-saves）
+      windows: {
+        register: (roleId: string, conversationId: string, window: string, number: number) => withToken(async (t) => {
+          invalidate();
+          const snap = await registerPlayWindow(roleId, conversationId, window, number, t, provider);
+          if (!snap) return null;
+          registered = { roleId, value: snap };
+          return snap.saves;
+        }),
+        write: (roleId: string, key: string, change: { value: unknown } | { remove: true }, writer: { conversationId: string | null; window?: string; seq?: number }) =>
+          plainWrite(roleId, key, change, (t, rev) => (rev ? writeCardSave(roleId, key, change, writer, t, provider, rev) : writeCardSave(roleId, key, change, writer, t, provider))),
+      },
       // 附版本的存檔：平台上那一格不是卡片看過的那一版就不寫（舞台的 versioned-saves 決定怎麼送）
       versions: {
-        open: readSaves,
+        open: (roleId: string) => {
+          const snap = registered;
+          registered = null;
+          if (snap && snap.roleId === roleId) return Promise.resolve(snap.value);
+          return readSaves(roleId);
+        },
         fresh: (roleId: string) => withToken(async (t) => {
           const { saves, versions } = await fetchCardSaves(roleId, t, provider, true);
           // 沒有版本就不知道寫了沒，不能當成每一格都是空的
           if (!versions) throw new Error("saves came without versions");
           return { saves, versions };
         }),
-        write: (roleId: string, key: string, change: Parameters<typeof writeCardSaveChecked>[2], wanted: (string | null)[], options?: { keepalive?: boolean }) => {
+        write: (roleId: string, key: string, change: Parameters<typeof writeCardSaveChecked>[2], wanted: (string | null)[], options?: { keepalive?: boolean; writer?: { conversationId: string | null; window?: string; seq?: number } }) => {
           invalidate();
           replay?.versioned(roleId, key);
-          const write = withToken((t) => writeCardSaveChecked(roleId, key, change, wanted, !!options?.keepalive, t, provider));
+          const write = withToken((t) => writeCardSaveChecked(roleId, key, change, wanted, !!options?.keepalive, t, provider, options?.writer));
           write.then(({ versions }) => replay?.versioned(roleId, key, versions[key] ?? null), () => {});
           return write;
         },

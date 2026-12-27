@@ -3,10 +3,10 @@
  * 不合 DNS 標籤的 roleId 與非正式站退回同站 opaque 殼。
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { fetchCardSaves, fetchSandboxSources, putCardSave } from '../src/lib/api';
+import { fetchCardSaves, fetchSandboxSources, putCardSave, registerPlayWindow, writeCardSave, writeCardSaveChecked } from '../src/lib/api';
 import { i18n } from '../src/lib/i18n';
 
-vi.mock("../src/lib/api", () => ({ fetchCardSaves: vi.fn(), putCardSave: vi.fn(), deleteCardSave: vi.fn(), fetchSandboxSources: vi.fn() }));
+vi.mock("../src/lib/api", () => ({ fetchCardSaves: vi.fn(), putCardSave: vi.fn(), deleteCardSave: vi.fn(), fetchSandboxSources: vi.fn(), registerPlayWindow: vi.fn(), writeCardSave: vi.fn(), writeCardSaveChecked: vi.fn() }));
 
 const session = { accessToken: async () => "t" } as unknown as Parameters<typeof import("../src/lib/stage-host").sandboxOptions>[1];
 
@@ -147,6 +147,42 @@ describe("sandboxOptions", () => {
       await expect(o.saves.load('role')).rejects.toBe(refused);
       expect(fetchCardSaves).toHaveBeenCalledTimes(1);
     } finally { vi.useRealTimers(); }
+  });
+  it('playing window: registers and writes with the conversation and window, and drops the prefetched saves', async () => {
+    const { sandboxOptions } = await import('../src/lib/stage-host');
+    const o = sandboxOptions('localhost', session, 'arkolink');
+    vi.mocked(fetchCardSaves).mockResolvedValue({ saves: { checkpoint: 1 }, versions: null });
+    await o.prefetch('role');
+    vi.mocked(registerPlayWindow)
+      .mockResolvedValueOnce({ saves: { checkpoint: 2 }, versions: { checkpoint: 'v2' } })
+      .mockResolvedValueOnce(null);
+    await expect(o.saves.windows.register('role', 'conv', 'w1', 5)).resolves.toEqual({ checkpoint: 2 });
+    expect(registerPlayWindow).toHaveBeenCalledWith('role', 'conv', 'w1', 5, 't', 'arkolink');
+    const readsBeforeOpen = vi.mocked(fetchCardSaves).mock.calls.length;
+    await expect(o.saves.versions.open('role')).resolves.toEqual({ saves: { checkpoint: 2 }, versions: { checkpoint: 'v2' } });
+    expect(fetchCardSaves).toHaveBeenCalledTimes(readsBeforeOpen);
+    await expect(o.saves.windows.register('role', 'conv', 'w0', 4)).resolves.toBeNull();
+    const reads = vi.mocked(fetchCardSaves).mock.calls.length;
+    await o.saves.load('role');
+    expect(fetchCardSaves).toHaveBeenCalledTimes(reads + 1);
+    const writer = { conversationId: 'conv', window: 'w1', seq: 3 };
+    await o.saves.windows.write('role', 'checkpoint', { remove: true }, writer);
+    expect(writeCardSave).toHaveBeenCalledWith('role', 'checkpoint', { remove: true }, writer, 't', 'arkolink');
+    vi.mocked(writeCardSaveChecked).mockResolvedValueOnce({ result: 'ok', saves: { checkpoint: 3 }, versions: { checkpoint: 'v3' } });
+    await o.saves.versions.write('role', 'checkpoint', { value: 3, rev: 'v3' }, ['v2'], { keepalive: true, writer });
+    expect(writeCardSaveChecked).toHaveBeenCalledWith('role', 'checkpoint', { value: 3, rev: 'v3' }, ['v2'], true, 't', 'arkolink', writer);
+  });
+  it('playing window: guests and reviews never reach the site', async () => {
+    const { sandboxOptions } = await import('../src/lib/stage-host');
+    const guest = sandboxOptions('localhost', { accessToken: async () => null }, 'arkolink', true);
+    await expect(guest.saves.windows.register()).resolves.toEqual({});
+    await expect(guest.saves.windows.write()).resolves.toBeUndefined();
+    const review = sandboxOptions('localhost', session, 'arkolink', false, true);
+    await review.saves.windows.write('window-review', 'a', { value: { turn: 1 } });
+    await expect(review.saves.windows.register('window-review')).resolves.toEqual({ a: { turn: 1 } });
+    await review.saves.windows.write('window-review', 'a', { remove: true });
+    await expect(review.saves.load('window-review')).resolves.toEqual({});
+    expect(registerPlayWindow).not.toHaveBeenCalled(); expect(writeCardSave).not.toHaveBeenCalled();
   });
   it('遊客（owner 2026-10-10）：存檔讀到空的、寫的不留，不打存檔 API 也不丟錯給作者腳本', async () => {
     const { sandboxOptions } = await import('../src/lib/stage-host');

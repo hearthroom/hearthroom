@@ -16,6 +16,7 @@
  * 沒附的照舊直接寫（putSave）。設計：docs CardSaveVersionCondition V0.3。
  */
 import { getCardSaveTarget } from "./cards";
+import { advanceSeq, refusedBy, runSaveWrite, saveGuard, whyRefused, windowState, type SaveWriter, type WindowState } from "./play-windows";
 import { HttpError } from "./types";
 
 export const SAVE_KEY_RE = /^[A-Za-z0-9_-]{1,64}$/;
@@ -85,6 +86,10 @@ export function snapshotOf(rows: SaveRow[]): SaveSnapshot {
   return out;
 }
 
+/** 寫存檔怎麼核對視窗。關著時（PLAY_WINDOWS 不是 "on"）傳 "off"，誰都能寫。 */
+export type SaveCheck = SaveWriter | "legacy" | "off";
+const writerOf = (check: SaveCheck): SaveWriter | undefined => (check === "off" ? { conversationId: null } : check === "legacy" ? undefined : check);
+
 /** 整份存檔，與它落在哪一份（saveScope 的 key）。 */
 export async function openSaves(db: D1Database, memberId: string, roleId: string): Promise<{ card: string; snapshot: SaveSnapshot }> {
   const scope = await saveScope(db, roleId);
@@ -112,7 +117,7 @@ export function saveText(value: unknown): { text: string; size: number } {
  * rev 不能是空的：更新時寫進空值，觸發器不會補，版本就退回成時間。
  * 已經是這一版就不動、算成功：同一筆又到（離頁時補過，原本的請求才到），再寫一次會讓觸發器換成別的版本。
  */
-export async function putSave(db: D1Database, memberId: string, roleId: string, key: string, value: unknown, now: number, rev: string = crypto.randomUUID()): Promise<void> {
+export async function putSave(db: D1Database, memberId: string, roleId: string, key: string, value: unknown, now: number, rev: string = crypto.randomUUID(), check: SaveCheck = "off"): Promise<void> {
   assertSaveKey(key);
   const { text, size } = saveText(value);
   const scope = await saveScope(db, roleId);
@@ -126,8 +131,10 @@ export async function putSave(db: D1Database, memberId: string, roleId: string, 
     .bind(memberId, key, ...roleIds)
     .first<{ n: number; has: number | null }>();
   if (!(existing?.has ?? 0) && (existing?.n ?? 0) >= SAVE_MAX_KEYS) throw new HttpError(400, "saves_full");
-  // 總額度檢查和寫入放在同一句：分兩句的話，兩台裝置同時寫不同 key 會都看到「還有空間」而一起超額，之後每次寫入都被擋。
-  const written = await db
+  const writer = writerOf(check);
+  const guard = saveGuard(writer, "?2", ids, n + 9);
+  // 視窗與總額度的檢查都和寫入放在同一句：分兩句的話，兩台裝置同時寫不同 key 會都看到「還有空間」而一起超額，之後每次寫入都被擋。
+  const write = db
     .prepare(
       `INSERT INTO card_saves (member_id, role_id, key, value, updated_at, rev)
        SELECT ?1, ?${n + 3}, ?2, ?${n + 4}, ?${n + 5}, ?${n + 8}
@@ -135,21 +142,28 @@ export async function putSave(db: D1Database, memberId: string, roleId: string, 
          WHERE c.member_id = ?1 AND c.role_id IN (${ids}) AND c.key <> ?2
            AND NOT EXISTS (SELECT 1 FROM card_saves d WHERE d.member_id = ?1 AND d.role_id IN (${ids}) AND d.key = c.key
              AND (d.updated_at > c.updated_at OR (d.updated_at = c.updated_at AND d.role_id > c.role_id)))) <= ?${n + 7}
+         AND ${guard.sql}
        ON CONFLICT (member_id, role_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, rev = excluded.rev
          WHERE card_saves.rev IS NOT excluded.rev`,
     )
-    .bind(memberId, key, ...roleIds, scope.key, text, now, size, SAVE_MAX_TOTAL_BYTES, rev)
-    .run();
-  if (written.meta.changes) return;
-  const same = await db.prepare("SELECT 1 FROM card_saves WHERE member_id = ? AND role_id = ? AND key = ? AND rev = ?").bind(memberId, scope.key, key, rev).first();
-  if (!same) throw new HttpError(400, "saves_full");
+    .bind(memberId, key, ...roleIds, scope.key, text, now, size, SAVE_MAX_TOTAL_BYTES, rev, ...guard.binds);
+  if (await runSaveWrite(db, write, memberId, key, writer)) return;
+  const why = check === "off" ? null : await whyRefused(db, memberId, key, writer, scope.ids);
+  if (why === "replaced") throw new HttpError(409, "play_window_replaced");
+  if (!why) {
+    const same = await db.prepare("SELECT 1 FROM card_saves WHERE member_id = ? AND role_id = ? AND key = ? AND rev = ?").bind(memberId, scope.key, key, rev).first();
+    if (!same) throw new HttpError(400, "saves_full");
+  }
 }
 
-export async function removeSave(db: D1Database, memberId: string, roleId: string, key: string): Promise<void> {
+export async function removeSave(db: D1Database, memberId: string, roleId: string, key: string, check: SaveCheck = "off"): Promise<void> {
   assertSaveKey(key);
   // 刪掉這張卡每一版的這個 key，否則舊版留下的那列會在下次讀取時「復活」
   const scope = await saveScope(db, roleId);
-  await db.prepare(`DELETE FROM card_saves WHERE member_id = ?1 AND role_id IN (${SAVE_SCOPE}) AND key = ?3`).bind(memberId, JSON.stringify(scope.ids), key).run();
+  const writer = writerOf(check);
+  const guard = saveGuard(writer, "?3", SAVE_SCOPE, 4);
+  const write = db.prepare(`DELETE FROM card_saves WHERE member_id = ?1 AND role_id IN (${SAVE_SCOPE}) AND key = ?3 AND ${guard.sql}`).bind(memberId, JSON.stringify(scope.ids), key, ...guard.binds);
+  if (!(await runSaveWrite(db, write, memberId, key, writer)) && check !== "off" && (await whyRefused(db, memberId, key, writer, scope.ids)) === "replaced") throw new HttpError(409, "play_window_replaced");
 }
 
 // 每一格現在是哪一列：更新時間最大的，相同時取 role_id 較大的。只取內容的長度，不讀內容。
@@ -158,36 +172,41 @@ export const CURRENT_SAVES = `SELECT key, len, updated_at, version FROM (
     row_number() OVER (PARTITION BY key ORDER BY updated_at DESC, role_id DESC) AS n
   FROM card_saves WHERE member_id = ?1 AND role_id IN (${SAVE_SCOPE})) WHERE n = 1`;
 
-export interface CheckedSave extends SaveSnapshot { result: "ok" | "outdated" | "full" }
+export interface CheckedSave extends SaveSnapshot { result: "ok" | "outdated" | "full" | "replaced" }
 
 /**
  * 附條件的寫入（change）或刪除（change 是 null）：這一格現在是 wanted 其中一版才做，並把做完之後的整份存檔帶回去。
  *
  * 判斷和寫入是同一句，讀回在同一個批次裡，所以結果說的就是這次的事。
  * 寫成與否看這一格的版本是不是這次的 rev：同一筆晚到或重送，只要還是它，就算成功。
+ * 視窗也在同一句核對。真的寫成才記下第幾筆：沒寫成的若也記，還在路上、較早送出的那筆會被當成過期。
  */
-export async function checkedSave(db: D1Database, memberId: string, roleId: string, key: string, change: { value: unknown; rev: string } | null, wanted: SaveVersion[], now: number): Promise<CheckedSave> {
+export async function checkedSave(db: D1Database, memberId: string, roleId: string, key: string, change: { value: unknown; rev: string } | null, wanted: SaveVersion[], now: number, check: SaveCheck = "off"): Promise<CheckedSave> {
   assertSaveKey(key);
   const text = change && saveText(change.value).text;
   const scope = await saveScope(db, roleId);
   const ids = JSON.stringify(scope.ids), want = JSON.stringify(wanted);
   const matches = (current: string) => `EXISTS (SELECT 1 FROM json_each(?4) w WHERE w.value IS (SELECT version FROM ${current} WHERE key = ?3))`;
+  const writer = writerOf(check);
+  const guard = saveGuard(writer, "?3", SAVE_SCOPE, change ? 9 : 5);
   const write = change
     // 寫入時間一定比現在那一列晚，留在舊 roleId 的列才不會蓋回來
     ? db.prepare(`WITH cur AS MATERIALIZED (${CURRENT_SAVES})
         INSERT INTO card_saves (member_id, role_id, key, value, updated_at, rev)
         SELECT ?1, ?5, ?3, ?6, max(?7, 1 + coalesce((SELECT updated_at FROM cur WHERE key = ?3), 0)), ?8
-        WHERE ${matches("cur")}
+        WHERE ${matches("cur")} AND ${guard.sql}
           AND (EXISTS (SELECT 1 FROM cur WHERE key = ?3) OR (SELECT count(*) FROM cur) < ${SAVE_MAX_KEYS})
           AND octet_length(?6) + coalesce((SELECT sum(len) FROM cur WHERE key <> ?3), 0) <= ${SAVE_MAX_TOTAL_BYTES}
         ON CONFLICT (member_id, role_id, key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at, rev = excluded.rev`)
-      .bind(memberId, ids, key, want, scope.key, text, now, change.rev)
-    : db.prepare(`DELETE FROM card_saves WHERE member_id = ?1 AND role_id IN (${SAVE_SCOPE}) AND key = ?3 AND ${matches(`(${CURRENT_SAVES})`)}`)
-      .bind(memberId, ids, key, want);
-  const rows = (await db.batch<SaveRow>([write, readRows(db, memberId, scope)]))[1].results;
+      .bind(memberId, ids, key, want, scope.key, text, now, change.rev, ...guard.binds)
+    : db.prepare(`DELETE FROM card_saves WHERE member_id = ?1 AND role_id IN (${SAVE_SCOPE}) AND key = ?3 AND ${matches(`(${CURRENT_SAVES})`)} AND ${guard.sql}`)
+      .bind(memberId, ids, key, want, ...guard.binds);
+  const [, read, state] = await db.batch([write, readRows(db, memberId, scope), windowState(db, memberId, key, writer, scope.ids), ...advanceSeq(db, memberId, key, writer, change?.rev ?? null, ids)]);
+  const rows = read!.results as SaveRow[];
   const current = rows.filter((r) => r.key === key).at(-1)?.version ?? null;
   const done = current === (change ? change.rev : null);
-  return { result: done ? "ok" : change && wanted.includes(current) ? "full" : "outdated", ...snapshotOf(rows) };
+  const why = check === "off" ? null : refusedBy((state!.results as WindowState[])[0] ?? null, writer);
+  return { result: done ? "ok" : why === "replaced" ? why : change && !why && wanted.includes(current) ? "full" : "outdated", ...snapshotOf(rows) };
 }
 
 /**

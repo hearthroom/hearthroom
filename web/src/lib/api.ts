@@ -1304,11 +1304,15 @@ export async function replayCardSaves(roleId: string, pack: { owner: string; ite
  * 平台上這一格還是 wanted 其中一版才寫（null 是空格）。存成、已被改過、滿了三種結果都帶回整份存檔；其他拒絕照丟。
  * keepalive：關頁之後瀏覽器仍會把它送完。
  */
-export async function writeCardSaveChecked(roleId: string, key: string, change: { value: unknown; rev: string } | { remove: true }, wanted: (string | null)[], keepalive: boolean, token: string, provider: ProviderId = currentProvider()): Promise<{ result: "ok" | "outdated" | "full"; saves: Record<string, unknown>; versions: Record<string, string> }> {
+export async function writeCardSaveChecked(roleId: string, key: string, change: { value: unknown; rev: string } | { remove: true }, wanted: (string | null)[], keepalive: boolean, token: string, provider: ProviderId = currentProvider(), writer?: { conversationId: string | null; window?: string; seq?: number }): Promise<{ result: "ok" | "outdated" | "full"; saves: Record<string, unknown>; versions: Record<string, string> }> {
   const res = await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves/${encodeURIComponent(key)}/checked`, {
     method: "POST",
     headers: { "Content-Type": "application/json", ...from(), "X-Provider": provider, "X-Device-Token": deviceToken(), ...authHeaders(token) },
-    body: JSON.stringify({ ...change, ifVersion: wanted.length === 1 ? wanted[0] : wanted }),
+    body: JSON.stringify({
+      ...change,
+      ifVersion: wanted.length === 1 ? wanted[0] : wanted,
+      ...(writer ? { conversationId: writer.conversationId, ...(writer.window ? { window: writer.window, seq: writer.seq } : {}) } : {}),
+    }),
     keepalive,
   });
   const body = (await res.clone().json().catch(() => null)) as { error?: string; saves?: Record<string, unknown>; versions?: Record<string, string> } | null;
@@ -1345,6 +1349,36 @@ export async function deleteCardSave(roleId: string, key: string, token: string,
     await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves/${encodeURIComponent(key)}`, {
       method: "DELETE",
       headers: { ...from(), "X-Provider": provider, ...authHeaders(token) },
+    }),
+  );
+}
+
+/**
+ * 同一局一次只在一個視窗玩：向網站登記這個視窗，同時讀回整份存檔。null：已經有更新的視窗。
+ */
+export async function registerPlayWindow(roleId: string, conversationId: string, window: string, number: number, token: string, provider: ProviderId = currentProvider()): Promise<CardSaves | null> {
+  try {
+    const body = await json<Partial<CardSaves>>(
+      await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/window`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", ...from(), "X-Provider": provider, ...authHeaders(token) },
+        body: JSON.stringify({ conversationId, window, number }),
+      }),
+    );
+    return { saves: body.saves ?? {}, versions: body.versions ?? null };
+  } catch (e) {
+    if (e instanceof ApiError && e.code === "play_window_replaced") return null;
+    throw e;
+  }
+}
+
+/** 遊玩頁寫一個存檔，並說出是哪段對話、哪個視窗、第幾筆（見 Worker 的 play-windows）。 */
+export async function writeCardSave(roleId: string, key: string, change: { value: unknown } | { remove: true }, writer: { conversationId: string | null; window?: string; seq?: number }, token: string, provider: ProviderId = currentProvider(), rev?: string): Promise<void> {
+  await json(
+    await fetch(`${COMMUNITY_API}/me/cards/${encodeURIComponent(roleId)}/saves`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", ...from(), "X-Provider": provider, "X-Device-Token": deviceToken(), ...authHeaders(token) },
+      body: JSON.stringify({ key, ...change, ...("value" in change && rev ? { rev } : {}), ...writer }),
     }),
   );
 }

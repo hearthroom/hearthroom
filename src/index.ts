@@ -196,7 +196,8 @@ import { gameSourceRoutes } from "./game-source-routes";
 import { EVENT_API, FEATURES, GAME_API, ROOM_API, ROOM_INVITE_PATH, canReportRoomWhileGateOff, carriesGameFields, featureOn, scrubGameFields, type Feature } from "./feature-gates";
 import { gameSubmissionNotice, pendingGamePromoImages, publishedPromoImages } from "./game-cards";
 import { cardGameTagVotes, gameTagCounts, gameVoteEligibility, parseGameTag, refreshGameTagFilters, refreshGameVoterStatuses, saveGameVote } from "./game-votes";
-import { checkedSave, openSaves, parseSaveCondition, parseSaveRev, putSave, removeSave, sandboxSources, SAVE_MAX_VALUE_BYTES } from "./saves";
+import { readSaveWriter, startPlayWindow } from "./play-windows";
+import { checkedSave, openSaves, parseSaveCondition, parseSaveRev, putSave, removeSave, sandboxSources, SAVE_MAX_VALUE_BYTES, type SaveSnapshot } from "./saves";
 import { parseReplay, replayBase, replayOwner, replaySaves } from "./save-replay";
 import { commentCard, countTop, deleteComment, listReplies, listTop, postComment, requireCommentViewer, setLike, sortOf, type CommentTarget, type Viewer } from "./comments";
 import { livePost, publicPostById } from "./blog";
@@ -2344,6 +2345,7 @@ app.get("/v1/me/cards/:roleId/draft", async (c) => {
  *
  * replay（CARD_SAVE_REPLAY）是另一件事：網站自己補送離頁沒送完的存檔要用的，不交給卡片，所以不能放在 versions 裡。
  */
+const openedSaves = (env: Env, { saves, versions }: SaveSnapshot) => (env.CARD_SAVE_VERSIONS === "on" ? { saves, versions } : { saves });
 app.get("/v1/me/cards/:roleId/saves", async (c) => {
   const member = await requireMember(c);
   const memberId = await saveMemberId(c.env.DB, member);
@@ -2367,6 +2369,9 @@ app.get("/v1/me/cards/:roleId/sandbox-sources", async (c) => {
   return c.json({ roleIds }, 200, { "Cache-Control": "private, no-store" });
 });
 
+const saveBodyLimit = bodyLimit({ maxSize: SAVE_MAX_VALUE_BYTES + 4096, onError: (c) => c.json({ error: "value_too_large" }, 400) });
+
+/** 每分鐘 60 次寫入；刪除不算。 */
 async function limitSaveWrites(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, memberId: string): Promise<void> {
   if (!c.env.CARD_SAVE_MEMBER_LIMIT) return;
   let blocked = false;
@@ -2380,8 +2385,52 @@ async function limitSaveWrites(c: Context<{ Bindings: Env; Variables: { ev: Pend
   throw new HttpError(429, "rate_limited");
 }
 
+/** 一次存檔寫入，記下結果；被別的視窗接手的另外記，看得出頁面有沒有停下來。 */
+async function writeSave(c: Context<{ Bindings: Env; Variables: { ev: Pending } }>, detail: "set" | "remove", write: () => Promise<void>) {
+  try {
+    await write();
+  } catch (err) {
+    if (err instanceof HttpError && err.message === "play_window_replaced") note(c, { event: "card_save", detail: "window_replaced" });
+    throw err;
+  }
+  note(c, { event: "card_save", detail });
+  return c.json({ ok: true }, 200, { "Cache-Control": "no-store" });
+}
+
+const playWindowsOn = (env: Env) => env.PLAY_WINDOWS === "on";
+
+/** 一局一個視窗：頁面向後端上游接手後來登記，同時拿到整份存檔；已經有更新的視窗就回 409。 */
+app.post("/v1/me/cards/:roleId/window", async (c) => {
+  const member = await requireMember(c);
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object") throw new HttpError(400, "window_invalid");
+  const snapshot = await startPlayWindow(c.env.DB, await saveMemberId(c.env.DB, member), c.req.param("roleId"), body, Date.now());
+  note(c, { event: "play_window", detail: snapshot ? "taken" : "replaced" });
+  if (!snapshot) throw new HttpError(409, "play_window_replaced");
+  return c.json(openedSaves(c.env, snapshot), 200, { "Cache-Control": "no-store" });
+});
+
+/**
+ * 遊玩頁寫存檔走這裡，一律說出是哪一段對話（還沒有對話就是 null）。本體：
+ * {"key", "value", "rev"（可省略）} 或 {"key", "remove": true}，加上 conversationId、window、seq。
+ */
+app.post("/v1/me/cards/:roleId/saves", saveBodyLimit, async (c) => {
+  const member = await requireMember(c);
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
+  if (!body || typeof body !== "object" || (body.remove !== true && !("value" in body))) throw new HttpError(400, "value_required");
+  const writer = readSaveWriter(body);
+  const check = playWindowsOn(c.env) ? writer : "off";
+  const key = String(body.key ?? "");
+  const rev = body.rev === undefined ? undefined : parseSaveRev(body.rev);
+  const memberId = await saveMemberId(c.env.DB, member);
+  if (body.remove !== true) await limitSaveWrites(c, memberId);
+  return body.remove === true
+    ? writeSave(c, "remove", () => removeSave(c.env.DB, memberId, c.req.param("roleId"), key, check))
+    : writeSave(c, "set", () => putSave(c.env.DB, memberId, c.req.param("roleId"), key, body.value, Date.now(), rev, check));
+});
+
+// 下面兩條是還開著的舊頁面在用，說不出是哪一段對話：這份存檔有哪一段接手過，就不收。
 // 本體是 {"value": <值>, "rev": <這次寫入的新版本，可省略>}：值的上限加一點信封。超過的不讀進記憶體，直接當成值太大。
-const saveBodyLimit = bodyLimit({ maxSize: SAVE_MAX_VALUE_BYTES + 4096, onError: (c) => c.json({ error: "value_too_large" }, 400) });
 app.put("/v1/me/cards/:roleId/saves/:key", saveBodyLimit, async (c) => {
   const member = await requireMember(c);
   const body = (await c.req.json().catch(() => null)) as { value?: unknown; rev?: unknown } | null;
@@ -2389,28 +2438,29 @@ app.put("/v1/me/cards/:roleId/saves/:key", saveBodyLimit, async (c) => {
   const rev = body.rev === undefined ? undefined : parseSaveRev(body.rev);
   const memberId = await saveMemberId(c.env.DB, member);
   await limitSaveWrites(c, memberId);
-  await putSave(c.env.DB, memberId, c.req.param("roleId"), c.req.param("key"), body.value, Date.now(), rev);
-  note(c, { event: "card_save", detail: "set" });
-  return c.json({ ok: true }, 200, { "Cache-Control": "no-store" });
+  return writeSave(c, "set", () => putSave(c.env.DB, memberId, c.req.param("roleId"), c.req.param("key"), body.value, Date.now(), rev, playWindowsOn(c.env) ? "legacy" : "off"));
 });
 
 /**
  * 附條件的寫入：{ifVersion, value, rev}，或刪除 {ifVersion, remove: true}。ifVersion 是頁面看到的版本，null 是空格。
  * 另開路徑，舊版網站才會回 404，不會把條件丟掉照寫。三種結果都帶回整份存檔：成功、409 outdated、400 saves_full。
+ * 遊玩頁另外帶 conversationId、window、seq；被別的視窗接手是 409 play_window_replaced。沒說是哪一段對話的，跟舊頁面一樣看待。
  */
 app.post("/v1/me/cards/:roleId/saves/:key/checked", saveBodyLimit, async (c) => {
   const member = await requireMember(c);
-  const body = (await c.req.json().catch(() => null)) as { value?: unknown; rev?: unknown; ifVersion?: unknown; remove?: unknown } | null;
+  const body = (await c.req.json().catch(() => null)) as Record<string, unknown> | null;
   const remove = body?.remove === true;
   if (!body || typeof body !== "object" || (!remove && !("value" in body))) throw new HttpError(400, "value_required");
   const wanted = parseSaveCondition(body.ifVersion);
   const change = remove ? null : { value: body.value, rev: parseSaveRev(body.rev) };
   if (change && wanted.includes(change.rev)) throw new HttpError(400, "version_invalid");
+  const writer = body.conversationId === undefined ? "legacy" : readSaveWriter(body);
   const memberId = await saveMemberId(c.env.DB, member);
   if (change) await limitSaveWrites(c, memberId);
-  const { result, saves, versions } = await checkedSave(c.env.DB, memberId, c.req.param("roleId"), c.req.param("key"), change, wanted, Date.now());
-  note(c, { event: "card_save", detail: result === "ok" ? (remove ? "checked_remove" : "checked_set") : result });
+  const { result, saves, versions } = await checkedSave(c.env.DB, memberId, c.req.param("roleId"), c.req.param("key"), change, wanted, Date.now(), playWindowsOn(c.env) ? writer : "off");
+  note(c, { event: "card_save", detail: result === "ok" ? (remove ? "checked_remove" : "checked_set") : result === "replaced" ? "window_replaced" : result });
   if (result === "ok") return c.json({ ok: true, saves, versions }, 200, { "Cache-Control": "no-store" });
+  if (result === "replaced") throw new HttpError(409, "play_window_replaced");
   return c.json({ error: result === "full" ? "saves_full" : "outdated", saves, versions }, result === "full" ? 400 : 409, { "Cache-Control": "no-store" });
 });
 
@@ -2433,10 +2483,8 @@ app.post("/v1/me/cards/:roleId/saves/replay", replayBodyLimit, async (c) => {
 });
 
 app.delete("/v1/me/cards/:roleId/saves/:key", async (c) => {
-  const member = await requireMember(c);
-  await removeSave(c.env.DB, await saveMemberId(c.env.DB, member), c.req.param("roleId"), c.req.param("key"));
-  note(c, { event: "card_save", detail: "remove" });
-  return c.json({ ok: true }, 200, { "Cache-Control": "no-store" });
+  const memberId = await saveMemberId(c.env.DB, await requireMember(c));
+  return writeSave(c, "remove", () => removeSave(c.env.DB, memberId, c.req.param("roleId"), c.req.param("key"), playWindowsOn(c.env) ? "legacy" : "off"));
 });
 
 /**
