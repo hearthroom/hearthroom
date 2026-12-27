@@ -49,7 +49,7 @@ All amounts are whole credits. When the estimate depends on what the player type
 
 Show `expectedCharge` to the player as the estimate, and use `maxCharge` to fund a batch. The final charge follows what was really used. Do not ask for confirmation before every turn: call `run` and handle `INSUFFICIENT` if it comes.
 
-A stop before any thinking or text appears is free, and so are an answer with `reasonCode: 'forced_tool_missing'` and an answer that hit its limit before any text. When the model finishes without writing anything, `blankReply` says whether it was free and how many free ones the player has left today.
+A stop before any thinking or text appears is free, and so is an answer that hit its limit before any text. When a forced tool call ends with `reasonCode: 'forced_tool_missing'`, a reply with text, the wrong tool or several calls is charged for what the model used; an empty reply shares the player's daily free blank replies (`blankReply`); other outcomes follow `charged`. When the model finishes without writing anything, `blankReply` says whether it was free and how many free ones the player has left today.
 
 ## Reference {#reference}
 

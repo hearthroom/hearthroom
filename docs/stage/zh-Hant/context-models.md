@@ -49,7 +49,7 @@ council(1).catch((error) => sdk.debug.log('被拒絕：', error.code))
 
 把 `expectedCharge` 當成估價顯示給玩家，用 `maxCharge` 設定預算批次。最後扣的積分依照實際用量。不要每一回合都要玩家確認：直接呼叫 `run`，遇到 `INSUFFICIENT` 再處理。
 
-還沒出現任何思考或文字就停止，不扣積分；`reasonCode: 'forced_tool_missing'` 的回答，以及還沒寫出文字就用完空間的回答，也不扣積分。模型結束卻什麼都沒寫時，`blankReply` 會說明這次有沒有扣積分，以及玩家今天還剩幾次不扣積分。
+還沒出現任何思考或文字就停止，以及還沒寫出文字就用完空間的回答，不扣積分。指定工具的呼叫以 `reasonCode: 'forced_tool_missing'` 結束時，寫出了文字、叫錯工具或呼叫多次，都按實際用量扣積分；完全沒寫任何內容，則共用玩家每天的免費空白次數（見 `blankReply`）；其他情況以 `charged` 為準。模型結束卻什麼都沒寫時，`blankReply` 會說明這次有沒有扣積分，以及玩家今天還剩幾次不扣積分。
 
 ## 參考 {#reference}
 

@@ -1615,7 +1615,7 @@
           "cachedTokens?",
           "blankReply?"
         ],
-        "toolResultShape": "toolCall/reason (card tools); unavailable upstream uses reason service_unavailable; a tool reply cut off by the output limit has toolCall:null, reason interrupted and reasonCode output_limit, with any partial text; a forced tool call without the required tool invocation has status failed, toolCall:null, reason missing or multiple_calls, reasonCode forced_tool_missing and charged 0",
+        "toolResultShape": "toolCall/reason (card tools); unavailable upstream uses reason service_unavailable; a tool reply cut off by the output limit has toolCall:null, reason interrupted and reasonCode output_limit, with any partial text; a forced tool call without the required tool invocation has status failed, toolCall:null, reason missing or multiple_calls, and reasonCode forced_tool_missing (charged for actual usage when the model wrote text, called the wrong tool or made multiple calls; an empty reply shares the player's daily free blank replies via blankReply; other outcomes follow charged)",
         "options": [
           "instance",
           "source",
@@ -3145,5 +3145,5 @@
     "fact:save.versions",
     "method:save.version"
   ],
-  "stageCommit": "57a511907f720d4807143896d51df9d18ffd0bb8"
+  "stageCommit": "a36c475222536472516ca0cb2d35c1ec55bfe085"
 }
