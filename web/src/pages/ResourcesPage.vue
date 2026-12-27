@@ -20,8 +20,9 @@ import {
   type Folder,
   type Capabilities,
 } from "@/lib/resource-client";
-import { ApiError, UNITY_DATA_DISABLED, UNITY_DATA_INVALID } from "@/lib/api";
-import { acceptFor, canonicalType, formatLabel, kindOf, QUICKTIME, UNITY_DATA } from "@/lib/media-type";
+import { inspectEngine, type Terms } from "../../../src/engine-asset";
+import { ApiError, describeApiError, engineRejection, UNITY_DATA_DISABLED, UNITY_DATA_INVALID } from "@/lib/api";
+import { acceptFor, canonicalType, engineOf, writableFormats, formatLabel, kindOf, QUICKTIME, UNITY_DATA } from "@/lib/media-type";
 import { buildFolderTree, findByFolderId, findNode, flattenTree, relativeName, type FolderNode } from "@/lib/resource-tree";
 import { collectFolderUrls, writeClipboardLater } from "@/lib/folder-urls";
 import { deleteLibraryFiles, extensionRow, libraryUseReason, shortList, type LibraryExtensionUse, type LibraryUseReason } from "@/lib/library-delete";
@@ -77,13 +78,14 @@ const pageNumbers = computed(() =>
     .sort((a, b) => a - b),
 );
 const capabilities = ref<Capabilities | null>(null);
+const enabledFormats = computed(() => writableFormats(capabilities.value?.formats ?? [], capabilities.value?.engineAssetWrites));
 const formatGroups = computed(() =>
   ["image", "video", "audio", "font", "code", "data"]
     .map((kind) => ({
       kind,
       formats: [
         ...new Set(
-          (capabilities.value?.formats ?? [])
+          enabledFormats.value
             .filter((f) => kindOf(f) === kind)
             .map(formatLabel),
         ),
@@ -644,13 +646,66 @@ const uploadCounts = computed(() => ({ total: uploads.value.length, done: upload
 let uploadClient: Awaited<ReturnType<typeof client>> | null = null;
 let uploadFolderIds: string[] = [];
 let uploadPrefix = "";
-const accept = computed(() => acceptFor(cap.value?.formats ?? [], kind.value));
+const accept = computed(() => acceptFor(enabledFormats.value, kind.value));
 async function pick(event: Event) {
   const el = event.target as HTMLInputElement;
   const files = [...(el.files ?? [])];
   el.value = "";
   await enqueue(files);
 }
+const vrmLabels = new Map<string, Map<string, string>>([
+  ["allowRedistribution", new Map([["true", "allowed"], ["false", "denied"]])],
+  ["avatarPermission", new Map([
+    ["onlyAuthor", "user.onlyAuthor"], ["onlySeparatelyLicensedPerson", "user.licensed"], ["explicitlyLicensedPerson", "user.licensed"], ["everyone", "user.everyone"],
+  ])],
+  ["allowedUserName", new Map([
+    ["OnlyAuthor", "user.onlyAuthor"], ["ExplicitlyLicensedPerson", "user.licensed"], ["Everyone", "user.everyone"],
+  ])],
+  ["commercialUsage", new Map([
+    ["personalNonProfit", "commercial.nonProfit"], ["personalProfit", "commercial.profit"], ["corporation", "commercial.corporation"],
+  ])],
+  ["commercialUssageName", new Map([["Allow", "allowed"], ["Disallow", "denied"]])],
+  ["modification", new Map([
+    ["prohibited", "denied"], ["allowModification", "mod.allow"], ["allowModificationRedistribution", "mod.redistribute"],
+  ])],
+  ["licenseName", new Map([["Redistribution_Prohibited", "license.noRedistribute"], ["Other", "license.other"]])],
+]);
+
+function describeTerms(terms: Terms[]) {
+  return terms.map(({ version, fields, missing }) => {
+    const lines = ["VRM " + version];
+    for (const [field, value] of Object.entries(fields)) {
+      const label = vrmLabels.get(field)?.get(value);
+      const text = label ? t("res.engine." + label) : value;
+      lines.push(t("res.engine." + field) + " · " + text);
+    }
+    if (missing) lines.push(t("res.engine.missing"));
+    return lines.join("\n");
+  }).join("\n");
+}
+
+async function checkFile(file: File, limits: Capabilities | null) {
+  const type = canonicalType(file);
+  const engine = engineOf(type);
+  if (!engine) return;
+  if (limits?.engineAssetWrites?.[engine] !== true || !limits.formats.includes(type))
+    return { error: t("res.error.engineDisabled") };
+  if (!file.name.toLowerCase().endsWith("." + engine)) return { error: t("res.error.engineInvalid") };
+  const scan = inspectEngine(engine, file.size);
+  try {
+    const step = 256 * 1024;
+    for (let pos = 0; pos < file.size; pos += step) {
+      if (!(await scan.consume(new Uint8Array(await file.slice(pos, pos + step).arrayBuffer())))) break;
+    }
+  } catch {
+    return { error: t("res.error.engineRead") };
+  }
+  const { terms, issue } = scan.finish();
+  const summary = describeTerms(terms);
+  if (issue) return { error: [describeApiError(400, "invalid_param", issue), summary].filter(Boolean).join("\n") };
+  return { summary };
+}
+
 async function enqueue(files: File[]) {
   if (
     !files.length ||
@@ -666,21 +721,41 @@ async function enqueue(files: File[]) {
   const folder = activeFolder.value;
   const limits = cap.value;
   const prefix = result.value.libraryPrefix;
-  if (
-    (limits?.overwrite === true || prefix) &&
-    !(await confirmDialog({
-      title: t("resource.overwriteTitle"),
-      message: t("resource.overwriteHint"),
-      confirmText: t("res.add"),
-      danger: true,
-    }))
-  )
-    return;
+  const ticket = generation;
+  const overwrite = limits?.overwrite === true || !!prefix;
+  const rejected = new Map<File, string>();
+  const summaries: string[] = [];
+  let engineUpload = false;
+  uploading.value = true;
   try {
+    for (const file of files) {
+      if (limits?.maxFileBytes != null && file.size > limits.maxFileBytes) continue;
+      const checked = await checkFile(file, limits);
+      if (disposed || ticket !== generation || provider.value !== id) return;
+      if (!checked) continue;
+      if (checked.error) rejected.set(file, checked.error);
+      else {
+        engineUpload = true;
+        if (checked.summary) summaries.push((file.webkitRelativePath || file.name) + "\n" + checked.summary);
+      }
+    }
+    if ((overwrite || engineUpload) && files.some(file => !rejected.has(file)) &&
+        !(await confirmDialog({
+          title: t(overwrite ? "resource.overwriteTitle" : "resource.upload"),
+          message: [overwrite && t("resource.overwriteHint"), engineUpload && t("res.engine.rights"), ...summaries].filter(Boolean).join("\n\n"),
+          confirmText: t("res.add"),
+          danger: overwrite,
+          scrollMessage: engineUpload,
+          phraseWrap: engineUpload,
+        }))) return;
+    if (disposed || ticket !== generation || provider.value !== id) return;
     uploadClient = await client(id);
+    if (disposed || ticket !== generation || provider.value !== id) return;
   } catch (e) {
     error.value = message(e);
     return;
+  } finally {
+    uploading.value = false;
   }
   uploadProvider.value = id;
   uploadPage.value = 1;
@@ -690,14 +765,18 @@ async function enqueue(files: File[]) {
   uploadPrefix = folder ? "" : currentPath.value;
   uploads.value = files.map((file) => ({
     file,
-    status: "waiting",
+    status: rejected.has(file) ? "failed" : "waiting",
+    needsNewFile: rejected.has(file),
     progress: 0,
-    error: "",
+    error: rejected.get(file) ?? "",
   }));
   for (const u of uploads.value) {
     if (limits?.maxFileBytes != null && u.file.size > limits.maxFileBytes) {
       u.status = "failed";
+      u.needsNewFile = true;
       u.error = t("resource.maxFile", { size: size(limits.maxFileBytes) });
+    } else if (u.needsNewFile) {
+      continue;
     } else if (/\.(?:br|gz|unityweb)$/i.test(u.file.name)) {
       u.status = "failed";
       u.needsNewFile = true;
@@ -741,7 +820,7 @@ async function runUploads(retry: boolean) {
       } catch (e) {
         u.status = "failed";
         u.error = message(e);
-        if (e instanceof ApiError && (e.reason === UNITY_DATA_INVALID || e.reason === UNITY_DATA_DISABLED))
+        if (e instanceof ApiError && (e.reason === UNITY_DATA_INVALID || e.reason === UNITY_DATA_DISABLED || engineRejection(e.reason)))
           u.needsNewFile = true;
       }
     }
@@ -1783,6 +1862,7 @@ async function previewMove(direction: number) {
   padding: 0;
   list-style: none;
   max-height: 240px;
+  padding-inline-end: var(--s-2);
   overflow: auto;
 }
 .upload-list li {
@@ -1800,6 +1880,8 @@ async function previewMove(direction: number) {
   flex: 1;
 }
 .upload-list li p {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
   width: 100%;
   margin: 0;
 }

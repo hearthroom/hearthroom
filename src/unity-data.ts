@@ -1,6 +1,6 @@
 // UnityWebData1.0 directory. Consume opaque names without decoding or allocating
 // them, even if a name or a little-endian field straddles two input blocks.
-class Directory {
+export class Directory {
   private readonly scratch = new Uint8Array(20);
   private readonly fields = new DataView(this.scratch.buffer);
   private used = 0;
@@ -82,9 +82,12 @@ async function* blocks(stream: ReadableStream<Uint8Array>) {
 
 // A cold large response cannot be trusted until its last byte. Retain at most
 // 400 block digests, then check each replayed block before releasing it. No
-// unverified bytes go to the client or Cache API, even on a resumed download.
-export async function checkUnityStream(body: ReadableStream<Uint8Array>, size: number, expected: string) {
-  const directory = new Directory(size);
+// unverified bytes go to the client or a committed cache entry.
+export async function checkAssetStream(
+  body: ReadableStream<Uint8Array>, size: number, expected: string,
+  validator: { consume(bytes: Uint8Array): boolean | Promise<boolean>; readonly complete: boolean },
+  stage: (block: Uint8Array) => Promise<void>,
+): Promise<ArrayBuffer[] | "hash_mismatch" | "type_not_allowed"> {
   const digest = new crypto.DigestStream("SHA-256");
   const hash = digest.digest.catch(() => null);
   const writer = digest.getWriter();
@@ -94,12 +97,13 @@ export async function checkUnityStream(body: ReadableStream<Uint8Array>, size: n
     for await (const block of blocks(body)) {
       total += block.length;
       if (total > size) return "hash_mismatch";
-      if (!directory.consume(block)) return "type_not_allowed";
+      if (!(await validator.consume(block))) return "type_not_allowed";
       await writer.write(block);
       hashes.push(await crypto.subtle.digest("SHA-256", block));
+      await stage(block);
     }
     await writer.close();
-    if (!directory.complete) return "type_not_allowed";
+    if (!validator.complete) return "type_not_allowed";
     const result = await hash;
     if (!result || total !== size ||
         [...new Uint8Array(result)].map(n => n.toString(16).padStart(2, "0")).join("") !== expected) return "hash_mismatch";
@@ -152,6 +156,11 @@ export function unityResponse(request: Request, full: Response, size: number): R
   let pos = 0;
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
+      if (pos > end) {
+        await reader.cancel().catch(() => {});
+        controller.close();
+        return;
+      }
       while (true) {
         const item = await reader.read();
         if (item.done) return controller.close();
@@ -160,6 +169,15 @@ export function unityResponse(request: Request, full: Response, size: number): R
         pos += item.value.length;
         if (from < to) {
           controller.enqueue(item.value.subarray(from, to));
+          if (pos > end) {
+            await reader.cancel().catch(() => {});
+            controller.close();
+          }
+          return;
+        }
+        if (pos > end) {
+          await reader.cancel().catch(() => {});
+          controller.close();
           return;
         }
       }

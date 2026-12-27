@@ -1,4 +1,5 @@
-import { checkUnityStream, unityResponse, validUnityData, verifiedReplay } from "./unity-data";
+import { engineTypes, inspectEngine, type Engine } from "./engine-asset";
+import { checkAssetStream, Directory, unityResponse, verifiedReplay } from "./unity-data";
 import { PRIMARY_HOST } from "../shared/site-hosts";
 import { discardBody, encodeGitPath, githubBlockQuery, githubCommit, githubRepository, GITHUB_RAW, SHA256 } from "./game-github";
 import { SANDBOX_CSP } from "./sandbox";
@@ -14,7 +15,7 @@ const MIME: Record<string, string> = {
   svg: "image/svg+xml", woff: "font/woff", woff2: "font/woff2",
   mp4: "video/mp4", webm: "video/webm", mp3: "audio/mpeg", wav: "audio/wav", ogg: "audio/ogg",
   js: "text/javascript", mjs: "text/javascript", wasm: "application/wasm", json: "application/json",
-  data: "application/octet-stream", pck: "application/octet-stream",
+  pck: "application/octet-stream",
 };
 
 const codeStatus = {
@@ -26,6 +27,8 @@ type NegativeCode = "hash_mismatch" | "source_missing" | "source_rate_limited";
 type Result = "redirect" | "hit" | "miss_ok" | "hash_mismatch" | "source_missing" | "rate_limited" |
   "blocked" | "denied" | "too_large" | "error";
 
+type RelayFormat = Engine | "data";
+
 interface Asset {
   owner: string;
   repo: string;
@@ -34,7 +37,7 @@ interface Asset {
   hash: string;
   bytes: number;
   signature: string;
-  unity: boolean;
+  format?: RelayFormat;
   retry: boolean;
   mime: string | undefined;
 }
@@ -60,8 +63,11 @@ function parseAsset(url: URL): Asset | null {
   const bytes = Number(size);
   if (!Number.isSafeInteger(bytes)) return null;
   const extension = /\.([^.]+)$/.exec(decoded.at(-1)!)?.[1]?.toLowerCase() ?? "";
-  return { ...repository, commit, file, hash: hash.toLowerCase(), bytes, signature, unity: extension === "data", retry: retry === "1",
-    mime: Object.hasOwn(MIME, extension) ? MIME[extension] : undefined };
+  const format: RelayFormat | undefined = extension === "data"
+    ? "data"
+    : Object.hasOwn(engineTypes, extension) ? extension as Engine : undefined;
+  return { ...repository, commit, file, hash: hash.toLowerCase(), bytes, signature, format, retry: retry === "1",
+    mime: format ? "application/octet-stream" : Object.hasOwn(MIME, extension) ? MIME[extension] : undefined };
 }
 
 const assetPath = ({ owner, repo, commit, file }: Asset) => `${owner}/${repo}/${commit}/${file}`;
@@ -220,6 +226,61 @@ function streamVerified(
   return new Response(stream.readable, { headers, encodeBody: "manual" });
 }
 
+function validator(format: RelayFormat, size: number) {
+  if (format === "data") {
+    const directory = new Directory(size);
+    return { consume: (bytes: Uint8Array) => directory.consume(bytes), get complete() { return directory.complete; } };
+  }
+  const scan = inspectEngine(format, size);
+  return { consume: scan.consume, get complete() { return !scan.finish().issue; } };
+}
+
+// Cache API publishes only on successful close. Withhold the final block until
+// both checks pass. A refused/evicted write falls back to digest-checked replay.
+// Only completion and hashes are shared, never a request-bound I/O object.
+async function stageVerified(asset: Asset, body: ReadableStream<Uint8Array>, cache: Cache, key: Request) {
+  const candidate = new FixedLengthStream(asset.bytes);
+  const writer = candidate.writable.getWriter();
+  void writer.closed.catch(() => {});
+  const storing = cache.put(key, cacheResponse(candidate.readable, ONE_YEAR, { "X-HR-Relay-Size": String(asset.bytes) }))
+    .catch(() => candidate.readable.cancel().catch(() => {}));
+  let last: Uint8Array | undefined;
+  let committed = false;
+  try {
+    const hashes = await checkAssetStream(body, asset.bytes, asset.hash, validator(asset.format!, asset.bytes), async block => {
+      if (last) await writer.write(last).catch(() => {});
+      last = block;
+    });
+    if (typeof hashes !== "string" && last) {
+      await writer.write(last).catch(() => {});
+      await writer.close().catch(() => {});
+      committed = true;
+    }
+    return hashes;
+  } finally {
+    if (!committed) await writer.abort(new Error("Asset staging failed")).catch(() => {});
+    await storing;
+    if (!committed) await cache.delete(key).catch(() => {});
+  }
+}
+type SourceFailure = { code: ErrorCode; retry?: number };
+async function upstreamFailure(response: Response, cache: Cache, negativeKey: Request): Promise<SourceFailure | undefined> {
+  if (response.status === 200 && !(Number(response.headers.get("Content-Length")) > MAX_BYTES)) return;
+  await discardBody(response);
+  if (response.status === 404) {
+    await negative(cache, negativeKey, "source_missing");
+    return { code: "source_missing" };
+  }
+  if (response.status === 429 || (response.status === 403 &&
+      (response.headers.has("Retry-After") || response.headers.get("X-RateLimit-Remaining") === "0"))) {
+    const retry = retrySeconds(response.headers);
+    await negative(cache, negativeKey, "source_rate_limited", retry);
+    return { code: "source_rate_limited", retry };
+  }
+  return { code: response.status === 200 ? "too_large" : "source_unavailable" };
+}
+const filling = new Map<string, Promise<ArrayBuffer[] | SourceFailure>>();
+
 export async function serveGameRelay(request: Request, env: Env, ctx: Pick<ExecutionContext, "waitUntil">): Promise<Response> {
   const started = performance.now();
   const url = new URL(request.url);
@@ -251,7 +312,7 @@ export async function serveGameRelay(request: Request, env: Env, ctx: Pick<Execu
     const source = `${GITHUB_RAW}/${assetPath(asset)}`;
     const dest = request.headers.get("Sec-Fetch-Dest");
     const relayCountries = (env.GAME_RELAY_COUNTRIES ?? "CN").split(",").map(item => item.trim().toUpperCase());
-    if (!asset.unity && !asset.retry && country && !relayCountries.includes(country) && (dest === "image" || dest === "audio")) {
+    if (!asset.format && !asset.retry && country && !relayCountries.includes(country) && (dest === "image" || dest === "audio")) {
       const headers = commonHeaders();
       headers.set("Location", source);
       headers.set("Cache-Control", "no-store");
@@ -260,7 +321,7 @@ export async function serveGameRelay(request: Request, env: Env, ctx: Pick<Execu
     }
 
     const path = `${assetPath(asset)}?h=${asset.hash}`;
-    const key = localKey(asset.unity ? "unity-v1" : "asset", path);
+    const key = localKey(asset.format === "data" ? "unity-v1" : asset.format ? "verified-v2" : "asset", path);
     const negativeKey = localKey("negative", `${path}&n=${asset.bytes}`);
     const prior = await cache.match(negativeKey);
     if (prior) {
@@ -269,71 +330,73 @@ export async function serveGameRelay(request: Request, env: Env, ctx: Pick<Execu
         ? Math.max(1, Math.ceil((result.until - Date.now()) / 1000)) : undefined);
     }
     const headers = assetHeaders(asset);
+    if (asset.format) headers.append("Cache-Control", "no-transform");
     const tags = request.headers.get("If-None-Match")?.match(/(?:W\/)?"[^"\r\n]*"|\*/g) ?? [];
-    const unchanged = tags.some(tag => tag === "*" || tag.replace(/^W\//, "") === headers.get("ETag"));
-    if (!asset.unity && unchanged) {
-      report("hit");
-      return new Response(null, { status: 304, headers });
-    }
-    const hit = await cache.match(key);
-    if (hit) {
-      if (hit.headers.get("X-HR-Relay-Size") === String(asset.bytes)) {
-        report("hit", asset.bytes);
-        if (asset.unity && unchanged) {
-          await discardBody(hit);
-          return new Response(null, { status: 304, headers });
-        }
-        const result = new Response(hit.body, { headers });
-        return asset.unity ? unityResponse(request, result, asset.bytes) : result;
+    const unchanged = tags.some(tag => tag === "*" || tag.replace(/^W\//, "") === headers.get("ETag")!.replace(/^W\//, ""));
+    const deliver = (full: Response, result: "hit" | "miss_ok") => {
+      report(result, unchanged ? 0 : asset.bytes);
+      if (unchanged) {
+        void discardBody(full);
+        return new Response(null, { status: 304, headers });
       }
-      await discardBody(hit);
-    }
+      const response = new Response(full.body, { headers });
+      return asset.format ? unityResponse(request, response, asset.bytes) : response;
+    };
+    if (!asset.format && unchanged) return deliver(new Response(null), "hit");
+    const read = async () => {
+      const hit = await cache.match(key);
+      if (hit && hit.headers.get("X-HR-Relay-Size") === String(asset.bytes)) return hit;
+      if (hit) await discardBody(hit);
+    };
+    const hit = await read();
+    if (hit) return deliver(hit, "hit");
     const fetchFull = () => fetch(source, {
       redirect: "manual", headers: { "Accept-Encoding": "identity" }, cf: { cacheTtl: 0 },
       signal: AbortSignal.timeout(30_000),
     });
-    const response = await fetchFull();
-    const tooLarge = Number(response.headers.get("Content-Length")) > MAX_BYTES;
-    if (response.status !== 200 || tooLarge) {
-      await discardBody(response);
-      if (response.status === 404) {
-        await negative(cache, negativeKey, "source_missing");
-        return fail("source_missing");
+    if (asset.format && asset.bytes > BUFFER_LIMIT) {
+      const id = negativeKey.url;
+      let pending = filling.get(id);
+      if (!pending) {
+        pending = (async (): Promise<SourceFailure | ArrayBuffer[]> => {
+          const upstream = await fetchFull();
+          const error = await upstreamFailure(upstream, cache, negativeKey);
+          if (error) return error;
+          if (!upstream.body) return { code: "source_unavailable" } as const;
+          const hashes = await stageVerified(asset, upstream.body, cache, key);
+          return typeof hashes === "string" ? { code: hashes } : hashes;
+        })().finally(() => filling.delete(id));
+        filling.set(id, pending);
       }
-      if (response.status === 429 || (response.status === 403 &&
-          (response.headers.has("Retry-After") || response.headers.get("X-RateLimit-Remaining") === "0"))) {
-        const retry = retrySeconds(response.headers);
-        await negative(cache, negativeKey, "source_rate_limited", retry);
-        return fail("source_rate_limited", retry);
+      const hashes = await pending;
+      if (!Array.isArray(hashes)) return fail(hashes.code, hashes.retry);
+      if (unchanged) return deliver(new Response(null), "miss_ok");
+      const stored = await read();
+      if (stored) return deliver(stored, "miss_ok");
+      const replay = await fetchFull();
+      if (replay.status !== 200 || !replay.body) {
+        await discardBody(replay);
+        return fail("source_unavailable");
       }
-      return fail(response.status === 200 ? "too_large" : "source_unavailable");
+      return deliver(new Response(verifiedReplay(replay.body, hashes)), "miss_ok");
     }
+    const response = await fetchFull();
+    const error = await upstreamFailure(response, cache, negativeKey);
+    if (error) return fail(error.code, error.retry);
     if (response.body && asset.bytes > BUFFER_LIMIT) {
-      if (asset.unity) {
-        const hashes = await checkUnityStream(response.body, asset.bytes, asset.hash);
-        if (typeof hashes === "string") return fail(hashes);
-        if (unchanged) return new Response(null, { status: 304, headers });
-        const replay = await fetchFull();
-        if (replay.status !== 200 || !replay.body) {
-          await discardBody(replay);
-          return fail("source_unavailable");
-        }
-        const verified = verifiedReplay(replay.body, hashes);
-        return unityResponse(request, streamVerified(asset, verified, cache, key, negativeKey, ctx, report), asset.bytes);
-      }
       return streamVerified(asset, response.body, cache, key, negativeKey, ctx, report);
     }
     const data = response.body ? await buffered(response.body.getReader(), asset.bytes) : (asset.bytes === 0 ? new Uint8Array() : null);
     if (!data || hex(await crypto.subtle.digest("SHA-256", data)) !== asset.hash) {
-      if (!asset.unity) await negative(cache, negativeKey, "hash_mismatch");
+      if (!asset.format) await negative(cache, negativeKey, "hash_mismatch");
       return fail("hash_mismatch");
     }
-    if (asset.unity && !validUnityData(data)) return fail("type_not_allowed");
+    if (asset.format) {
+      const check = validator(asset.format, asset.bytes);
+      if (!(await check.consume(data)) || !check.complete) return fail("type_not_allowed");
+    }
     ctx.waitUntil(cachePut(cache, key, cacheResponse(data, ONE_YEAR, { "X-HR-Relay-Size": String(asset.bytes) })));
-    report("miss_ok", asset.bytes);
-    if (asset.unity && unchanged) return new Response(null, { status: 304, headers });
-    const result = new Response(data, { headers });
-    return asset.unity ? unityResponse(request, result, asset.bytes) : result;
+    return deliver(new Response(data), "miss_ok");
   } catch {
     return fail("source_unavailable");
   }

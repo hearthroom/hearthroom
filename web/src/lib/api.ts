@@ -14,6 +14,7 @@ import { i18n } from "./i18n";
 import { ratingLocale } from "./rating";
 import { dateTime } from "./format";
 import { canonicalType } from "./media-type";
+import { TEXTURE_SIDE, TEXTURES } from "../../../src/engine-asset";
 import { stateLimitParams, type StatePayload } from "./card-state";
 import type { LibraryDeleteOptions, LibraryDeleteReport } from "./library-delete";
 import { rememberCard, rememberCards } from "./card-memory";
@@ -115,7 +116,7 @@ const CODE_KEY: Record<string, string> = {
 };
 
 /** 上游驗證失敗附的明細（作者資產、試玩卡）：哪一條、多大、上限多少。 */
-export interface LimitDetail { reviewLength?:ReviewLength; reason?: string; field?: string; index?: number; name?: string; max?: number; actual?: number; unit?: string }
+export interface LimitDetail { textureName?: string; textureIndex?: number; extension?: string; estimated?: number; limit?: number; reviewLength?:ReviewLength; reason?: string; field?: string; index?: number; name?: string; max?: number; actual?: number; unit?: string }
 
 /**
  * 有明細就照明細講：整份多大、上限多少；或第幾條叫什麼、多大。沒有對應文案的 reason
@@ -243,12 +244,43 @@ const looksLikeCode = (raw: string): boolean => /^[a-z][a-z0-9_]*$/.test(raw);
  */
 const looksInternal = (raw: string): boolean => /^[a-z]+( [a-z]+)+$/.test(raw);
 
+const engineErrors: Record<string,string> = {
+  engine_write_disabled: "res.error.engineDisabled",
+  engine_format_invalid: "res.error.engineInvalid",
+  engine_extension_required: "res.error.engineExtension",
+  engine_texture_limit: "res.error.engineTexture",
+  engine_geometry_limit: "res.error.engineGeometry",
+  engine_rights_denied: "res.error.engineRights",
+};
+export const engineRejection = (reason?: string) => !!reason && Object.hasOwn(engineErrors, reason);
 export const UNITY_DATA_DISABLED = "unity_data_disabled";
 export const UNITY_DATA_INVALID = "unity_data_invalid";
 export const MP3_CONTENT_MISMATCH = "mp3_content_mismatch";
 
 export function describeApiError(status: number, raw: string, detail?: LimitDetail): string {
   // .mov：資源庫不收 QuickTime，請作者匯出成 MP4。上傳前的檢查也講同一句。
+  if (raw === "invalid_param" && detail?.reason && engineRejection(detail.reason)) {
+    const { reason, extension, estimated, limit } = detail;
+    const amount = (value: number) => limit === TEXTURE_SIDE ? value + "\u00a0px" : Math.ceil(value / 1048576 * 100) / 100 + "\u00a0MiB";
+    if (reason === "engine_extension_required" && !extension ||
+        (reason === "engine_texture_limit" || reason === "engine_geometry_limit") && (!estimated || !limit))
+      return i18n.global.t("res.error.engineInvalid");
+    if (reason === "engine_texture_limit" && estimated && limit) {
+      const values = { estimated: amount(estimated), limit: amount(limit) };
+      if (limit === TEXTURES) return i18n.global.t("res.error.engineTextureTotal", values);
+      if (limit === TEXTURE_SIDE) {
+        const { textureName, textureIndex } = detail;
+        if (typeof textureName === "string" && textureName.trim())
+          return i18n.global.t("res.error.engineTextureSideNamed", { ...values, name: textureName.trim() });
+        if (textureIndex !== undefined && Number.isSafeInteger(textureIndex) && textureIndex >= 0)
+          return i18n.global.t("res.error.engineTextureSideIndexed", { ...values, index: textureIndex + 1 });
+        return i18n.global.t("res.error.engineTextureSide", values);
+      }
+    }
+    return i18n.global.t(engineErrors[reason], {
+      extension: extension ?? "", estimated: amount(estimated ?? 0), limit: amount(limit ?? 0),
+    });
+  }
   if (detail?.reason === "quicktime") return i18n.global.t("res.error.mov");
   if (raw === "invalid_param" && detail?.reason === UNITY_DATA_DISABLED) return i18n.global.t("res.error.unityDisabled");
   if (raw === "invalid_param" && detail?.reason === UNITY_DATA_INVALID) return i18n.global.t("res.error.unityInvalid");

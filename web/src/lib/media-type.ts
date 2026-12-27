@@ -6,10 +6,25 @@
  * 瀏覽器給的 file.type 常是空的（.mjs、.wasm）或別名，所以副檔名認得就以副檔名為準。
  */
 
+import { engineTypes, type Engine } from "../../../src/engine-asset";
+
+const engineKeys = Object.keys(engineTypes) as Engine[];
+export function engineOf(type: string) {
+  return engineKeys.find(key => engineTypes[key] === type);
+}
+
+export function writableFormats(formats: string[], writes?: Partial<Record<Engine,boolean>>) {
+  return formats.filter(type => {
+    const key = engineOf(type);
+    return !key || writes?.[key] === true;
+  });
+}
+
 export const UNITY_DATA = "application/x-unity-web-data";
 
 /** 副檔名 → 標準型別。.mov 也列著：用來在上傳前認出它、請作者改傳 MP4，不在挑選器上提供。 */
 const EXTENSION_TYPES: Record<string, string> = {
+  ...Object.fromEntries(engineKeys.map(key => ["." + key, engineTypes[key]])),
   ".png": "image/png",
   ".jpg": "image/jpeg",
   ".jpeg": "image/jpeg",
@@ -64,6 +79,7 @@ const LABELS: Record<string, string> = {
   "application/wasm": "WASM",
   "application/json": "JSON",
   "application/x-godot-pck": "PCK",
+  ...Object.fromEntries(engineKeys.map(key => [engineTypes[key], key.toUpperCase()])),
   [UNITY_DATA]: "DATA",
 };
 
@@ -82,7 +98,7 @@ export function canonicalType(file: { name: string; type: string }): string {
 /** 資源庫的分類，跟伺服器一致：JS、WASM 是 code，JSON 是 data，其餘看型別前綴。認不出來回空字串。 */
 export function kindOf(type: string): string {
   if (type === "text/javascript" || type === "application/wasm") return "code";
-  if (type === UNITY_DATA || type === "application/json" || type === "application/x-godot-pck") return "data";
+  if (engineOf(type) || type === UNITY_DATA || type === "application/json" || type === "application/x-godot-pck") return "data";
   const prefix = type.split("/")[0]!;
   return ["image", "video", "audio", "font"].includes(prefix) ? prefix : "";
 }

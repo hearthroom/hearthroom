@@ -28,6 +28,7 @@ export interface Folder {
 export interface Capabilities {
   kinds: string[];
   formats: string[];
+  engineAssetWrites?: Partial<Record<import("../../../src/engine-asset").Engine, boolean>>;
   maxFileBytes: number | null;
   search: boolean;
   sorts: string[];
@@ -157,6 +158,7 @@ export function resourceClient(provider: ProviderId, credentials: string | ((rej
               ? ["image", "video", "audio", "font", "code", "data"]
               : ["image", "video", "audio", "font"]),
           formats: c?.formats ?? [],
+          engineAssetWrites: c?.engineAssetWrites,
           maxFileBytes: numeric(c?.maxFileBytes),
           search: c?.search === true,
           sorts: c?.sorts ?? [],

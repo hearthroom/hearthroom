@@ -15,6 +15,11 @@ const mocks = vi.hoisted(() => ({
   uploadToken: vi.fn(),
   credentials: vi.fn(),
 }));
+// The picker also probes image generation on mount. Keep that unrelated request local.
+vi.mock("../src/lib/media-generation", async importOriginal => ({
+  ...await importOriginal<typeof import("../src/lib/media-generation")>(),
+  generationClient: () => ({ models: async () => [] }),
+}));
 vi.mock("../src/lib/managed-auth", () => ({ dropManagedToken: mocks.drop }));
 vi.mock("../src/lib/connections", () => ({
   accountToken: mocks.token,
@@ -385,4 +390,95 @@ it("takes code, data and SVG files and turns a QuickTime video away before uploa
   await flush();
   expect(mocks.upload.mock.calls.map((c) => c[0].name)).not.toContain("build.data.br");
   expect(root.textContent).toContain("Compression Format");
+});
+
+it.each([undefined, false, "true", true])("checks the actual write flag on both picker and drop (%s)", async flag => {
+  mocks.list.mockResolvedValue({ ...page(), capabilities: { ...page().capabilities, formats: ["image/png","image/vnd.radiance"], engineAssetWrites: flag === undefined ? undefined : { hdr: flag } } });
+  await mount();
+  const input = root.querySelector<HTMLInputElement>("input[type=file]")!;
+  expect(input.accept.includes(".hdr")).toBe(flag === true);
+  const files = [new File(["#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\nABCD"], "sun.HDR")];
+  for (const drop of [true,false]) {
+    if (drop) root.querySelector(".resources")!.dispatchEvent(Object.assign(new Event("drop"), { dataTransfer: { files } }));
+    else {
+      Object.defineProperty(input, "files", { value: files });
+      input.dispatchEvent(new Event("change"));
+    }
+    await flush();
+    if (flag === true) {
+      expect(confirmState.current?.message).toContain(i18n.global.t("res.engine.rights"));
+      settleConfirm(true);
+      await flush();
+    } else {
+      expect(root.querySelector(".upload-list")?.textContent).toContain(i18n.global.t("res.error.engineDisabled"));
+      expect(root.querySelector(".upload-list button.btn--primary")).toBeNull();
+    }
+  }
+  expect(mocks.upload).toHaveBeenCalledTimes(flag === true ? 2 : 0);
+});
+
+it.each([true, false, undefined])("presents native VRM terms on GLB without loading the license (%s)", async allowed => {
+  mocks.list.mockResolvedValue({ ...page(), capabilities: { ...page().capabilities, overwrite:true, formats: ["model/gltf-binary"], engineAssetWrites: {glb:true} } });
+  await mount();
+  const meta = {authors:["Example"], licenseUrl:"https://license.test/", contactInformation:"private", avatarPermission:"everyone", commercialUsage:"personalNonProfit", modification:"allowModificationRedistribution", allowRedistribution:allowed};
+  const legacy = {author:"Everyone", texture:-1, allowedUserName:"OnlyAuthor", commercialUssageName:"Allow", licenseName:"CC_BY"};
+  const json = new TextEncoder().encode(JSON.stringify({asset:{version:"2.0"},extensions:{
+    VRM:{specVersion:"0.0",meta:legacy}, VRMC_vrm:{specVersion:"1.0",meta},
+  }}));
+  const bytes = new Uint8Array(20 + Math.ceil(json.length/4)*4).fill(32);
+  const view = new DataView(bytes.buffer);
+  [0x46546c67,2,bytes.length,bytes.length-20,0x4e4f534a].forEach((n,i)=>view.setUint32(i*4,n,true));
+  bytes.set(json,20);
+  const files = [new File([bytes],"avatar.glb")];
+  root.querySelector(".resources")!.dispatchEvent(Object.assign(new Event("drop"), { dataTransfer: { files } }));
+  await flush();
+  const text = allowed === false ? root.querySelector(".upload-list")?.textContent : confirmState.current?.message;
+  expect(text).toContain("Example");
+  expect(text).toContain("https://license.test/");
+  expect(text).not.toContain("private");
+  expect(text).not.toContain("personalNonProfit");
+  expect(text).not.toContain("OnlyAuthor");
+  expect(text).not.toContain("-1");
+  expect(text).toContain("CC_BY");
+  expect(text).toContain(i18n.global.t("res.engine.author") + " · Everyone");
+  expect(text).toContain(i18n.global.t("res.engine.user.onlyAuthor"));
+  expect(text).toContain(i18n.global.t("res.engine.commercialUssageName") + " · " + i18n.global.t("res.engine.allowed"));
+  expect(text).toContain(i18n.global.t("res.engine.user.everyone"));
+  expect(text).toContain(i18n.global.t("res.engine.commercial.nonProfit"));
+  expect(text).toContain(i18n.global.t("res.engine.mod.redistribute"));
+  if (allowed === false) expect(text).toContain(i18n.global.t("res.error.engineRights"));
+  else {
+    if(allowed === undefined) expect(text).toContain(i18n.global.t("res.engine.missing"));
+    settleConfirm(allowed === true);
+    await flush();
+  }
+  expect(mocks.upload).toHaveBeenCalledTimes(allowed === true ? 1 : 0);
+});
+
+it.each(["avatar.vrm", "avatar.glb"])("blocks VRM 0.x Redistribution_Prohibited on %s and shows the localized license term", async filename => {
+  mocks.list.mockResolvedValue({
+    ...page(),
+    capabilities: {
+      ...page().capabilities,
+      overwrite: true,
+      formats: ["model/gltf-binary", "application/x-vrm"],
+      engineAssetWrites: { glb: true, vrm: true },
+    },
+  });
+  await mount();
+  const json = new TextEncoder().encode(JSON.stringify({
+    asset: { version: "2.0" },
+    extensions: { VRM: { specVersion: "0.0", meta: { author: "Creator", licenseName: "Redistribution_Prohibited" } } },
+  }));
+  const bytes = new Uint8Array(20 + Math.ceil(json.length / 4) * 4).fill(32);
+  const view = new DataView(bytes.buffer);
+  [0x46546c67, 2, bytes.length, bytes.length - 20, 0x4e4f534a].forEach((n, i) => view.setUint32(i * 4, n, true));
+  bytes.set(json, 20);
+  const files = [new File([bytes], filename)];
+  root.querySelector(".resources")!.dispatchEvent(Object.assign(new Event("drop"), { dataTransfer: { files } }));
+  await flush();
+  const text = root.querySelector(".upload-list")?.textContent ?? "";
+  expect(text).toContain(i18n.global.t("res.error.engineRights"));
+  expect(text).toContain(i18n.global.t("res.engine.license.noRedistribute"));
+  expect(mocks.upload).not.toHaveBeenCalled();
 });

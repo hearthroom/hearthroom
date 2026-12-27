@@ -1,7 +1,7 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HttpError } from "../src/types";
-import { cardRewardFeatures, estimateTokens, publicHash, readForReview, readSealedForReview, REWARD_DISPLAY_RULE, REWARD_WORLDBOOK } from "../src/review-snapshot";
+import { cardRewardFeatures, estimateTokens, publicHash, readForReview, readSealedBundleForReview, readSealedForReview, REWARD_DISPLAY_RULE, REWARD_WORLDBOOK } from "../src/review-snapshot";
 import { role } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -116,6 +116,50 @@ describe("送審時讀整份設定", () => {
       status: "passed",
       version: 2,
     });
+  });
+
+  it.each(["classic", "sandbox"])("引擎素材引用隨 %s 卡片封存，審核只讀設定，不下載或改寫素材", async (pageMode) => {
+    const files = ["scene.glb", "avatar.vrm", "texture.ktx2", "sky.hdr"];
+    const library = files.map(name => `https://media.example/u/fixture/${name}`);
+    const relay = files.map(name =>
+      `https://sandbox.example/gh/owner/game/${"a".repeat(40)}/${name}?h=${"b".repeat(64)}&n=1024&s=fixture`);
+    const asset = {
+      pageMode, openingPage: `<script>const assets = ${JSON.stringify(library)}</script>`,
+      rules: [{ find: "scene", replace: JSON.stringify(relay) }],
+    };
+    const bindings = { bindings: [] };
+    const seen = provider({
+      "/open/v1/role/detail": own,
+      "/open/v1/worldbook/bindings": bindings,
+      "/open/v1/role/author-asset": asset,
+      "/open/v1/hosting/revisions/rev/review": { responses: {
+        "/role/detail?roleId=rev": own,
+        "/worldbook/bindings?roleId=rev": bindings,
+        "/role/author-asset?roleId=rev": asset,
+      } },
+    });
+    const draft = await readForReview(env, "author", "draft", "arkolink");
+    const service = { ...env, HOSTING_SERVICE_KEY: "fixture" };
+    const { settings } = await readSealedBundleForReview(service, "rev", "arkolink");
+    const detail = await readSealedForReview(service, "rev", "arkolink");
+    expect(detail.authorAsset).toMatchObject(asset);
+    expect(settings.authorAsset).toEqual(detail.authorAsset);
+    expect(settings.hashes).toEqual(draft.hashes);
+    expect(detail.hashes).toEqual(draft.hashes);
+    expect(seen.map(r => r.path)).toEqual([
+      "/open/v1/role/detail", "/open/v1/worldbook/bindings", "/open/v1/role/author-asset",
+      "/open/v1/hosting/revisions/rev/review", "/open/v1/hosting/revisions/rev/review",
+    ]);
+    for (const url of [...library, ...relay]) {
+      const changed = structuredClone(asset);
+      const updated = url.replace("/fixture/", "/fixture/v2/").replace("a".repeat(40), "c".repeat(40));
+      changed.openingPage = changed.openingPage.replace(url, updated);
+      changed.rules[0]!.replace = changed.rules[0]!.replace.replace(url, updated);
+      provider({ "/open/v1/role/detail": own, "/open/v1/worldbook/bindings": bindings, "/open/v1/role/author-asset": changed });
+      const next = await readForReview(env, "author", "draft", "arkolink");
+      expect(next.hashes.authorAsset).not.toBe(detail.hashes.authorAsset);
+      expect(next.hashes.content).not.toBe(detail.hashes.content);
+    }
   });
 
   it("分段讀取與作者端產生相同的內容指紋及審核投影", async () => {

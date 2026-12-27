@@ -78,3 +78,11 @@ it("recognizes Unity data but only advertises it when offered", () => {
   expect(acceptFor([mime], "data").split(",")).toContain(".data");
   expect(acceptFor(["application/json"], "data")).not.toContain(".data");
 });
+
+it.each([["glb","model/gltf-binary"], ["vrm","application/x-vrm"], ["hdr","image/vnd.radiance"], ["ktx2","image/ktx2"]])("recognizes %s as data only", (ext, mime) => {
+  expect(canonicalType(f("model." + ext.toUpperCase(), "application/octet-stream"))).toBe(mime);
+  expect(kindOf(mime)).toBe("data");
+  expect(formatLabel(mime)).toBe(ext.toUpperCase());
+  expect(acceptFor([mime], "image")).toBe("");
+  expect(acceptFor([mime], "data")).toContain("." + ext);
+});

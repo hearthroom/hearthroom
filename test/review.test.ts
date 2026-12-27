@@ -6,6 +6,7 @@ import { ratingBody,
   bearer, identities, makeReviewer, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite, sealedReads, settingsReads,
 } from "./helpers";
 import { purgeRetainedSnapshots, CLAIM_TTL_MS } from "../src/review";
+import { loadSnapshot } from "../src/review-snapshot";
 
 // 審核開著時，提交＝本站用作者的 token 讀一次整份設定存成快照＋排隊；審核人領、蓋章、上榜；
 // 修改草稿後須明確送審新版本；公開版保留到新版本核准。
@@ -53,13 +54,60 @@ const cardStatus = async (roleId: string) =>
   (await env.DB.prepare("SELECT status, reviewed_hash FROM cards WHERE source_role_id = ?").bind(roleId).first<{ status: string; reviewed_hash: string }>())!;
 
 describe("審核副本不在本站", () => {
+  it("引擎引用跟著送審版，退件後重送另封一版，撤回後不能再核准", async () => {
+    const firstPage = '<script>const model = "https://media.example/u/fixture/avatar.vrm"</script>';
+    const revisedPage = firstPage.replace("avatar.vrm", "revised.vrm");
+    let openingPage = firstPage;
+    reviewUpstream(() => ({ authorAsset: { pageMode: "sandbox", openingPage, rules: [] } }));
+    await makeReviewer(REVIEWER_A);
+    const read = (id: string, token = "rev-a") =>
+      SELF.fetch(`https://c.test/v1/review/${id}/detail`, { headers: bearer(token) });
+    const send = async (expectedStatus: 201 | 200) => {
+      const response = await submit("role-1");
+      expect(response.status).toBe(expectedStatus);
+      const { versionId } = await response.json() as { versionId: string };
+      const { items } = (await queue("rev-a")).body;
+      expect(items).toHaveLength(1);
+      const id: string = items[0].id;
+      expect((await act(id, "claim", "rev-a")).status).toBe(200);
+      return { id, revision: "frozen-" + versionId };
+    };
+
+    const first = await send(201);
+    openingPage = revisedPage;
+    const snapshot = await loadSnapshot(env.DB, first.id);
+    expect(snapshot).toMatchObject({ slim: true });
+    expect(snapshot).not.toHaveProperty("authorAsset");
+    expect((await read(first.id, "stranger")).status).toBe(403);
+    expect(await (await read(first.id)).json()).toMatchObject({
+      card: { roleId: first.revision }, detail: { authorAsset: { openingPage: firstPage } },
+    });
+    expect((await act(first.id, "stamp", "rev-a", { verdict: "reject", note: "請修正引用" })).status).toBe(200);
+    expect(await board()).toEqual([]);
+
+    const second = await send(200);
+    expect(second.revision).not.toBe(first.revision);
+    const detail = await (await read(second.id)).json() as { card: { id: string } };
+    expect(detail).toMatchObject({
+      submission: { attempt: 2, previous: { status: "rejected", note: "請修正引用" } },
+      card: { roleId: second.revision }, detail: { authorAsset: { openingPage: revisedPage } },
+    });
+    const withdrawal = await SELF.fetch(`https://c.test/v1/me/cards/${detail.card.id}/submissions/withdraw`, {
+      method: "POST", headers: { ...bearer("author-token"), "Content-Type": "application/json" }, body: "{}",
+    });
+    expect(withdrawal.status).toBe(200);
+    expect(await loadSnapshot(env.DB, second.id)).toBeNull();
+    expect((await queue("rev-a")).body.items).toEqual([]);
+    expect((await act(second.id, "stamp", "rev-a", { verdict: "approve" })).status).toBe(409);
+    expect(await board()).toEqual([]);
+  });
+
   // 本站（Cloudflare D1）單列只有 2 MB；大型世界卡的完整設定存不下。完整內容留在 Harbor 的封存版，
   // 審核時直接讀；本站只存查重要用的原文（角色描述、名字）與統計數字。
   it("本站只存查重原文，審核頁的完整內容向 Harbor 封存版讀", async () => {
     reviewUpstream((roleId) => ({ roleId, document: { roleName: "夜行偵探", userName: "助手", roleDetailDesc: "角色描述原文", customInstructions: "自訂指示" }, worldbooks: [{ name: "世界書", entries: [{ content: "世界書條目".repeat(800), isConstant:true }] }] }));
     const receipt = await (await submit("role-1")).json() as any;
     const stored = (await env.DB.prepare("SELECT detail FROM review_snapshots").first<{ detail: string }>())!.detail;
-    const { loadSnapshot } = await import("../src/review-snapshot");
     const slim = await loadSnapshot(env.DB, (await env.DB.prepare("SELECT submission_id FROM review_snapshots").first<{ submission_id: string }>())!.submission_id) as any;
     expect(slim.document).toEqual({ roleName: "夜行偵探", userName: "助手", roleDetailDesc: "角色描述原文" });
     expect(slim.worldbooks).toBeUndefined();

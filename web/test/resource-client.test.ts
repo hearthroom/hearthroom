@@ -348,3 +348,34 @@ describe("code, data and SVG uploads", () => {
     expect(err.message).toContain("MP4");
   });
 });
+
+it("keeps per-format write switches separate from recognized types", async () => {
+  const engineAssetWrites = { glb: false, ktx2: true };
+  vi.stubGlobal("fetch", async () => response({ capabilities: { engineAssetWrites } }));
+  const list = await resourceClient("arkolink", "fixture").list({ scope: "all", kind: "all", page: 1, pageSize: 1 });
+  expect(list.capabilities.engineAssetWrites).toEqual(engineAssetWrites);
+});
+
+it("keeps texture estimates and their units together on small screens", async () => {
+  const {describeApiError} = await import("../src/lib/api");
+  const reason="engine_texture_limit";
+  expect(describeApiError(400,"invalid_param",{reason,estimated:20000,limit:16384})).toContain("16384\u00a0px");
+  expect(describeApiError(400,"invalid_param",{reason,estimated:536870913,limit:536870912})).toContain("512\u00a0MiB");
+});
+
+it("gives different advice for a single texture dimension and combined size",async()=>{
+  const {describeApiError}=await import("../src/lib/api");
+  const reason="engine_texture_limit";
+  const single=describeApiError(400,"invalid_param",{reason,estimated:20000,limit:16384,textureIndex:1,textureName:"Fur"});
+  expect(single).toContain("Fur");
+  expect(single).not.toContain("減少");
+  const values = { estimated:"20000\u00a0px", limit:"16384\u00a0px" };
+  const edge = { reason, estimated:20000, limit:16384 };
+  expect(describeApiError(400, "invalid_param", edge)).toBe(i18n.global.t("res.error.engineTextureSide", values));
+  expect(describeApiError(400, "invalid_param", {...edge,textureIndex:0})).toBe(
+    i18n.global.t("res.error.engineTextureSideIndexed", {...values,index:1})
+  );
+  const total=describeApiError(400,"invalid_param",{reason,estimated:536870913,limit:536870912});
+  expect(total).toContain("減少");
+  expect(total).not.toContain("尺寸或");
+});
