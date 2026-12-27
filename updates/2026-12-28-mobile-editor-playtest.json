@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "title": {
+    "zh-Hant": "手機編輯卡片時，試玩會在你打開「對話測試」後才載入。",
+    "zh-Hans": "在手机上编辑卡片时，打开「对话测试」才会加载试玩。",
+    "en": "On your phone, the card editor now loads the playtest only when you open “Try it out”.",
+    "ja": "スマホでカードを編集中は、「会話テスト」を開いたときだけ試遊が読み込まれます。",
+    "ko": "휴대폰에서 카드를 편집할 때는 ‘대화 테스트’를 열어야 테스트 화면이 로드돼요."
+  }
+}
