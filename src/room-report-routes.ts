@@ -2,6 +2,7 @@ import { Hono, type Context } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import { featureOn } from "./feature-gates";
 import { requireMember } from "./members";
+import { deliverNewRoomReportAlerts } from "./room-report-alerts";
 import {
   listRecentReportableRooms,
   myRoomReports,
@@ -59,7 +60,22 @@ export function createRoomReportRoutes(getRoomBridge?: (env: Env) => RoomReportB
         roomBridge: bridgeOf(c),
         now: Date.now(),
       });
-      return c.json(result, result.replay || result.deduplicated ? 200 : 201);
+      const { groupCreated, ...publicResult } = result;
+      if (groupCreated && c.env.CARD_REPORT_DISCORD_WEBHOOK) {
+        const injectedSend = (c.env as Env & { roomReportAlertSend?: unknown }).roomReportAlertSend;
+        const send = typeof injectedSend === "function"
+          ? (injectedSend as (url: string, init: RequestInit) => Promise<Response>)
+          : fetch;
+        const notify = deliverNewRoomReportAlerts(
+          c.env.DB,
+          c.env.CARD_REPORT_DISCORD_WEBHOOK,
+          Date.now(),
+          send,
+          c.env.COMMUNITY_SITE_URL,
+        ).catch(() => console.warn("New room report alert delivery unavailable"));
+        try { c.executionCtx.waitUntil(notify); } catch { void notify; }
+      }
+      return c.json(publicResult, publicResult.replay || publicResult.deduplicated ? 200 : 201);
     } catch (err) {
       if (err instanceof HttpError && err.message === "room_report_snippet_limit") {
         const extra = (err.extra ?? {}) as { oldest?: { id: string; reason: string; createdAt: number } };

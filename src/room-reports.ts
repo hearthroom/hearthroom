@@ -112,6 +112,8 @@ export interface SubmitRoomReportResult {
   status: "received";
   stored: true;
   appended: boolean;
+  /** True only when this submission created a brand-new open report group (never on replay, dedup, append, or co-report). */
+  groupCreated?: boolean;
   replaced?: boolean;
   replay?: boolean;
   deduplicated?: boolean;
@@ -1350,6 +1352,13 @@ export async function submitRoomReport(
           reportId,
         ),
         db.prepare(`
+          INSERT OR IGNORE INTO room_report_alerts (group_id, created_at)
+          SELECT g.id, g.created_at
+          FROM room_report_groups g
+          WHERE g.room_code = ?1 AND g.target_member_id = ?2 AND g.closed_at IS NULL
+            AND ${REPORT_COMMITTED}
+        `).bind(roomCode, evidence.targetAccountKey, reportId),
+        db.prepare(`
           INSERT INTO game_action_limits(operation, subject, bucket, count)
           SELECT 'room_report_10m', ?1, ?2, 1 WHERE ${REPORT_COMMITTED}
           ON CONFLICT(operation, subject) DO UPDATE SET
@@ -1425,6 +1434,7 @@ export async function submitRoomReport(
         status: "received",
         stored: true,
         appended: false,
+        groupCreated: Boolean(submitRes[0]?.meta.changes),
       };
     }
 

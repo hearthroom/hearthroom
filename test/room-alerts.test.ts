@@ -9,7 +9,10 @@ import {
   validateRoomTelemetryBatch,
   type RoomAlertSignal,
 } from "../src/room-alerts";
-import { deliverRoomReportDeadlineAlerts } from "../src/room-report-alerts";
+import {
+  deliverNewRoomReportAlerts,
+  deliverRoomReportDeadlineAlerts,
+} from "../src/room-report-alerts";
 import { submitRoomReport, type RoomReportBridge } from "../src/room-reports";
 import { upstream } from "../src/upstream";
 import {
@@ -415,5 +418,362 @@ describe("Room anomaly alerts (Option B telemetry + deliberate-break proofs)", (
     expect(sentPayloads[3].content).toContain(secondCase.groupId);
     expect(sentPayloads[3].content).not.toContain("ANOTHER SECRET");
     expect(sentPayloads[3].content).not.toContain("SECONDROOM");
+  });
+
+  it("immediate new room-report alert: notifies once with sanitized fields, survives webhook failure with retry, coalesces bursts, and supports test-account readback", async () => {
+    const reporterA = await makeMember(71003);
+    const reporterB = await makeMember(71002);
+    const targetId = await makeMember(71004);
+    await env.DB.prepare("UPDATE members SET handle = ? WHERE id = ?").bind("secret_target_handle", targetId).run();
+
+    const bridgeFor = (targetAccountKey: string, text: string, cardId = 100999, cardName = "SecretCardTitle"): RoomReportBridge => ({
+      async extractEvidence({ roomCode }) {
+        return {
+          ok: true,
+          evidence: {
+            roomCode,
+            targetAccountKey,
+            cardId,
+            cardName,
+            cardVersion: "v1.0.0",
+            restricted: false,
+            roomEndedAt: null,
+            retentionMs: 24 * 3_600_000,
+            messages: [
+              { seq: 1, at: BASE_NOW, speakerRole: "target", asLead: false, text },
+              { seq: 2, at: BASE_NOW + 1_000, speakerRole: "target", asLead: false, text: `${text} #2` },
+            ],
+          },
+        };
+      },
+    });
+
+    const sentPayloads: Array<{ url: string; content: string }> = [];
+    let failNextWebhook = false;
+    const mockSend = async (url: string, init: RequestInit) => {
+      if (failNextWebhook) {
+        return new Response("upstream error", { status: 500 });
+      }
+      const body = JSON.parse(String(init.body)) as { content: string; allowed_mentions: { parse: string[] } };
+      expect(body.allowed_mentions).toEqual({ parse: [] });
+      expect(init.redirect).toBe("error");
+      sentPayloads.push({ url, content: body.content });
+      return new Response(null, { status: 204 });
+    };
+
+    // 0. 既有的歷史未結案檢舉（遷移 0253 上線前已存在，room_report_alerts 無對應列）不會被當成新件洗頻
+    const oldCase = await submitRoomReport(env.DB, {
+      reporterId: reporterA,
+      roomCode: "OLDROOM001",
+      targetMemberId: "m_old",
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: bridgeFor(targetId, "OLD CHAT"),
+      now: BASE_NOW - 3_600_000,
+    });
+    await env.DB.prepare("DELETE FROM room_report_alerts WHERE group_id = ?").bind(oldCase.groupId).run();
+    const initCron = await deliverNewRoomReportAlerts(env.DB, WEBHOOK, BASE_NOW, mockSend);
+    expect(initCron.sentCount).toBe(0);
+    expect(initCron.sentGroupIds).toEqual([]);
+    expect(sentPayloads).toHaveLength(0);
+
+    // 1. 新房間檢舉透過真實 HTTP 路由送出 -> 立即發一則脫敏通知（含編號、類別、時間與審核連結；零對話/玩家/卡號/房號）
+    const waitTasks: Promise<unknown>[] = [];
+    const op1 = crypto.randomUUID();
+    const res1 = await worker.fetch(
+      new Request("https://c.test/v1/rooms/LIVEALERT1/reports", {
+        method: "POST",
+        headers: { ...bearer("playerA"), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetMemberId: "m_t1",
+          reason: "abuse",
+          note: "DO NOT LEAK NOTE",
+          operationId: op1,
+        }),
+      }),
+      {
+        ...env,
+        CARD_REPORT_DISCORD_WEBHOOK: WEBHOOK,
+        COMMUNITY_SITE_URL: "https://sukisuki.ai",
+        roomReportBridge: bridgeFor(targetId, "SECRET INSULT CONTENT", 884422, "HiddenCardName"),
+        roomReportAlertSend: mockSend,
+      } as never,
+      { waitUntil(p: Promise<unknown>) { waitTasks.push(p); }, passThroughOnException() {} } as never,
+    );
+    expect(res1.status).toBe(201);
+    const body1 = (await res1.json()) as { id: string; groupId: string; shortCode: string };
+    expect(body1.shortCode).toMatch(/^RR-/);
+    // groupCreated 僅供伺服器內部觸發通知，絕不外洩到玩家回應（防止探測別人是否已檢舉過同一目標）
+    expect("groupCreated" in body1).toBe(false);
+    await Promise.all(waitTasks.splice(0));
+    expect(sentPayloads).toHaveLength(1);
+    const firstMsg = sentPayloads[0].content;
+    expect(firstMsg).toContain(body1.shortCode);
+    expect(firstMsg).toContain("辱罵或騷擾");
+    expect(firstMsg).toContain("UTC+8");
+    expect(firstMsg).toContain(`https://sukisuki.ai/review/rooms?case=${body1.groupId}`);
+    // 嚴格檢查：不帶房間內容、note、玩家、卡號、卡名、房間代碼
+    expect(firstMsg).not.toContain("SECRET INSULT CONTENT");
+    expect(firstMsg).not.toContain("DO NOT LEAK NOTE");
+    expect(firstMsg).not.toContain("secret_target_handle");
+    expect(firstMsg).not.toContain("884422");
+    expect(firstMsg).not.toContain("HiddenCardName");
+    expect(firstMsg).not.toContain("LIVEALERT1");
+    expect(firstMsg).not.toContain(reporterA);
+    expect(firstMsg).not.toContain(targetId);
+
+    // 2. 重送（同 operationId）、同組補充證據、或另一位檢舉人檢舉同一件 -> 不重複通知
+    const replayRes = await worker.fetch(
+      new Request("https://c.test/v1/rooms/LIVEALERT1/reports", {
+        method: "POST",
+        headers: { ...bearer("playerA"), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetMemberId: "m_t1",
+          reason: "abuse",
+          note: "DO NOT LEAK NOTE",
+          operationId: op1,
+        }),
+      }),
+      {
+        ...env,
+        CARD_REPORT_DISCORD_WEBHOOK: WEBHOOK,
+        COMMUNITY_SITE_URL: "https://sukisuki.ai",
+        roomReportBridge: bridgeFor(targetId, "SECRET INSULT CONTENT", 884422, "HiddenCardName"),
+        roomReportAlertSend: mockSend,
+      } as never,
+      { waitUntil(p: Promise<unknown>) { waitTasks.push(p); }, passThroughOnException() {} } as never,
+    );
+    expect(replayRes.status).toBe(200);
+    await Promise.all(waitTasks.splice(0));
+
+    // 同檢舉人追加證據 + 第二位檢舉人檢舉同一目標（併入同組，groupCreated=false）
+    await submitRoomReport(env.DB, {
+      reporterId: reporterA,
+      roomCode: "LIVEALERT1",
+      targetMemberId: "m_t1",
+      anchorSeq: 2,
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: bridgeFor(targetId, "FOLLOWUP SECRET"),
+      now: Date.now() + 2_000,
+    });
+    const coReport = await submitRoomReport(env.DB, {
+      reporterId: reporterB,
+      roomCode: "LIVEALERT1",
+      targetMemberId: "m_t1",
+      reason: "spam",
+      operationId: crypto.randomUUID(),
+      roomBridge: bridgeFor(targetId, "SECOND REPORTER SAME CASE"),
+      now: Date.now() + 3_000,
+    });
+    expect(coReport.groupCreated).toBe(false);
+    const afterDupCron = await deliverNewRoomReportAlerts(env.DB, WEBHOOK, Date.now() + 120_000, mockSend);
+    expect(afterDupCron.sentCount).toBe(0);
+    expect(sentPayloads).toHaveLength(1);
+
+    // 3. 通知發送失敗不影響玩家送出檢舉，計入 error，且下輪 1 分鐘排程會重試成功（同時涵蓋測試帳號送件讀回）
+    await env.DB.prepare("UPDATE community_settings SET value = json_set(value, '$.lastSentAt', ?) WHERE key = 'room_report_new_alert_state'")
+      .bind(Date.now() - 120_000).run();
+    failNextWebhook = true;
+    const qaRep = await makeMember(71005);
+    const qaTgt = await makeMember(71006);
+    await env.DB.prepare("UPDATE members SET account_class = 'test', test_generation = 1 WHERE id IN (?, ?)").bind(qaRep, qaTgt).run();
+    const prevFetchMe = upstream.fetchMe;
+    upstream.fetchMe = async (e, token, provider = "arkolink") => {
+      if (token === "qaA") return { accountNumId: 71005, accountClass: "test", testGeneration: 1 };
+      return prevFetchMe(e, token, provider);
+    };
+    const resFail = await worker.fetch(
+      new Request("https://c.test/v1/rooms/RETRYROOM1/reports", {
+        method: "POST",
+        headers: { ...bearer("qaA"), "Content-Type": "application/json" },
+        body: JSON.stringify({
+          targetMemberId: "m_qa_retry",
+          reason: "spam",
+          operationId: crypto.randomUUID(),
+        }),
+      }),
+      {
+        ...env,
+        CARD_REPORT_DISCORD_WEBHOOK: WEBHOOK,
+        COMMUNITY_SITE_URL: "https://sukisuki.ai",
+        roomReportBridge: bridgeFor(qaTgt, "QA TEST REPORT CHAT", 991122, "QACard"),
+        roomReportAlertSend: mockSend,
+      } as never,
+      { waitUntil(p: Promise<unknown>) { waitTasks.push(p); }, passThroughOnException() {} } as never,
+    );
+    // 即使通知失敗，玩家仍收到 201 Created！
+    expect(resFail.status).toBe(201);
+    const failBody = (await resFail.json()) as { groupId: string; shortCode: string };
+    await Promise.all(waitTasks.splice(0));
+    expect(sentPayloads).toHaveLength(1);
+
+    const metricsOnErr = await opsMetrics(env.DB);
+    expect(metricsOnErr).toContain('hearthroom_room_alerts_total{operation="report_reminder",outcome="error"} 1');
+
+    // Webhook 恢復後，下一次排程重試成功（同時驗證無效 site URL 會安全退回預設站址、測試帳號送件可讀回）
+    failNextWebhook = false;
+    const retried = await deliverNewRoomReportAlerts(env.DB, WEBHOOK, Date.now() + 90_000, mockSend, "");
+    expect(retried.sentCount).toBe(1);
+    expect(retried.sentGroupIds).toEqual([failBody.groupId]);
+    expect(sentPayloads).toHaveLength(2);
+    expect(sentPayloads[1].content).toContain(failBody.shortCode);
+    expect(sentPayloads[1].content).toContain(`https://sukisuki.ai/review/rooms?case=${failBody.groupId}`);
+    expect(sentPayloads[1].content).not.toContain("QA TEST REPORT CHAT");
+    expect(sentPayloads[1].content).not.toContain("991122");
+
+    // 確認重試成功後不再重發
+    const afterRetry = await deliverNewRoomReportAlerts(env.DB, WEBHOOK, Date.now() + 150_000, mockSend);
+    expect(afterRetry.sentCount).toBe(0);
+    expect(sentPayloads).toHaveLength(2);
+
+    // 4. 短時間大量檢舉（60 秒內 3 件不同案）-> 合併成一則並寫件數（共 3 件）
+    const burstBase = Date.now() + 11 * 60_000;
+    const b1 = await submitRoomReport(env.DB, {
+      reporterId: reporterA,
+      roomCode: "BURSTROOM1",
+      targetMemberId: "m_b1",
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: bridgeFor(targetId, "BURST 1"),
+      now: burstBase,
+    });
+    const rBurst1 = await deliverNewRoomReportAlerts(env.DB, WEBHOOK, burstBase, mockSend, "https://sukisuki.ai");
+    expect(rBurst1.sentCount).toBe(1);
+    expect(rBurst1.sentGroupIds).toEqual([b1.groupId]);
+    expect(sentPayloads).toHaveLength(3);
+
+    const b2 = await submitRoomReport(env.DB, {
+      reporterId: reporterA,
+      roomCode: "BURSTROOM2",
+      targetMemberId: "m_b2",
+      reason: "spam",
+      operationId: crypto.randomUUID(),
+      roomBridge: bridgeFor(targetId, "BURST 2"),
+      now: burstBase + 5_000,
+    });
+    const b3 = await submitRoomReport(env.DB, {
+      reporterId: reporterB,
+      roomCode: "BURSTROOM3",
+      targetMemberId: "m_b3",
+      reason: "other",
+      note: "custom burst note",
+      operationId: crypto.randomUUID(),
+      roomBridge: bridgeFor(targetId, "BURST 3"),
+      now: burstBase + 10_000,
+    });
+    const b4 = await submitRoomReport(env.DB, {
+      reporterId: reporterB,
+      roomCode: "BURSTROOM4",
+      targetMemberId: "m_b4",
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: bridgeFor(targetId, "BURST 4"),
+      now: burstBase + 15_000,
+    });
+    // 60 秒內觸發：應合併暫緩，不洗頻
+    const held = await deliverNewRoomReportAlerts(env.DB, WEBHOOK, burstBase + 20_000, mockSend, "https://sukisuki.ai");
+    expect(held.sentCount).toBe(0);
+    expect(held.deferredCount).toBe(3);
+    expect(held.skipped).toBe("coalescing");
+    expect(sentPayloads).toHaveLength(3);
+
+    // 60 秒窗口結束後由排程一次合併發出 1 則並標明件數 3 件
+    const flushed = await deliverNewRoomReportAlerts(env.DB, WEBHOOK, burstBase + 65_000, mockSend);
+    expect(flushed.sentCount).toBe(3);
+    expect(flushed.sentGroupIds).toEqual([b2.groupId, b3.groupId, b4.groupId]);
+    expect(sentPayloads).toHaveLength(4);
+    const burstMsg = sentPayloads[3].content;
+    expect(burstMsg).toContain("共 3 件");
+    expect(burstMsg).toContain(b2.shortCode!);
+    expect(burstMsg).toContain(b3.shortCode!);
+    expect(burstMsg).toContain(b4.shortCode!);
+    expect(burstMsg).toContain("廣告或洗版");
+    expect(burstMsg).toContain("其他");
+    expect(burstMsg).toContain("https://sukisuki.ai/review/rooms");
+    expect(burstMsg).not.toContain("custom burst note");
+    expect(burstMsg).not.toContain("BURSTROOM2");
+
+    // 5. 超大突發（55 件）與損壞狀態自癒：精準寫出「共 55 件」、列出前 10 件＋其餘 45 件，且一次標完 55 件不遺漏
+    const hugeBase = burstBase + 11 * 60_000;
+    const hugeInserts: D1PreparedStatement[] = [];
+    for (let i = 0; i < 55; i++) {
+      const gid = `huge-group-${String(i).padStart(2, "0")}`;
+      const rid = `huge-report-${String(i).padStart(2, "0")}`;
+      const code = `RR-HUGE-${String(i).padStart(4, "0")}`;
+      hugeInserts.push(
+        env.DB.prepare(`
+          INSERT INTO room_report_groups (id, short_code, room_code, target_member_id, target_account_class, created_at, due_at, count)
+          VALUES (?1, ?2, ?3, ?4, 'normal', ?5, ?6, 1)
+        `).bind(gid, code, `HUGERM${String(i).padStart(4, "0")}`, targetId, hugeBase + i, hugeBase + 72 * 3_600_000),
+        env.DB.prepare(`
+          INSERT INTO room_reports (id, group_id, room_code, reporter_member_id, reporter_code, target_member_id, target_room_member_id, reason, operation_id, created_at, due_at)
+          VALUES (?1, ?2, ?3, NULL, 'rc', ?4, 'm_t', 'spam', ?5, ?6, ?7)
+        `).bind(rid, gid, `HUGERM${String(i).padStart(4, "0")}`, targetId, `op-${rid}`, hugeBase + i, hugeBase + 72 * 3_600_000),
+        env.DB.prepare("INSERT INTO room_report_alerts (group_id, created_at) VALUES (?1, ?2)").bind(gid, hugeBase + i),
+      );
+    }
+    await env.DB.batch(hugeInserts);
+    // 模擬 community_settings JSON 意外損毀 -> 應自癒重設並照常送出，不永久靜默
+    await env.DB.prepare("UPDATE community_settings SET value = '{broken' WHERE key = 'room_report_new_alert_state'").run();
+    const hugeRes = await deliverNewRoomReportAlerts(env.DB, WEBHOOK, hugeBase + 100, mockSend);
+    expect(hugeRes.sentCount).toBe(55);
+    expect(sentPayloads).toHaveLength(5);
+    expect(sentPayloads[4].content).toContain("共 55 件");
+    expect(sentPayloads[4].content).toContain("其餘 45 件請於審核後台查看");
+    expect(sentPayloads[4].content).toContain("RR-HUGE-0000");
+    expect(sentPayloads[4].content).toContain("RR-HUGE-0009");
+    expect(sentPayloads[4].content).not.toContain("RR-HUGE-0010");
+    const leftPending = await env.DB.prepare("SELECT COUNT(*) AS n FROM room_report_alerts WHERE sent_at IS NULL").first<{ n: number }>();
+    expect(leftPending?.n).toBe(0);
+
+    // 6. 並行觸發（CAS 租約防重複）＋發送途中晚落庫但 created_at 更早的案件不會被吞掉
+    const raceBase = hugeBase + 11 * 60_000;
+    const raceCase = await submitRoomReport(env.DB, {
+      reporterId: reporterA,
+      roomCode: "RACEROOM01",
+      targetMemberId: "m_race",
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: bridgeFor(targetId, "RACE CONTENT"),
+      now: raceBase,
+    });
+    let lateInserted = false;
+    const lateGroupId = "late-commit-earlier-ts";
+    const sendWithLateCommit = async (url: string, init: RequestInit) => {
+      if (!lateInserted) {
+        lateInserted = true;
+        // 模擬另一請求在 Discord HTTP 途中才落庫，且 created_at 比 raceCase 更早（時鐘偏差或 DO 延遲）
+        await env.DB.batch([
+          env.DB.prepare(`
+            INSERT INTO room_report_groups (id, short_code, room_code, target_member_id, target_account_class, created_at, due_at, count)
+            VALUES (?1, 'RR-LATE-0001', 'LATEROOM01', ?2, 'normal', ?3, ?4, 1)
+          `).bind(lateGroupId, targetId, raceBase - 5_000, raceBase + 72 * 3_600_000),
+          env.DB.prepare(`
+            INSERT INTO room_reports (id, group_id, room_code, reporter_member_id, reporter_code, target_member_id, target_room_member_id, reason, operation_id, created_at, due_at)
+            VALUES ('late-r1', ?1, 'LATEROOM01', ?2, 'rc', ?3, 'm_t', 'other', 'op-late-1', ?4, ?5)
+          `).bind(lateGroupId, reporterB, targetId, raceBase - 5_000, raceBase + 72 * 3_600_000),
+          env.DB.prepare("INSERT INTO room_report_alerts (group_id, created_at) VALUES (?1, ?2)").bind(lateGroupId, raceBase - 5_000),
+        ]);
+      }
+      return mockSend(url, init);
+    };
+    const [rRaceA, rRaceB] = await Promise.all([
+      deliverNewRoomReportAlerts(env.DB, WEBHOOK, raceBase, sendWithLateCommit, "https://sukisuki.ai"),
+      deliverNewRoomReportAlerts(env.DB, WEBHOOK, raceBase, sendWithLateCommit),
+    ]);
+    expect(rRaceA.sentCount + rRaceB.sentCount).toBe(1);
+    expect(sentPayloads).toHaveLength(6);
+    // 晚落庫且 created_at 更早的案件 id > max_id，下個窗口準確送出、完全不被吞掉
+    const lateFlush = await deliverNewRoomReportAlerts(env.DB, WEBHOOK, raceBase + 65_000, mockSend);
+    expect(lateFlush.sentCount).toBe(1);
+    expect(lateFlush.sentGroupIds).toEqual([lateGroupId]);
+    expect(sentPayloads).toHaveLength(7);
+    expect(sentPayloads[6].content).toContain("RR-LATE-0001");
+
+    // 確認計數沿用現有 report_reminder sent/error，無高基數標籤
+    const metricsFinal = await opsMetrics(env.DB);
+    expect(metricsFinal).toContain('hearthroom_room_alerts_total{operation="report_reminder",outcome="sent"} 7');
+    expect(metricsFinal).toContain('hearthroom_room_alerts_total{operation="report_reminder",outcome="error"} 1');
   });
 });

@@ -1,7 +1,7 @@
 import { providerModerationWebhook } from './card-moderation-webhook';
 import { deliverCardReportAlerts } from "./card-report-alerts";
 import { evaluateRoomAnomalyAlerts, RoomTelemetryEntrypoint } from "./room-alerts";
-import { deliverRoomReportDeadlineAlerts } from "./room-report-alerts";
+import { deliverNewRoomReportAlerts, deliverRoomReportDeadlineAlerts } from "./room-report-alerts";
 export { RoomTelemetryEntrypoint };
 import { moderationCaseViewRoutes } from "./moderation-case-view";
 import { moderationProposalRoutes, proposalById, proposalForCard, reconcileModerationProposals } from "./moderation-proposals";
@@ -4471,6 +4471,7 @@ export default {
     }
     if(event.cron===RANK_RETRY_CRON){
       run(deliverCardReportAlerts(cronEnv.DB,cronEnv.CARD_REPORT_DISCORD_WEBHOOK,event.scheduledTime,fetch,cronEnv.COMMUNITY_SITE_URL).catch(() => console.warn("Card report reminder delivery unavailable")));
+      run(deliverNewRoomReportAlerts(cronEnv.DB, cronEnv.CARD_REPORT_DISCORD_WEBHOOK, event.scheduledTime, fetch, cronEnv.COMMUNITY_SITE_URL).catch(() => console.warn("New room report alert delivery unavailable")));
       run(evaluateRoomAnomalyAlerts(cronEnv.DB, event.scheduledTime).catch(() => console.warn("Room anomaly alert evaluation unavailable")));
       run(markCardReportsOverdue(cronEnv.DB,event.scheduledTime).catch(() => console.warn("Card report SLA sweep unavailable")));
       run(refreshPublicCatalogProof(env,'cron'));
