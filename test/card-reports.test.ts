@@ -1,6 +1,7 @@
 import { upstream } from "../src/upstream";
 import worker from "../src/index";
 import { env, SELF, createExecutionContext, waitOnExecutionContext } from "cloudflare:test";
+import { opsMetrics } from "../src/ops-metrics";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { approveFixtureResponse } from "./hosted-fixture";
 import { bearer, identities, makeAgent, makeReviewer, ratingBody, resetDb, restoreUpstream, rolesOnMainSite } from "./helpers";
@@ -345,4 +346,61 @@ it("does not mix today's public preview into a version-bound report after an ove
   const result = await (await read(path, "reviewer2", { operationId: crypto.randomUUID(), revision: claimed.revision })).json() as any;
   expect(result).toMatchObject({ content: null, mine: true });
   expect((await read(path, "reviewer", { operationId: crypto.randomUUID(), revision: result.revision })).status).toBe(409);
+});
+
+it("delivers priority card report alerts via real workerd fetch (rejects 3xx, counts error/sent without URL leak, skips closed cases)", async () => {
+  expect((await report("minor")).status).toBe(201);
+  const openGroup = await env.DB.prepare("SELECT id FROM card_report_groups WHERE closed_at IS NULL").first<{ id: string }>();
+  expect(openGroup?.id).toBeTruthy();
+
+  // 插入一筆已結案但未送出提醒的舊案，補送時必須略過不洗版
+  const closedGroupId = "closed-backlog-group";
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare(
+      "INSERT INTO card_report_groups (id, card_id, provider, source_role_id, author_num_id, names, priority, count, revision, created_at, due_at, closed_at, result) VALUES (?1, ?2, 'arkolink', 'report-fixture', 10001, '{}', 1, 1, 2, ?3, ?4, ?5, 'dismissed')",
+    ).bind(closedGroupId, Number(cardId), now - 7_200_000, now - 3_600_000, now - 1_800_000),
+    env.DB.prepare("INSERT INTO card_report_alerts (group_id, next_at) VALUES (?1, ?2)").bind(closedGroupId, now - 7_200_000),
+  ]);
+
+  const { deliverCardReportAlerts } = await import("../src/card-report-alerts");
+  const webhookPath = "/api/webhooks/888000222/secret-card-alert-token";
+  const webhookUrl = `https://discord.com${webhookPath}`;
+  const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+  const replies = [
+    new Response(null, { status: 302, headers: { Location: "https://evil.example/steal" } }),
+    new Response(null, { status: 204 }),
+  ];
+  let seenRequests = 0;
+  const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    // Real workerd Request constructor rejects redirect:"error" before any network I/O.
+    const req = new Request(input, init);
+    expect(req.redirect).toBe("manual");
+    seenRequests++;
+    return replies.shift()!;
+  });
+  try {
+    // 1. 302 重定向視為失敗、不跟轉、記 error 計數、log 不洩漏 webhook 網址
+    await deliverCardReportAlerts(env.DB, webhookUrl, now);
+    expect(seenRequests).toBe(1);
+    expect(warnSpy).toHaveBeenCalled();
+    expect(warnSpy.mock.calls.flat().join(" ")).not.toContain("secret-card-alert-token");
+    expect(warnSpy.mock.calls.flat().join(" ")).not.toContain("discord.com");
+
+    // 2. 10 分鐘後重試收到 204 成功，只送未結案那 1 筆，已結案舊案完全不送
+    await deliverCardReportAlerts(env.DB, webhookUrl, now + 600_001);
+    expect(seenRequests).toBe(2);
+
+    const openAlert = await env.DB.prepare("SELECT sent_at FROM card_report_alerts WHERE group_id = ?").bind(openGroup!.id).first<{ sent_at: number | null }>();
+    const closedAlert = await env.DB.prepare("SELECT sent_at FROM card_report_alerts WHERE group_id = ?").bind(closedGroupId).first<{ sent_at: number | null }>();
+    expect(openAlert?.sent_at).toBe(now + 600_001);
+    expect(closedAlert?.sent_at).toBeNull();
+
+    const metrics = await opsMetrics(env.DB);
+    expect(metrics).toContain('hearthroom_card_report_alerts_total{operation="alert",outcome="error"} 1');
+    expect(metrics).toContain('hearthroom_card_report_alerts_total{operation="alert",outcome="sent"} 1');
+  } finally {
+    fetchSpy.mockRestore();
+    warnSpy.mockRestore();
+  }
 });

@@ -1,5 +1,5 @@
 import { env } from "cloudflare:test";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import worker, { RoomTelemetryEntrypoint } from "../src/index";
 import { bumpOp, opsMetrics } from "../src/ops-metrics";
 import {
@@ -316,7 +316,7 @@ describe("Room anomaly alerts (Option B telemetry + deliberate-break proofs)", (
     const mockSend = async (url: string, init: RequestInit) => {
       const body = JSON.parse(String(init.body)) as { content: string; allowed_mentions: { parse: string[] } };
       expect(body.allowed_mentions).toEqual({ parse: [] });
-      expect(init.redirect).toBe("error");
+      expect(init.redirect).toBe("manual");
       sentPayloads.push({ url, content: body.content });
       return new Response(null, { status: 204 });
     };
@@ -456,7 +456,7 @@ describe("Room anomaly alerts (Option B telemetry + deliberate-break proofs)", (
       }
       const body = JSON.parse(String(init.body)) as { content: string; allowed_mentions: { parse: string[] } };
       expect(body.allowed_mentions).toEqual({ parse: [] });
-      expect(init.redirect).toBe("error");
+      expect(init.redirect).toBe("manual");
       sentPayloads.push({ url, content: body.content });
       return new Response(null, { status: 204 });
     };
@@ -775,5 +775,90 @@ describe("Room anomaly alerts (Option B telemetry + deliberate-break proofs)", (
     const metricsFinal = await opsMetrics(env.DB);
     expect(metricsFinal).toContain('hearthroom_room_alerts_total{operation="report_reminder",outcome="sent"} 7');
     expect(metricsFinal).toContain('hearthroom_room_alerts_total{operation="report_reminder",outcome="error"} 1');
+  });
+
+  it("uses real workerd fetch with redirect:manual (3xx rejected without following, sanitized warning without webhook URL)", async () => {
+    const reporter = await makeMember(72001);
+    const target = await makeMember(72002);
+    await makeReviewer(72003);
+    const webhookPath = "/api/webhooks/999000111/secret-workerd-token";
+    const webhookUrl = `https://discord.com${webhookPath}`;
+    const bridge: RoomReportBridge = {
+      async extractEvidence() {
+        return {
+          ok: true,
+          evidence: {
+            roomCode: "WORKERD01",
+            targetAccountKey: target,
+            cardId: 100001,
+            cardVersion: "v1.0.0",
+            restricted: false,
+            roomEndedAt: BASE_NOW - 10_000,
+            retentionMs: 24 * 3_600_000,
+            messages: [{ seq: 1, at: BASE_NOW, speakerRole: "target", asLead: false, text: "PRIVATE" }],
+          },
+        };
+      },
+    };
+    const submitted = await submitRoomReport(env.DB, {
+      reporterId: reporter,
+      roomCode: "WORKERD01",
+      targetMemberId: "m_t",
+      reason: "abuse",
+      operationId: crypto.randomUUID(),
+      roomBridge: bridge,
+      now: BASE_NOW,
+    });
+
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const replies = [
+      new Response(null, { status: 302, headers: { Location: "https://evil.example/steal" } }),
+      new Response(null, { status: 204 }),
+      new Response(null, { status: 302, headers: { Location: "https://evil.example/steal" } }),
+      new Response(null, { status: 204 }),
+    ];
+    let seenRequests = 0;
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      // Real workerd Request constructor rejects redirect:"error" before any network I/O.
+      const req = new Request(input, init);
+      expect(req.redirect).toBe("manual");
+      seenRequests++;
+      return replies.shift()!;
+    });
+    try {
+      // 1. 302 重定向必須視為失敗且不跟轉（且記錄不含 webhook 網址的錯誤）
+      const r302 = await deliverNewRoomReportAlerts(env.DB, webhookUrl, BASE_NOW);
+      expect(seenRequests).toBe(1);
+      expect(r302.sentCount).toBe(0);
+      expect(r302.skipped).toBe("delivery_failed");
+      expect(warnSpy).toHaveBeenCalled();
+      expect(warnSpy.mock.calls.flat().join(" ")).not.toContain("secret-workerd-token");
+      expect(warnSpy.mock.calls.flat().join(" ")).not.toContain("discord.com");
+
+      // 2. 60s 後重試走真 workerd fetch 收到 204 成功落盤
+      const rOk = await deliverNewRoomReportAlerts(env.DB, webhookUrl, BASE_NOW + 61_000);
+      expect(seenRequests).toBe(2);
+      expect(rOk.sentCount).toBe(1);
+      expect(rOk.sentGroupIds).toEqual([submitted.groupId]);
+
+      // 3. 逾時定期提醒（deliverRoomReportDeadlineAlerts）同樣走真 workerd fetch：先 302 失敗再 204 成功
+      await env.DB.prepare("UPDATE room_report_groups SET due_at = ? WHERE id = ?").bind(BASE_NOW - 1000, submitted.groupId).run();
+      const d302 = await deliverRoomReportDeadlineAlerts(env.DB, webhookUrl, BASE_NOW + 62_000);
+      expect(seenRequests).toBe(3);
+      expect(d302.sent).toEqual([]);
+      expect(d302.skipped).toBe("delivery_failed");
+
+      const dOk = await deliverRoomReportDeadlineAlerts(env.DB, webhookUrl, BASE_NOW + 63_000);
+      expect(seenRequests).toBe(4);
+      expect(dOk.sent).toEqual(["overdue_open"]);
+
+      const metrics = await opsMetrics(env.DB);
+      expect(metrics).toContain('hearthroom_room_alerts_total{operation="report_reminder",outcome="error"} 2');
+      expect(metrics).toContain('hearthroom_room_alerts_total{operation="report_reminder",outcome="sent"} 2');
+      expect(warnSpy.mock.calls.flat().join(" ")).not.toContain("secret-workerd-token");
+    } finally {
+      fetchSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
   });
 });

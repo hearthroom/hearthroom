@@ -107,19 +107,24 @@ export async function deliverSealFailureAlert(
     `卡片：${info.cardId ?? '尚未建號'}｜版本：${info.versionId}`,
     `嘗試次數：${info.attempts}｜狀態：${statusLabel}｜錯誤：${info.errorCode}`,
   ].join('\n');
+  let threwClass: string | null = null;
   const response = await send(webhook, {
     method: 'POST',
-    redirect: 'error',
+    redirect: 'manual',
     signal: AbortSignal.timeout(8_000),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ content, allowed_mentions: { parse: [] } }),
-  }).catch(() => null);
+  }).catch((error) => {
+    threwClass = error instanceof Error && /^[A-Za-z0-9_.-]{1,64}$/.test(error.name?.trim() ?? '') ? error.name.trim() : (error instanceof Error ? 'Error' : typeof error);
+    return null;
+  });
   if (response?.ok) {
     await env.DB.prepare('UPDATE hosting_seal_jobs SET alerted_at=?, updated_at=? WHERE version_id=? AND alerted_at IS NULL')
       .bind(now, now, info.versionId).run();
     await bumpOp(env.DB, 'hosting_seal_queue', 'alert', 'sent');
     return true;
   }
+  console.warn(`[hosting-seal-queue] webhook delivery failed: ${threwClass ?? `http_${response?.status ?? 'unknown'}`}`);
   await bumpOp(env.DB, 'hosting_seal_queue', 'alert', 'error');
   return false;
 }

@@ -12,6 +12,14 @@ import { queryOpenRoomReportAlerts, type RoomReportReason } from "./room-reports
  * - 訊息內容嚴格脫敏：只含類別、件數、最多 5 筆單號與審核頁連結，絕不含任何對話原文、暱稱、handle 或房間代碼。
  */
 
+function webhookErrorClass(error: unknown): string {
+  if (error instanceof Error) {
+    const name = error.name?.trim();
+    return name && /^[A-Za-z0-9_.-]{1,64}$/.test(name) ? name : "Error";
+  }
+  return typeof error;
+}
+
 export const ROOM_REPORT_ALERT_COOLDOWNS_SETTING_KEY = "room_report_alert_cooldowns";
 export type RoomReportAlertKind = "overdue_open" | "expiring_open" | "unreviewable_open";
 
@@ -153,18 +161,23 @@ export async function deliverRoomReportDeadlineAlerts(
   }
   lines.push(`<${destination.href}>`);
 
+  let threwClass: string | null = null;
   const response = await send(webhook, {
     method: "POST",
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(8000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       content: lines.join("\n"),
       allowed_mentions: { parse: [] },
     }),
-  }).catch(() => null);
+  }).catch((error) => {
+    threwClass = webhookErrorClass(error);
+    return null;
+  });
 
   if (!response?.ok) {
+    console.warn(`[room-report-alerts] deadline webhook delivery failed: ${threwClass ?? `http_${response?.status ?? "unknown"}`}`);
     if (cooldownChanged) await saveCooldowns();
     await bumpOp(db, "room_alerts", "report_reminder", "error").catch(() => undefined);
     return { sent: [], cooledDown, counts, skipped: "delivery_failed" };
@@ -413,18 +426,23 @@ export async function deliverNewRoomReportAlerts(
     lines.push(`<${reviewBaseUrl.href}>`);
   }
 
+  let threwClass: string | null = null;
   const response = await send(webhook, {
     method: "POST",
-    redirect: "error",
+    redirect: "manual",
     signal: AbortSignal.timeout(8000),
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       content: lines.join("\n"),
       allowed_mentions: { parse: [] },
     }),
-  }).catch(() => null);
+  }).catch((error) => {
+    threwClass = webhookErrorClass(error);
+    return null;
+  });
 
   if (!response?.ok) {
+    console.warn(`[room-report-alerts] new-report webhook delivery failed: ${threwClass ?? `http_${response?.status ?? "unknown"}`}`);
     const failedState: NewRoomReportAlertState = {
       ...leasedState,
       leaseUntil: 0,

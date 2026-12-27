@@ -31,6 +31,11 @@ const METRICS = {
     help: "Staff report queue and assignment requests.",
     label: "operation", operations: ["queue", "claim", "takeover"], outcomes: ["success", "denied", "error"],
   },
+  card_report_alerts: {
+    name: "hearthroom_card_report_alerts_total",
+    help: "Priority card report webhook alert deliveries by outcome.",
+    label: "operation", operations: ["alert"], outcomes: ["sent", "error"],
+  },
   member_blocks: {
     name: "hearthroom_member_blocks_total",
     help: "Player-to-player block list reads, updates, and live room mute syncs by outcome.",

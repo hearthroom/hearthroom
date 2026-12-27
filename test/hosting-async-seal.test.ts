@@ -482,3 +482,59 @@ it('uses partial indexes on hosting_seal_jobs for all queue drain and owner visi
   expect(batchPlan).toContain('hosting_seal_jobs_source_queued');
   expect(batchPlan).not.toContain('SCAN hosting_seal_jobs');
 });
+
+it('delivers seal failure alert via real workerd fetch (rejects 3xx without following, counts error/sent without URL leak)', async () => {
+  await makeMember(10003);
+  const sourceRoleId = 'async-workerd-alert';
+  const { headers } = setupAsyncAuthorEnv(sourceRoleId, 10003);
+  const { submitJson, settleInitialHoldAndReset } = await submitAndHoldQueued(sourceRoleId, headers);
+  await settleInitialHoldAndReset();
+  const { versionId } = submitJson;
+
+  const webhookPath = '/api/webhooks/777000333/secret-seal-workerd-token';
+  const webhookUrl = `https://discord.com${webhookPath}`;
+  const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const replies = [
+    new Response(null, { status: 302, headers: { Location: 'https://evil.example/steal' } }),
+    new Response(null, { status: 204 }),
+  ];
+  let seenRequests = 0;
+  const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
+    // Real workerd Request constructor rejects redirect:"error" before any network I/O.
+    const req = new Request(input, init);
+    expect(req.url).toBe(webhookUrl);
+    expect(req.redirect).toBe('manual');
+    seenRequests++;
+    return replies.shift()!;
+  });
+  try {
+    const envWithWebhook = { ...env, SEAL_FAILURE_DISCORD_WEBHOOK: webhookUrl };
+
+    // 1. 第 3 次重試觸發告警，回 302 視為失敗、不跟轉、記 error、log 不洩漏 webhook 網址
+    await env.DB.prepare('UPDATE hosting_seal_jobs SET attempts = 2 WHERE version_id = ?').bind(versionId).run();
+    vi.spyOn(hostGateway, 'sealManaged').mockRejectedValueOnce(new HttpError(503, 'upstream_down'));
+    const t1 = Date.now() + SEAL_JOB_LEASE_MS;
+    expect(await processSealJob(envWithWebhook, versionId, t1)).toBe('retry');
+    expect(seenRequests).toBe(1);
+    expect(warnSpy).toHaveBeenCalled();
+    expect(warnSpy.mock.calls.flat().join(' ')).not.toContain('secret-seal-workerd-token');
+    expect(warnSpy.mock.calls.flat().join(' ')).not.toContain('discord.com');
+    const after302 = await env.DB.prepare('SELECT alerted_at FROM hosting_seal_jobs WHERE version_id = ?').bind(versionId).first<{ alerted_at: number | null }>();
+    expect(after302?.alerted_at).toBeNull();
+
+    // 2. 第 4 次重試因尚未送達（alerted_at IS NULL），再發告警收到 204 成功
+    vi.spyOn(hostGateway, 'sealManaged').mockRejectedValueOnce(new HttpError(503, 'upstream_down'));
+    const t2 = t1 + SEAL_JOB_BASE_RETRY_MS * 100;
+    expect(await processSealJob(envWithWebhook, versionId, t2)).toBe('retry');
+    expect(seenRequests).toBe(2);
+    const after204 = await env.DB.prepare('SELECT alerted_at FROM hosting_seal_jobs WHERE version_id = ?').bind(versionId).first<{ alerted_at: number | null }>();
+    expect(after204?.alerted_at).toBe(t2);
+
+    const metrics = await opsMetrics(env.DB);
+    expect(metrics).toContain('hearthroom_hosting_seal_queue_total{operation="alert",outcome="error"} 1');
+    expect(metrics).toContain('hearthroom_hosting_seal_queue_total{operation="alert",outcome="sent"} 1');
+  } finally {
+    fetchSpy.mockRestore();
+    warnSpy.mockRestore();
+  }
+});
