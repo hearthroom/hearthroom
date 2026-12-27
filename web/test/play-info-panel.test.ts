@@ -10,6 +10,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { i18n, applyLocale, LOCALE_CODES } from "../src/lib/i18n";
 import { withLocale } from "../src/router";
 import { PLAY_PANEL_LINKS, playReportEntry, playSocial, registerPlayCard } from "../src/lib/play-social";
+import { cardMicrophone } from "../src/lib/card-microphone";
 import type { CommunityCard } from "../src/lib/types";
 
 vi.mock("../src/lib/oauth", () => ({ restorePersisted: () => null, refresh: async () => null, persist: () => {}, revokeSession: async () => {}, beginLogin: async () => {} }));
@@ -441,5 +442,56 @@ describe("PlayInfoPanel", () => {
     const scoreEl = document.querySelector(".pip-info__score")!;
     expect(scoreEl.textContent?.trim()).toBe("評分樣本過少");
     expect(scoreEl.querySelector(".pip-info__star")).toBeNull();
+  });
+});
+
+describe("the card's microphone switch", () => {
+  afterEach(() => { cardMicrophone.value = null; vi.restoreAllMocks(); });
+  const row = () => document.querySelector<HTMLElement>("[data-card-microphone]");
+  const browser = (state: string) => vi.spyOn(navigator.permissions, "query").mockResolvedValue({ state } as PermissionStatus);
+
+  it("appears only for a card that can use the microphone, and reflects the player's choice", async () => {
+    browser("prompt");
+    await mount(); playSocial.open = true; await flush();
+    expect(row()).toBeNull();
+    const choose = vi.fn();
+    cardMicrophone.value = { roleId: "role", choice: null, choose }; await flush();
+    const toggle = row()!.querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle.getAttribute("aria-checked")).toBe("false");
+    expect(row()!.textContent).toContain("已關閉");
+    toggle.click();
+    expect(choose).toHaveBeenLastCalledWith(true);
+    cardMicrophone.value = { roleId: "role", choice: "allowed", choose }; await flush();
+    expect(toggle.getAttribute("aria-checked")).toBe("true");
+    expect(row()!.textContent).toContain("已允許");
+    toggle.click();
+    expect(choose).toHaveBeenLastCalledWith(false);
+  });
+
+  it("offers to reload where this page cannot record, keeps the button's width while it works, and recovers when it does not go", async () => {
+    browser("prompt");
+    let done: (went: boolean) => void = () => {};
+    const reload = vi.fn(() => new Promise<boolean>((r) => { done = r; }));
+    cardMicrophone.value = { roleId: "role", choice: null, choose: () => {}, reload };
+    await mount(); playSocial.open = true; await flush();
+    expect(row()!.querySelector('[role="switch"]')).toBeNull();
+    expect(row()!.textContent).toContain("重新載入後就能錄音，打好的字會保留。");
+    const button = row()!.querySelector<HTMLButtonElement>("button")!;
+    button.click(); await flush(); button.click();
+    expect(reload).toHaveBeenCalledOnce();
+    expect([button.disabled, button.getAttribute("aria-busy"), button.textContent]).toEqual([true, "true", "重新載入"]);
+    done(false); await flush();
+    expect(button.disabled).toBe(false);
+  });
+
+  it("says when the browser itself is what blocks it, and asks again each time the panel opens", async () => {
+    browser("denied");
+    cardMicrophone.value = { roleId: "role", choice: "allowed", choose: () => {} };
+    await mount(); playSocial.open = true; await flush();
+    expect(row()!.textContent).toContain("瀏覽器已封鎖");
+    playSocial.open = false; await flush();
+    browser("granted");
+    playSocial.open = true; await flush();
+    expect(row()!.textContent).toContain("已允許");
   });
 });

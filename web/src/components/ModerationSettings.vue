@@ -2,6 +2,7 @@
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ModerationSettings } from '../../../shared/moderation-settings';
+import { permissionsText } from '@/lib/review-diff-labels';
 import { openingModeFrom, openingModeOf, ruleTargets } from '@/lib/regex-rules';
 import { replyAxes, replyNote, replyOption, replyOptions } from '@/lib/response-defaults';
 import { readTalkExample } from '@/lib/role-draft';
@@ -38,6 +39,7 @@ const fields = computed(() => {
     ['editor.opening.mode', t(mode==='page'?'editor.opening.page':'editor.opening.greeting')], ['editor.openingPage', s.openingPage],
     ['reviewV2.diff.field.pageMode', s.pageMode], ['reviewV2.diff.field.mountTrigger', s.mountTrigger],
     ['reviewV2.diff.field.mountLayer', s.mountLayer], ['editor.cardCss.title', s.cardCss],
+    ...(s.permissions?.length ? [['editor.permissions.title', permissionsText(s.permissions.join(', '), t)] as [string, string]] : []),
   ];
 });
 const count = computed(() => props.settings.worldbooks.reduce((n, book) => n + book.entries.length, 0));

@@ -8,6 +8,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import CommunityAvatar from "@/components/CommunityAvatar.vue";
+import MicrophoneIcon from "@/components/MicrophoneIcon.vue";
 import RankBadge from "@/components/RankBadge.vue";
 import RatingMark from "@/components/RatingMark.vue";
 import ReadmeView from "@/components/ReadmeView.vue";
@@ -24,6 +25,9 @@ import { zoneLabel } from "@/lib/i18n";
 import { useSession } from "@/lib/session";
 import { adultTagsVisible } from "@/lib/adult-consent";
 import { visibleCardTags } from "../../../shared/tag-catalog";
+import { cardMicrophone } from "@/lib/card-microphone";
+import { reloadFailure } from "@/lib/device-page";
+import { pushStageToast } from "@/lib/stage-host";
 import { playReportEntry, playSocial } from "@/lib/play-social";
 import { mainSiteLinks } from "@/lib/site";
 import { useLocalePath } from "@/lib/use-locale";
@@ -49,6 +53,22 @@ watch(() => props.card.avatarUrl, () => { artStep.value = 0; });
 // 面板和分頁切走只會隱藏，回來時收起上次的熱度說明。
 const heatHintOpen = ref(false);
 watch([locale, () => props.card.id, () => playSocial.tab, () => playSocial.open], () => { heatHintOpen.value = false; });
+
+// 這張卡的麥克風：只有宣告了、站上也開著的卡才有（lib/card-microphone）。瀏覽器自己的封鎖改了不一定通知，打開面板再問一次。
+const micBlocked = ref(false);
+async function readMicBlocked() {
+  try { micBlocked.value = (await navigator.permissions.query({ name: "microphone" as PermissionName })).state === "denied"; } catch { micBlocked.value = false; }
+}
+watch([() => playSocial.open, () => cardMicrophone.value], ([open, mic]) => { if (open && mic) void readMicBlocked(); }, { immediate: true });
+const micReloading = ref(false);
+async function reloadForMic() {
+  if (micReloading.value) return;
+  micReloading.value = true;
+  if (await cardMicrophone.value?.reload?.()) return;
+  micReloading.value = false;
+  pushStageToast(t(reloadFailure()), "warning");
+}
+const micStatus = computed(() => t(`play.info.microphone.${micBlocked.value ? "blocked" : cardMicrophone.value?.choice === "allowed" ? "allowed" : "off"}`));
 
 /** 介紹：作者寫的 Markdown；沒寫就整塊不畫（簡介已在上面）。超過約九行先收起來 */
 const readmeHtml = computed(() => (props.readme.trim() ? displayHtml(renderReadme(props.readme), locale.value) : ""));
@@ -191,6 +211,21 @@ onBeforeUnmount(() => { introObserver?.disconnect(); clearTimeout(copiedTimer); 
       <dt>{{ t("card.language") }}</dt><dd>{{ zoneLabel(card.zone) }}</dd>
     </dl>
 
+    <section v-if="cardMicrophone" class="pip-info__mic" aria-labelledby="pip-mic-h" data-card-microphone>
+      <h3 id="pip-mic-h" class="pip-info__h">{{ t("editor.permissions.title") }}</h3>
+      <div v-if="cardMicrophone.reload" class="pip-info__mic-reload">
+        <span class="pip-info__mic-name"><MicrophoneIcon />{{ t("editor.permissions.microphone") }}</span>
+        <p id="pip-mic-hint">{{ t("play.info.microphone.reloadHint") }}</p>
+        <button type="button" class="btn" :class="{ 'is-busy': micReloading }" :disabled="micReloading" :aria-busy="micReloading || undefined" aria-describedby="pip-mic-hint" @click="reloadForMic"><span>{{ t("play.info.microphone.reload") }}</span></button>
+      </div>
+      <div v-else class="pip-info__mic-row">
+        <span id="pip-mic-name" class="pip-info__mic-name"><MicrophoneIcon />{{ t("editor.permissions.microphone") }}</span>
+        <span id="pip-mic-status" class="pip-info__mic-status">{{ micStatus }}</span>
+        <button type="button" class="ws-switch" role="switch" :aria-checked="cardMicrophone.choice === 'allowed'" aria-labelledby="pip-mic-name" aria-describedby="pip-mic-status"
+                @click="cardMicrophone.choose(cardMicrophone.choice !== 'allowed')" />
+      </div>
+    </section>
+
     <footer class="pip-info__foot">
       <button v-if="playReportEntry" type="button" class="btn btn--ghost pip-info__report" @click="openReport">{{ playReportEntry.label }}</button>
       <a class="btn pip-info__open" :href="cardPageUrl" target="_blank" rel="noopener noreferrer">{{ t("play.info.openCardPage") }}<span aria-hidden="true">↗</span><span class="sr-only">（{{ t("play.info.newTab") }}）</span></a>
@@ -254,6 +289,23 @@ onBeforeUnmount(() => { introObserver?.disconnect(); clearTimeout(copiedTimer); 
 .pip-info__cid code { font-size: 12px; }
 .pip-info__cid svg { width: 14px; height: 14px; color: var(--text-3); }
 .pip-info__cid:hover svg { color: var(--accent-text); }
+.pip-info__mic-row { display: flex; align-items: center; gap: var(--s-3); min-height: 44px; font-size: 14px; }
+.pip-info__mic-name { display: inline-flex; align-items: center; gap: var(--s-2); min-width: 0; }
+.pip-info__mic-status { margin-left: auto; color: var(--text-2); font-size: 13px; }
+/* 這一頁不能錄、重新載入就能錄：同一列改成直排的一句話與一顆按鈕 */
+.pip-info__mic-reload { display: grid; justify-items: start; gap: 2px; padding: var(--s-3); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface-2); font-size: 14px; }
+.pip-info__mic-reload .pip-info__mic-name { font-weight: 600; }
+.pip-info__mic-reload p { margin: 0 0 var(--s-2); color: var(--text-2); font-size: 13px; line-height: 1.55; }
+.pip-info__mic-reload p:lang(ko) { word-break: keep-all; }
+.pip-info__mic-reload p:lang(ja) { word-break: auto-phrase; }
+.pip-info__mic-reload .btn { position: relative; }
+.pip-info__mic-reload .btn.is-busy { opacity: 0.78; cursor: progress; }
+.pip-info__mic-reload .btn.is-busy span { visibility: hidden; }
+.pip-info__mic-reload .btn.is-busy::after { content: ""; position: absolute; inset: 0; width: 15px; height: 15px; margin: auto; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: pip-mic-turn 0.9s linear infinite; }
+@keyframes pip-mic-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .pip-info__mic-reload .btn.is-busy::after { animation: none; } }
+@media (max-width: 760px) { .pip-info__mic-reload .btn { width: 100%; height: var(--h-lg); } }
+.pip-info__mic .ws-switch::before { inset: -10px -4px; }
 .pip-info__foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--s-2) var(--s-3); padding-top: var(--s-3); box-shadow: 0 -1px 0 var(--line); font-size: 13px; }
 /* 文字連結的點擊區撐到一般控件的 30（DESIGN §7），字不變大 */
 .pip-info__report { display: inline-flex; align-items: center; min-height: var(--h-sm); color: var(--text-2); }

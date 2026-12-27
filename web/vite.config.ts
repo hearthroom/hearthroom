@@ -65,6 +65,8 @@ export default defineConfig(({ mode }) => ({
     copyPublicDir: mode !== "public-site",
     emptyOutDir: true,
     rollupOptions: {
+      // device-bridge：主站與 device. 之間搬草稿的小頁面（shared/device-bridge.ts）
+      input: ["index.html", "device-bridge.html"].map(page => fileURLToPath(new URL(page, import.meta.url))),
       output: {
         // Keep generated decrement expressions distinct from the retired name prefix.
         minify: { mangle: { reserved: ["hh"] } },

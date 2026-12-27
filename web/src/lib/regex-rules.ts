@@ -86,6 +86,17 @@ export interface RegexRuleSet {
    * 是填進輸入框還是直接送出；缺＝還沒讀到上游的值，照卡片格式判斷（見 openingModeOf）。
    */
   openingMode?: OpeningMode;
+  /**
+   * 卡片宣告要用的裝置權限（目前只有 microphone）。缺＝還沒讀到上游的值，存檔時不送、上游保留原值；
+   * 空陣列＝沒有。不認得的名稱原樣帶著，免得舊分頁把新權限洗掉。規則檔不帶這一項：要作者自己開。
+   */
+  permissions?: string[];
+}
+
+export const usesMicrophone = (set: Pick<RegexRuleSet, "permissions">): boolean => set.permissions?.includes("microphone") === true;
+export function withMicrophone(set: Pick<RegexRuleSet, "permissions">, on: boolean): string[] {
+  const others = (set.permissions ?? []).filter((name) => name !== "microphone");
+  return on ? [...others, "microphone"] : others;
 }
 
 /** 開局呈現：greeting＝開場白開啟對話；page＝玩家從開場網頁與選項開局（點了直接送出）。 */
@@ -472,6 +483,7 @@ export interface AuthorAssetLike {
   openingMode?: string;
   cardCss?: string;
   cardCssDialect?: string;
+  permissions?: string[];
 }
 
 /** 只搬移舊匯入器生成的純 CSS 載體，編輯過的 HTML 與停用規則原樣保留。 */
@@ -508,11 +520,12 @@ export function ruleSetFromAuthorAsset(asset: AuthorAssetLike): RegexRuleSet {
   if (text(asset.openingPage)) set.openingPage = String(asset.openingPage);
   const mode = openingModeFrom(asset.openingMode);
   if (mode) set.openingMode = mode;
+  if (Array.isArray(asset.permissions)) set.permissions = asset.permissions.filter((name) => typeof name === "string");
   migrateLegacyCardCss(set, asset);
   return set;
 }
 
-export function ruleSetToAuthorAsset(set: RegexRuleSet, version: number): Required<Omit<AuthorAssetLike, "openingMode" | "cardCss" | "cardCssDialect">> & { openingMode?: OpeningMode; cardCss?: string; cardCssDialect?: string; rules: RegexRule[]; version: number } {
+export function ruleSetToAuthorAsset(set: RegexRuleSet, version: number): Required<Omit<AuthorAssetLike, "openingMode" | "cardCss" | "cardCssDialect" | "permissions">> & { openingMode?: OpeningMode; permissions?: string[]; cardCss?: string; cardCssDialect?: string; rules: RegexRule[]; version: number } {
   const mountLayer = set.lowered ? "under" : set.mountLayer === "cover" ? "cover" : "over";
   return {
     rules: set.rules.map((r) => ({ id: r.id, name: r.name, find: r.find, replace: r.replace, enabled: r.enabled, ...(r.targets ? { targets: r.targets } : {}), ...(r.cssDialect ? { cssDialect: r.cssDialect } : {}) })),
@@ -524,6 +537,7 @@ export function ruleSetToAuthorAsset(set: RegexRuleSet, version: number): Requir
     ...(typeof set.cardCss === "string" ? { cardCss: set.cardCss, cardCssDialect: set.cardCssDialect ?? "" } : {}),
     // 沒選過就不送，上游保留原值（新卡照卡片格式給預設）
     ...(set.openingMode ? { openingMode: set.openingMode } : {}),
+    ...(set.permissions ? { permissions: set.permissions } : {}),
     version,
   };
 }

@@ -426,11 +426,11 @@ export async function finalizeSealedSubmission(params:{
     WHERE version_id=?6 AND submission_id IS NULL`).bind(receipt.hostedRevisionId,cardId,submissionId,JSON.stringify({...sealed,fandom:fandom.fandom,fandomQid:fandom.qid,fandomKey:fandom.key,fandomSearch:fandom.search,searchName:buildSearchName({...sealed,fandom:fandom.fandom,fandomSearch:fandom.search}),searchText:buildSearchText(sealed),searchBody:buildSearchBody(sealed)}),alternateCover?.key??null,versionId),
    // The final batch also checks the lock. A concurrent R18 save or moderation correction
    // must roll back the quota charge and the version projection together.
-   db.prepare(`INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,content_hash,submitted_at,rating,rating_descriptors,rating_answers,review_length_total,review_worldbook_entries,review_regex_rules,reward_features)
+   db.prepare(`INSERT INTO review_submissions(id,card_id,provider,source_role_id,kind,status,content_hash,submitted_at,rating,rating_descriptors,rating_answers,review_length_total,review_worldbook_entries,review_regex_rules,reward_features,review_microphone)
     SELECT ?1,CASE WHEN ?17 OR (SELECT ratingLock FROM (${authorRatingStateSql("?18","?3","?19")})) IS NULL THEN ?2 END,
-    ?3,?4,?5,'pending',?6,?7,?8,?9,?10,?11,?12,?13,?14
+    ?3,?4,?5,'pending',?6,?7,?8,?9,?10,?11,?12,?13,?14,?20
     WHERE EXISTS(SELECT 1 FROM hosting_versions WHERE version_id=?15 AND submission_id=?16)`)
-    .bind(submissionId,cardId,provider,receipt.hostedRevisionId,existing?.approved_version_id?'re':'first','version:'+receipt.versionId,now,rating.rating,JSON.stringify(rating.descriptors),answers,length.total,counts.worldbookEntries,counts.regexRules,existing?.approved_version_id ? null : cardRewardFeatures(settings),versionId,submissionId,submittedAsR18,memberId,sourceRoleId),
+    .bind(submissionId,cardId,provider,receipt.hostedRevisionId,existing?.approved_version_id?'re':'first','version:'+receipt.versionId,now,rating.rating,JSON.stringify(rating.descriptors),answers,length.total,counts.worldbookEntries,counts.regexRules,existing?.approved_version_id ? null : cardRewardFeatures(settings),versionId,submissionId,submittedAsR18,memberId,sourceRoleId,Number(counts.microphone)),
    ...(submittedAsR18?[rememberSubmittedR18(db,memberId,provider,sourceRoleId,rating,submissionId,now)]:[]),
    db.prepare("INSERT OR IGNORE INTO hosting_replicas(version_id,provider,source_role_id,hosted_revision_id,state,created_at) SELECT version_id,provider,source_role_id,hosted_revision_id,'ready',created_at FROM hosting_versions WHERE version_id=? AND submission_id=?").bind(versionId,submissionId),
    // 作者改稿重送：管理員對舊版開的改判單作廢（審核以最新版為準；作者本來就看不到改判單）

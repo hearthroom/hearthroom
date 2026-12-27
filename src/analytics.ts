@@ -221,6 +221,8 @@ export const BEACON_EVENTS = new Set([
   "stage_left_full",
   // 離頁沒送完的卡片存檔補了三次都沒有結果，丟掉了（detail 是 dropped）。補成、不符、放不下由服務端記（card_save 的 replay_*）
   "card_save_replay",
+  // 遊玩畫布：卡片要用麥克風的結果，以及錄音怎麼結束的（shared/card-microphone.ts）。不帶卡、對話或帳號
+  "card_mic",
   // 線路（換網域）：慢的時候的提示卡（detail 是 shown／switch／all／dismissed）、線路清單（opened／switched／failed）、
   // 換手過場頁（arrived／issue_failed／complete_failed）。subject 只放線路編號 1–4，不放任何帳號或網址
   "routes_prompt", "routes_dialog", "routes_handoff",

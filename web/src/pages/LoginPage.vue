@@ -23,10 +23,10 @@ import { safeReturnTo } from "@/lib/login-return";
 import { currentProvider, legalPage, PROVIDERS } from "@/lib/provider";
 import { availableProviders, chooseProvider, needsSwitchConfirm } from "@/lib/provider-switch";
 import { useSession } from "@/lib/session";
-import { isPlayHost } from "@/lib/site";
+import { isPlayOnlyHost } from "@/lib/site";
 
 /** 看板娘只在站台本身出現；卡片 App 網域（play.*）上的登入頁不放（docs/design/hearthroom-mascot）。 */
-const withMascot = !isPlayHost();
+const withMascot = !isPlayOnlyHost();
 
 const route = useRoute();
 const router = useRouter();

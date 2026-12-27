@@ -8,7 +8,7 @@ import PlayPage from '../src/pages/PlayPage.vue';
 
 const fixture = vi.hoisted(() => ({ playHost: false }));
 vi.mock('../src/lib/site', async original => ({ ...await original<typeof import('../src/lib/site')>(),
-  isPlayHost: () => fixture.playHost, communityHost: () => 'sukisuki.ai' }));
+  isPlayHost: () => fixture.playHost, isPlayOnlyHost: () => fixture.playHost, isDeviceHost: () => false, communityHost: () => 'sukisuki.ai' }));
 vi.mock('../src/lib/stage-host', () => ({ ensureStage: vi.fn(), preloadStage: async () => {}, remergeStageMessages: vi.fn(), stageToasts: { list: [] }, stageNotices: { list: [] } }));
 vi.mock('../src/lib/api', async original => ({ ...await original<typeof import('../src/lib/api')>(),
   fetchCard: async () => { throw Object.assign(new Error('card unavailable'), { status: 503 }); },

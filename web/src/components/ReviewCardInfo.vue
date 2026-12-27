@@ -3,6 +3,7 @@ import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { readTags, readTalkExample } from "@/lib/role-draft";
 import { ratingLocale } from "@/lib/rating";
+import { permissionsText } from "@/lib/review-diff-labels";
 import { RATING_OTHER, RATING_TOPICS } from "../../../shared/content-rating";
 import type { ReviewDetail } from "@/lib/api";
 import RatingMark from "./RatingMark.vue";
@@ -195,6 +196,11 @@ const sectionLabel = (s: Section) => {
         <div v-if="info.authorAsset.mountTrigger" class="field">
           <label>{{ $t("review.mount") }}</label>
           <input class="input" :value="`${info.authorAsset.mountTrigger} · ${info.authorAsset.mountLayer} · ${info.authorAsset.pageMode}`" readonly />
+        </div>
+        <div v-if="info.authorAsset.permissions?.length" class="field" data-permissions>
+          <label>{{ $t("editor.permissions.title") }}</label>
+          <input class="input" :value="permissionsText(info.authorAsset.permissions.join(', '), t)" readonly />
+          <p v-if="info.authorAsset.permissions.includes('microphone')" class="subtle">{{ $t("play.microphone.review") }}</p>
         </div>
         <slot name="openingLink" />
       </section>

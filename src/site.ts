@@ -13,7 +13,7 @@
  * （DNS 衝突、憑證還沒簽），舊家的 API 就轉向一個連不通的地方，等於把還在服務的站台
  * 弄掛。這是 2026-09-05 實際踩過的坑。
  */
-import { PRIMARY_HOST, SITE_HOSTS, siteRootOf, isCardAppHost, SANDBOX_HOST_RE } from '../shared/site-hosts';
+import { PRIMARY_HOST, SITE_HOSTS, siteRootOf, servingRootOf, isCardAppHost, SANDBOX_HOST_RE } from '../shared/site-hosts';
 export const HOST = PRIMARY_HOST;
 export const ALIAS_HOSTS: readonly string[] = SITE_HOSTS.map(host => `www.${host}`);
 export const aliasTarget = (host: string): string | undefined => ALIAS_HOSTS.includes(host) ? siteRootOf(host) : undefined;
@@ -29,7 +29,7 @@ export const PLAY_HOST = `play.${HOST}`;
 export const isPlayHost = (host: string): boolean => isCardAppHost(host.replace(/:\d+$/, "")) || host.replace(/:\d+$/, "") === "play.localhost";
 
 /** 這個主機是不是我們自己（含別名、搬家前的、卡片 App 網域）。用來判斷 referer 算不算站外來源。 */
-export const isSelfHost = (host: string): boolean => !!siteRootOf(host) || SITE_HOSTS.some(root => host === `playground.${root}`) || isSandboxSubdomain(host) || isPlayHost(host);
+export const isSelfHost = (host: string): boolean => !!servingRootOf(host) || SITE_HOSTS.some(root => host === `playground.${root}`) || isSandboxSubdomain(host) || isPlayHost(host);
 
 /** 沙箱卡的殼子網域（c<roleId>.<HOST>）：算自己人，不算站外來源。判式跟 src/sandbox.ts 同一條。 */
 export const isSandboxSubdomain = (host: string): boolean => SANDBOX_HOST_RE.test(host);

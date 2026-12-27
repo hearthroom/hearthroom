@@ -19,6 +19,7 @@ import { useI18n } from "vue-i18n";
 import RouteSpinner from "@/components/routes/RouteSpinner.vue";
 import { authRequest } from "@/lib/managed-auth";
 import { loginPath, safeReturnTo } from "@/lib/login-return";
+import { packPath, unpackPath } from "@/lib/pack-path";
 import { pageTitle } from "@/lib/i18n";
 import {
   ROUTE_TUNING, SwitchError, clearPendingSwitch, currentLine, lineByNumber, pendingSwitch, prepareSwitch, routesState, targetUrl, type Line,
@@ -54,16 +55,6 @@ function sourceLine(): Line | undefined {
   return number === String(formerWebLine.n) ? formerWebLine : lineByNumber(number);
 }
 const from = mode === "complete" ? sourceLine() : here;
-/*
- * 「回哪一頁」放在 # 裡要經過一次語言轉址：vue-router 會把 # 解碼再原樣放回，%26 變回 &，
- * 查詢字串就被切斷。所以這一項用 base64url 包起來（只含 [A-Za-z0-9_-]，怎麼解碼都不變）。
- */
-const packPath = (path: string) => btoa(String.fromCharCode(...new TextEncoder().encode(path))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-function unpackPath(raw: string | null): string | null {
-  if (!raw) return null;
-  try { return new TextDecoder().decode(Uint8Array.from(atob(raw.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0))); }
-  catch { return null; }
-}
 const returnTo = safeReturnTo(mode === "issue" ? pending?.returnTo : unpackPath(fragment.get("to")));
 
 const state = ref<"working" | "failed">("working");

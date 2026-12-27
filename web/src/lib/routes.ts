@@ -15,7 +15,7 @@ import { confirmDialog } from "./confirm";
 import { i18n } from "./i18n";
 import { authRequest, ManagedAuthUnavailable } from "./managed-auth";
 import { isStandalone } from "./pwa";
-import { isPlayHost } from "./site";
+import { isPlayOnlyHost } from "./site";
 
 /** 全部可調的數字集中在這裡，QA 走查後只改這一處。 */
 export const ROUTE_TUNING = {
@@ -53,7 +53,7 @@ export { LINES, currentLine, lineByNumber, lineByOrigin, selectableLines, type L
 export function routesAvailable(o: { hostname?: string; ua?: string } = {}): boolean {
   const hostname = o.hostname ?? location.hostname;
   const ua = o.ua ?? navigator.userAgent;
-  return !!currentLine(hostname) && !isPlayHost(hostname) && (!inAndroidWebView(ua) || nativeRoutesAvailable(ua));
+  return !!currentLine(hostname) && !isPlayOnlyHost(hostname) && (!inAndroidWebView(ua) || nativeRoutesAvailable(ua));
 }
 
 declare global {

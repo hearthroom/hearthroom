@@ -20,7 +20,7 @@ import { ApiError } from '@/lib/api';
 import { ARBITRATION_VALUES, PERSUASION_VALUES, arbitrate, fetchDisagreement, fetchDisagreements, noteTypesOf, sendPersuasion, type AiNoteType, type Arbitration, type DisagreementDetail, type Persuasion } from '@/lib/review-ai-api';
 import { referencePool } from '@/lib/review-ai';
 import { reasonKey } from '@/lib/review-reasons';
-import { reviewDiffFieldLabel } from '@/lib/review-diff-labels';
+import { permissionsText, reviewDiffFieldLabel } from '@/lib/review-diff-labels';
 import { useReviewer } from '@/lib/review';
 import { useModerationMode, useReopenGuidance } from '@/lib/moderation-v2';
 import { useSession } from '@/lib/session';
@@ -98,6 +98,7 @@ const pct = (n: number) => new Intl.NumberFormat(String(locale.value), { style: 
 const update = computed(() => data.value?.update ?? null);
 /** 更新：逐欄列出改前改後（AI 讀到的也是這一份，每邊最多 1,500 字），折疊，點開才看 */
 const fieldLabel = (key: string) => reviewDiffFieldLabel(key, t, te);
+const fieldValue = (key: string, value: string | null) => key === 'asset.permissions' ? permissionsText(value ?? '', t) : value || t('reviewAi.arb.none');
 
 // ---- AI 說服你了嗎 ----
 const persuasion = ref<Persuasion | null>(null);
@@ -239,9 +240,9 @@ const history = computed(() => [...(data.value?.arbitrations ?? [])].reverse());
                   <summary>{{ fieldLabel(f.key) }}</summary>
                   <div class="ai-diff">
                     <p class="ai-label">{{ t('reviewAi.arb.update.before') }}</p>
-                    <p class="ai-text">{{ f.before || t('reviewAi.arb.none') }}</p>
+                    <p class="ai-text">{{ fieldValue(f.key, f.before) }}</p>
                     <p class="ai-label">{{ t('reviewAi.arb.update.after') }}</p>
-                    <p class="ai-text">{{ f.after || t('reviewAi.arb.none') }}</p>
+                    <p class="ai-text">{{ fieldValue(f.key, f.after) }}</p>
                   </div>
                 </details>
               </template>

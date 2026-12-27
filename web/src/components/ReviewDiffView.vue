@@ -29,7 +29,7 @@ export function diffSummaryChips(s: ReviewDiffSummary, t: Translate, n: (v: numb
  * 改動標示不靠顏色：新增＝底線＋淡綠底、刪除＝刪除線＋淡紅底，另有讀屏用的「新增／刪除」。
  * 「只看改動」把沒改的段落收成一行，點開才看；「全文」整段照列。
  */
-import { reviewDiffFieldLabel } from "@/lib/review-diff-labels";
+import { permissionsText, reviewDiffFieldLabel } from "@/lib/review-diff-labels";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ApiError, fetchReviewDiff, type ReviewDiffEntry, type ReviewDiffResult } from "@/lib/api";
@@ -96,7 +96,8 @@ const fieldBlocks = computed(() =>
   (ready.value?.diff.fields ?? []).map((f) => ({
     key: f.key,
     label: fieldLabel(f.key),
-    ops: f.key === "tags" ? tagOps(f.before, f.after) : f.key === "talkExample" ? lineOps(talkText(f.before), talkText(f.after)) : lineOps(f.before, f.after),
+    ops: f.key === "tags" ? tagOps(f.before, f.after) : f.key === "talkExample" ? lineOps(talkText(f.before), talkText(f.after))
+      : f.key === "asset.permissions" ? lineOps(permissionsText(f.before, t), permissionsText(f.after, t)) : lineOps(f.before, f.after),
   })),
 );
 

@@ -7,10 +7,12 @@
  *
  * 純函式 llmsDocs() 負責「產哪些路徑、裝什麼」；vite 外掛只是把它們寫進 dist（dev 時從記憶體出）。
  */
+import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Plugin } from "vite";
+import { bridgePolicy, DEVICE_BRIDGE_PATH, DEVICE_INLINE_SCRIPT, DEVICE_PERMISSIONS, devicePolicy } from "../../shared/device-policy";
 import { PRIMARY_HOST, SITE_HOSTS } from "../../shared/site-hosts";
 
 /** 倉根：由本檔位置推；測試環境（happy-dom）的 import.meta.url 不是 file:，就從工作目錄往上找到 docs/。 */
@@ -122,13 +124,29 @@ export function assetHeaders(): string {
   const cache = ["/mascot/*", "/rating/*"].map(p => `${p}\n  Cache-Control: ${STATIC_CACHE}`);
   // Assets-first navigation can serve legacy card-app routes before the Worker runs.
   const cardApps = SITE_HOSTS.map(host => `https://play.${host}/*\n  X-Robots-Tag: noindex, nofollow`);
-  return llmsHeaders() + "\n" + [...cache, ...cardApps].join("\n\n") + "\n";
+  // 資源層直接出的檔不經過 src/device-host.ts，規則要在這裡帶上。
+  const devices = SITE_HOSTS.map(host => [
+    `https://device.${host}/*`, `Content-Security-Policy: ${devicePolicy(host)}`, `Permissions-Policy: ${DEVICE_PERMISSIONS}`,
+    "Cross-Origin-Opener-Policy: same-origin", "X-Content-Type-Options: nosniff", "X-Robots-Tag: noindex, nofollow",
+  ].join("\n  "));
+  const bridges = SITE_HOSTS.map(host => `https://${host}${DEVICE_BRIDGE_PATH}\n  Content-Security-Policy: ${bridgePolicy(host)}\n  X-Content-Type-Options: nosniff\n  X-Robots-Tag: noindex, nofollow`);
+  return llmsHeaders() + "\n" + [...cache, ...cardApps, ...devices, ...bridges].join("\n\n") + "\n";
+}
+
+/** device. 的規則只放行首繪前那一段行內腳本。它改了、或多出一段，那個網域的頁面就會壞，所以建置時就停下來。 */
+export function checkInlineScript(html: string): void {
+  const inline = [...html.matchAll(/<script(?![^>]*\bsrc=)([^>]*)>([\s\S]*?)<\/script>/g)].filter(m => !/type="application\//.test(m[1]!));
+  const found = inline.map(m => `sha256-${createHash("sha256").update(m[2]!).digest("base64")}`);
+  if (found.length !== 1 || found[0] !== DEVICE_INLINE_SCRIPT) {
+    throw new Error(`web/index.html 的行內腳本跟 shared/device-policy.ts 的 DEVICE_INLINE_SCRIPT 對不上：${found.join(", ")}`);
+  }
 }
 
 /** 建置時寫進 dist；dev server 直接從記憶體回，讓本機也能對 /en/guide.md 這種網址驗。 */
 export function llmsDocsPlugin(): Plugin {
   return {
     name: "hearthroom:llms-docs",
+    transformIndexHtml: { order: "post", handler(html, ctx) { if (ctx.bundle && ctx.path === "/index.html") checkInlineScript(html); } },
     generateBundle() {
       for (const d of llmsDocs()) this.emitFile({ type: "asset", fileName: d.path, source: d.content });
       this.emitFile({ type: "asset", fileName: "_headers", source: assetHeaders() });

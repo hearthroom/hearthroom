@@ -251,6 +251,24 @@ describe("beacon 端點", () => {
     expect(rows[0]).toMatchObject({ from: "play", detail: "platform", route: "", subject: "", locale: "", outcome: "ok", client: "beacon" });
   });
 
+  it("卡片用麥克風只收固定結果，不寫入卡片或任意文字", async () => {
+    await post([
+      { event: "card_mic", from: "play", detail: "denied", route: "/private", subject: "player-id", locale: "raw-value" },
+      { event: "card_mic", from: "play", detail: "stop_player" },
+      { event: "card_mic", from: "play", detail: "platform", subject: "freeform" },
+    ]);
+    const rows = seen("card_mic");
+    expect(rows.map((row) => row.detail)).toEqual(["denied", "stop_player"]);
+    expect(rows[0]).toMatchObject({ from: "play", route: "", subject: "", locale: "", outcome: "ok", client: "beacon" });
+  });
+
+  it("畫布會回報的每一種麥克風結果都收得到", async () => {
+    const results = ["allowed", "denied", "blocked", "unsupported", "no_gesture", "undeclared", "unanswered", "no_device", "failed_device", "failed_sound", "move_failed",
+      "stop_card", "stop_player", "stop_hidden", "stop_device", "stop_left", "stop_fullscreen"];
+    await post(results.map((detail) => ({ event: "card_mic", from: "play", detail })));
+    expect(seen("card_mic").map((row) => row.detail)).toEqual(results);
+  });
+
   it("只把正文空白事件的五個固定分類寫入 AE", async () => {
     const signal = {
       event: "chat_body_missing",

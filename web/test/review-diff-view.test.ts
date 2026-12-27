@@ -196,3 +196,15 @@ it("定案或未驗年齡：只說明，不給一個重試也不會變的按鈕"
   expect(el2.querySelector("[data-diff-error]")!.textContent).toContain(t("review.inactive"));
   expect(el2.querySelector("[data-diff-retry]")).toBeNull();
 });
+
+it("裝置權限的變更寫成畫面上的字，不露內部名稱", async () => {
+  mock.result = { state: "ready", baseKind: "approved", diff: diff({
+    summary: summary({ changedFields: ["asset.permissions"] }), fields: [{ key: "asset.permissions", before: "", after: "microphone" }],
+    worldbook: { added: [], removed: [], modified: [] }, rules: { added: 0, removed: 0, modified: 0, items: [] },
+  }) };
+  const el = await mount();
+  expect(el.textContent).toContain(t("editor.permissions.title"));
+  expect(el.textContent).toContain(t("editor.permissions.off"));
+  expect(el.textContent).toContain(t("editor.permissions.microphone"));
+  expect(el.textContent).not.toMatch(/microphone|asset\./);
+});

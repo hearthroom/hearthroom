@@ -53,7 +53,7 @@ export function moderationSettings(settings: Record<string, unknown>) {
     })),
     openingPage: text(asset.openingPage), openingPageTruncated: asset.openingPageTruncated === true,
     cardFormat: text(asset.cardFormat), openingMode: text(asset.openingMode), pageMode: text(asset.pageMode), cardCss: text(asset.cardCss),
-    mountTrigger: text(asset.mountTrigger), mountLayer: text(asset.mountLayer),
+    mountTrigger: text(asset.mountTrigger), mountLayer: text(asset.mountLayer), permissions: strings(asset.permissions),
   };
 }
 

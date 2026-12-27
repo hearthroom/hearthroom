@@ -11,6 +11,9 @@ import { clearUnsentSaves } from './save-replay';
  *   （沙箱卡在別的 origin，本站刪不到；下次載入時殼也會比對範圍再清）。
  */
 
+/** 玩家對每張卡的麥克風選擇（lib/card-microphone）。鍵放在這裡：登出時那個模組不一定載入過。 */
+export const CARD_MICROPHONE_KEY = "hearthroom.card-microphone";
+
 /** 帳號範圍；沒登入或環境沒有 WebCrypto（非安全來源）就回 null，舞台只用記憶體。 */
 export async function stageStorageScope(namespace: string, player: { accountNumId: number } | null | undefined): Promise<string | null> {
   if (!player || player.accountNumId === undefined || player.accountNumId === null) return null;
@@ -52,6 +55,10 @@ export async function clearStageStorage(timeoutMs = 2000): Promise<void> {
   } catch { /* Storage can be unavailable. */ }
   try { clearUnsentSaves(localStorage); } catch { /* Storage can be unavailable. */ }
   try { sessionStorage.removeItem("moonstage-composer-draft"); } catch { /* Storage can be unavailable. */ }
+  // The player's microphone choice per card (lib/card-microphone), for the same reason.
+  try { localStorage.removeItem(CARD_MICROPHONE_KEY); } catch { /* Storage can be unavailable. */ }
+  // Which drafts were last level with the main site (lib/device-sync).
+  try { localStorage.removeItem("hearthroom.device.synced"); } catch { /* Storage can be unavailable. */ }
   const work = Promise.allSettled([
     ...Array.from(hooks, (fn) => Promise.resolve().then(fn)),
     ...(stageSite ? [stageSite.clearRuleStore({ timeoutMs })] : []),

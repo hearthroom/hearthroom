@@ -1,7 +1,7 @@
 import { CARD_ASSET_HEADERS, cardAssetHeaders, isCardAssetRead, readerKind } from './card-asset-credential';
 import { clientIp } from './client-ip';
 import { API_PROXY_PREFIX } from '../shared/api-proxy';
-import { siteRootOf } from '../shared/site-hosts';
+import { servingRootOf } from '../shared/site-hosts';
 import { everyoneHas, gateMode, ROOM_AI_GATE_TTL_MS } from './feature-gates';
 import type { Env } from './types';
 import { ARKOLINK_OPEN_API, edgeSecretOf, openApiOrigin, previousApiOrigin } from './providers';
@@ -85,7 +85,7 @@ export function roomProxyTarget(path: string): { path: string; roomCode: string 
 export function allowedApiProxyRequest(request: Request): ReturnType<typeof apiProxyRequestPath> {
   const incoming = new URL(request.url);
   const proxy = apiProxyRequestPath(incoming.pathname);
-  if (!proxy || !siteRootOf(incoming.hostname) || /%2f|%5c|\\/i.test(proxy.path)) return null;
+  if (!proxy || !servingRootOf(incoming.hostname) || /%2f|%5c|\\/i.test(proxy.path)) return null;
   const { path } = proxy;
   return path.startsWith('/open/v1/') || reviewTarget(path) || roomProxyTarget(path) || path === '/oauth/token' || path === '/oauth/revoke'
     ? proxy : null;
@@ -283,7 +283,7 @@ export async function proxyApi(request: Request, env: Env): Promise<Response> {
   headers.set('X-Arkolink-Client-IP', client);
   headers.set('X-Arkolink-Edge-Secret', edgeSecret);
   if (isCardAssetRead(target.pathname)) {
-    for (const [name, value] of Object.entries(cardAssetHeaders(env, readerKind(request), target.origin, siteRootOf(new URL(request.url).hostname)))) headers.set(name, value);
+    for (const [name, value] of Object.entries(cardAssetHeaders(env, readerKind(request), target.origin, servingRootOf(new URL(request.url).hostname)))) headers.set(name, value);
   }
   try {
     const upstream = await fetch(new Request(target, {

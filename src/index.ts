@@ -20,6 +20,7 @@ import { reopenMetadataView, stageReopenMetadata, cardForReopen } from "./review
 import { isSiteNoticeId, SITE_NOTICE_ACTIONS, SITE_NOTICE_PATH } from "../shared/site-notice";
 import { siteNoticeResponse } from "./site-notice";
 import { chatDraftRestoreReason } from "../shared/chat-draft-restore";
+import { cardMicrophoneEvent } from "../shared/card-microphone";
 import { stageWayBack } from "../shared/stage-way-back";
 import { isRatingClaimActive } from "./rating-correction";
 import {setCardCommentPin} from './card-comment-pin';
@@ -151,7 +152,9 @@ import { getPublicCampaign } from "./campaign";
 import { authorLine, cardArtPreloads, componentsMeta, downloadMeta, guideMeta, homeMeta, landingMeta, preloadImageTag, renderDefaultShareHead, renderHead, siteOgImage, updatesMeta } from "./head";
 import { aliasTarget, HOST, canonicalUrl, isPlayHost } from "./site";
 import { cardThumbUrl, landingZone } from "../shared/card-thumb";
-import { PRIMARY_HOST, siteRootOf } from "../shared/site-hosts";
+import { PRIMARY_HOST, isDeviceHost, siteRootOf } from "../shared/site-hosts";
+import { forgetPair, serveDeviceHost } from "./device-host";
+import { FORGET_PATH } from "../shared/device-bridge";
 import { draftStateOf, loadMine, publishedTalkCounts, type MineAccess, type MineFilter } from "./mine";
 import { allowsCoverControls, isAdultTag, LOCKABLE_TAGS, lockedDiscoveryKeys, PRESET_TAG_CATALOG, TAG_GROUPS, tagNamesFor } from "../shared/tag-catalog";
 import { ADULT_CONSENT_VERSION } from "../shared/adult-consent";
@@ -3727,8 +3730,9 @@ app.post("/v1/e", async (c) => {
     }
     const draftRestored = event === "chat_draft_restored";
     // 遊玩畫布的固定結果：只收列好的值，其餘欄位一律不寫
-    const fixed = draftRestored || event === "stage_left_full";
-    const detail = draftRestored ? chatDraftRestoreReason(item.detail) : fixed ? stageWayBack(item.detail) : String(item.detail ?? "");
+    const microphone = event === "card_mic";
+    const fixed = draftRestored || microphone || event === "stage_left_full";
+    const detail = draftRestored ? chatDraftRestoreReason(item.detail) : microphone ? cardMicrophoneEvent(item.detail) : fixed ? stageWayBack(item.detail) : String(item.detail ?? "");
     if (fixed && !detail) continue;
     emit(c.env, c.executionCtx, {
       event,
@@ -4203,7 +4207,7 @@ app.get("*", async (c) => {
   const blog = url.pathname.match(BLOG_PAGE);
   if (blog) return blogPage(c, url, blog);
   const play=url.pathname.match(/^(?:\/(?:zh-Hans|en|ja|ko))?\/play\/([^/]+)\/?$/)
-    ??(isPlayHost(url.host)?url.pathname.match(/^\/([1-9]\d{0,11})\/?$/):null);
+    ??(isPlayHost(url.host)||isDeviceHost(url.hostname)?url.pathname.match(/^\/([1-9]\d{0,11})\/?$/):null);
   if(play){
     const resume = url.searchParams.get('resume');
     // Resume is authorized by the member pointer and Provider's owned-history
@@ -4389,45 +4393,55 @@ function refreshPublicCatalogProof(env:Env, trigger:'cron'|'visibility_change') 
     .catch(()=>{console.warn('Scheduled public aggregate proof unavailable');});
 }
 
-export default {
-  async fetch(input: Request, env: Env, ctx: ExecutionContext) {
-    const { request, peer, verified } = await edgeRequest(input, env);
-    const metricsFlushMs = parseMetricsFlushMs(env.METRICS_FLUSH_MS);
-    const scopedEnv = env.DB && metricsFlushMs > 0
-      ? { ...env, DB: bindMetricsDb(env.DB, env.DB, ctx, metricsFlushMs) }
-      : env;
-    const controls = { publicProjection: false, cardQualityUi: false, indexedCatalog: false };
-    const maintenance = await maintenanceResponse(request, scopedEnv, ctx, controls, env.DB);
-    if (maintenance) return maintenance;
-    const path = new URL(request.url).pathname;
-    // Transport is independent of the community schema, HTML transforms and cookies.
-    if (apiProxyRequestPath(path)) {
-      if (peer) ctx.waitUntil(bumpOp(scopedEnv.DB, "edge_identity", "proxy", verified ? "verified" : "fallback"));
-      const response = await proxyApi(request, scopedEnv);
-      ctx.waitUntil(bumpApiProxy(scopedEnv.DB, request, response.status, scopedEnv.API_PROXY_METRIC_KEY));
-      return response;
-    }
-    // The maintenance controller reads through its own primary session.
-    // A generic request session has no withSession API and must not replace its binding.
-    if (path === "/internal/community/draft-transfer-gate" || path === CARD_REWARD_PUBLICATION_PATH || path === PROVIDER_ENVELOPE_PATH) {
-      return app.fetch(request, scopedEnv, ctx);
-    }
-    const d1 = withD1Session(request, {
-      ...env,
-      proofShadowDb: env.DB,
-      siteSessionRead: {},
-      ...(controls.publicProjection ? { PUBLIC_CANDIDATE_PROJECTION_ACTIVE: true } : {}),
-      ...(controls.cardQualityUi ? { CARD_QUALITY_UI_ACTIVE: true } : {}),
-      INDEXED_CATALOG_ACTIVE: controls.indexedCatalog,
-    });
-    const requestEnv = d1.env.DB && metricsFlushMs > 0
-      ? { ...d1.env, DB: bindMetricsDb(d1.env.DB, env.DB, ctx, metricsFlushMs) }
-      : d1.env;
-    const response = d1.finish(await app.fetch(request, requestEnv, ctx));
-    if (response.ok && aggregateProofPeriod(env) && isPublicCatalogMutation(request)) {
-      ctx.waitUntil(refreshPublicCatalogProof(env,'visibility_change'));
-    }
+async function serve(input: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
+  const { request, peer, verified } = await edgeRequest(input, env);
+  const metricsFlushMs = parseMetricsFlushMs(env.METRICS_FLUSH_MS);
+  const scopedEnv = env.DB && metricsFlushMs > 0
+    ? { ...env, DB: bindMetricsDb(env.DB, env.DB, ctx, metricsFlushMs) }
+    : env;
+  const controls = { publicProjection: false, cardQualityUi: false, indexedCatalog: false };
+  const maintenance = await maintenanceResponse(request, scopedEnv, ctx, controls, env.DB);
+  if (maintenance) return maintenance;
+  const path = new URL(request.url).pathname;
+  // Transport is independent of the community schema, HTML transforms and cookies.
+  if (apiProxyRequestPath(path)) {
+    if (peer) ctx.waitUntil(bumpOp(scopedEnv.DB, "edge_identity", "proxy", verified ? "verified" : "fallback"));
+    const response = await proxyApi(request, scopedEnv);
+    ctx.waitUntil(bumpApiProxy(scopedEnv.DB, request, response.status, scopedEnv.API_PROXY_METRIC_KEY));
     return response;
+  }
+  // The maintenance controller reads through its own primary session.
+  // A generic request session has no withSession API and must not replace its binding.
+  if (path === "/internal/community/draft-transfer-gate" || path === CARD_REWARD_PUBLICATION_PATH || path === PROVIDER_ENVELOPE_PATH) {
+    return app.fetch(request, scopedEnv, ctx);
+  }
+  const d1 = withD1Session(request, {
+    ...env,
+    proofShadowDb: env.DB,
+    siteSessionRead: {},
+    ...(controls.publicProjection ? { PUBLIC_CANDIDATE_PROJECTION_ACTIVE: true } : {}),
+    ...(controls.cardQualityUi ? { CARD_QUALITY_UI_ACTIVE: true } : {}),
+    INDEXED_CATALOG_ACTIVE: controls.indexedCatalog,
+  });
+  const requestEnv = d1.env.DB && metricsFlushMs > 0
+    ? { ...d1.env, DB: bindMetricsDb(d1.env.DB, env.DB, ctx, metricsFlushMs) }
+    : d1.env;
+  const response = d1.finish(await app.fetch(request, requestEnv, ctx));
+  if (response.ok && aggregateProofPeriod(env) && isPublicCatalogMutation(request)) {
+    ctx.waitUntil(refreshPublicCatalogProof(env,'visibility_change'));
+  }
+  return response;
+}
+
+export default {
+  fetch(input: Request, env: Env, ctx: ExecutionContext) {
+    const url = new URL(input.url);
+    if (!isDeviceHost(url.hostname)) {
+      if (url.pathname !== FORGET_PATH) return serve(input, env, ctx);
+      return forgetPair(input, request => serve(request, env, ctx)).then(done => done ?? new Response("not found", { status: 404 }));
+    }
+    return serveDeviceHost(input, request => serve(request, env, ctx),
+      answer => { if (env.DB) ctx.waitUntil(bumpOp(env.DB, "device_host", "request", answer)); });
   },
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     const metricsFlushMs = parseMetricsFlushMs(env.METRICS_FLUSH_MS);

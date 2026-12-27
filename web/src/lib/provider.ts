@@ -152,7 +152,7 @@ function officialProxy(): string | undefined {
   if (typeof location === 'undefined' || !location.origin || location.origin === 'null') return;
   const origin = new URL(location.origin);
   const hosts = (import.meta.env.VITE_ARKOLINK_PROXY_HOSTS ?? "sukisuki.chat,sukisuki.pro,qimengchat.com,qimengchat1.com").split(",").map(h => h.trim()).filter(Boolean);
-  if (origin.protocol === "https:" && hosts.some(h => [h, `play.${h}`, `www.${h}`].includes(origin.hostname))) {
+  if (origin.protocol === "https:" && hosts.some(h => [h, `play.${h}`, `www.${h}`, `device.${h}`].includes(origin.hostname))) {
     return `${origin.origin}${API_PROXY_PREFIX}`;
   }
 }

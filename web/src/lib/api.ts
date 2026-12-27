@@ -789,6 +789,8 @@ export interface ReviewQueueItem {
   /** 世界書全部條目數、正規表示式全部規則數（含停用）；null 或沒有＝不知道，不標 */
   worldbookEntries?: number | null;
   regexRules?: number | null;
+  /** 這一版宣告要用麥克風；功能關著時一律 false */
+  microphone?: boolean;
   /** 冷凍並討論：有人把這張卡擋下來了；null 或沒有＝沒冷凍 */
   hold?: ReviewHold | null;
   /** 審核員對已發布的卡發起的重新審核 */
@@ -1007,6 +1009,8 @@ export interface ReviewDetail {
       cardCssDialect?: string;
       /** 開局呈現：只在跟卡片格式的預設不同時才帶（見 card-transfer-resources）。 */
       openingMode?: string;
+      /** 有宣告裝置權限才帶。 */
+      permissions?: string[];
     };
     hashes: { card: string; welcome: string; worldbook: string; authorAsset: string; content: string };
     reviewLength?:ReviewLength;
@@ -2279,6 +2283,8 @@ export interface AuthorAsset {
   cardCssDialect?: string;
   /** 開局呈現（greeting｜page）。舊上游不帶就是沒有，編輯頁照卡片格式判斷。 */
   openingMode?: string;
+  /** 卡片宣告要用的裝置權限。舊上游不帶。 */
+  permissions?: string[];
   /** 開場網頁的大小（UTF-8 位元組）。超過 512 KB 時 openingPage 是空的，只有大小與讀取網址；舊上游不帶。 */
   openingPageBytes?: number;
   /** 讀整份開場網頁的 API 路徑（相對於上游，例如 /open/v1/role/author-asset/opening?roleId=…）。 */
@@ -2319,6 +2325,7 @@ const asAuthorAsset = (b: Partial<AuthorAsset>): AuthorAsset => ({
   ...(typeof b.cardCss === "string" ? { cardCss: b.cardCss } : {}),
   ...(typeof b.cardCssDialect === "string" ? { cardCssDialect: b.cardCssDialect } : {}),
   ...(b.openingMode ? { openingMode: b.openingMode } : {}),
+  ...(Array.isArray(b.permissions) ? { permissions: b.permissions } : {}),
   ...(typeof b.openingPageBytes === "number" && b.openingPageBytes >= 0 ? { openingPageBytes: b.openingPageBytes } : {}),
   ...(typeof b.openingPageUrl === "string" && b.openingPageUrl ? { openingPageUrl: b.openingPageUrl } : {}),
   ...(b.openingPageExpired === true ? { openingPageExpired: true } : {}),

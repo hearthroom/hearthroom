@@ -18,6 +18,8 @@ import { accountToken, connectAccount } from '@/lib/connections';
 import { DEFAULT_PROVIDER, currentProvider, apiBaseOf, type ProviderId } from '@/lib/provider';
 import { platformPath } from '@/lib/distribution';
 import { ensurePlayAuthorization } from "@/lib/play-authorization";
+import { keepThroughMove } from "@/lib/device-page";
+import { pullFromMain, takeDrafts } from "@/lib/device-sync";
 import { ensureStage, preloadStage, dismissStageNotice, remergeStageMessages, stageNotices, stageToasts } from "@/lib/stage-host";
 import { setSandboxCard } from "@/lib/sandbox-card";
 import { useSession } from "@/lib/session";
@@ -37,7 +39,7 @@ import { roomsDecided } from "@/lib/features";
 import { isManagedAuth } from "@/lib/managed-auth";
 import { applyCardHead } from "@/lib/card-manifest";
 import { requestInstallToast } from "@/lib/pwa";
-import { communityHost, isPlayHost, mainSiteLinks } from "@/lib/site";
+import { communityHost, isDeviceHost, isPlayHost, isPlayOnlyHost, mainSiteLinks } from "@/lib/site";
 import { playReportEntry, registerPlayCard } from "@/lib/play-social";
 import { resolveShareToken, setPlayShare, setPlayShareRef, shareContextOf, shareTokenOf } from "@/lib/play-share";
 import { setAuthorPlaytest } from "@/lib/play-author";
@@ -101,6 +103,7 @@ const historyBootstrap = shallowRef<{conversationId?:string;resumeConversationId
  */
 const queryText = (v: unknown) => (typeof v === "string" && v ? v : undefined);
 const workshopProps = shallowRef({ wsCapacity: queryText(route.query.wsCapacity), wsTrial: queryText(route.query.wsTrial), wsOpening: queryText(route.query.wsOpening) });
+if (workshopProps.value.wsCapacity) keepThroughMove({ wsCapacity: workshopProps.value.wsCapacity });
 if (workshopProps.value.wsCapacity) void router.replace({ query: { ...route.query, wsCapacity: undefined }, hash: route.hash });
 const Stage = shallowRef<Component | null>(null);
 const error = shallowRef("");
@@ -164,6 +167,8 @@ watch(roleId, () => { document.title = pageTitle(t("play.title")); }, { immediat
 // 裝下去的就是它（lib/card-manifest.ts）。私有卡也以數字卡號解析，內容仍由來源平台授權。
 // 主站的對話頁不換：卡片只該有一個 App 身分，就是卡片 App 網域上那個。
 const playApp = isPlayHost();
+/** 網址是 /<卡號>/ 的網域：卡片 App 與 device. */
+const playOnly = isPlayOnlyHost();
 const cardNumber = shallowRef<string>("");
 // 讀卡失敗時還沒有解析結果；卡片頁也接受網址上的卡號／舊 roleId。
 const cardPagePath = computed(() => `/cards/${encodeURIComponent(cardNumber.value || routeId.value)}`);
@@ -185,6 +190,7 @@ async function adopt(resolved: Awaited<ReturnType<typeof resolvePlayCard>>, prov
   historyBootstrap.value = {conversationId:resolved.conversationId,resumeConversationId:resolved.resumeConversationId,pointerRoleId:resolved.pointerRoleId,readOnly:resolved.readOnly,reason:resolved.reason,title:resolved.title};
   if (resolved.card && !intro.value) intro.value = { name: displayName(resolved.card.name ?? "", locale.value), art: resolved.card.avatarUrl ?? "", backdrop: resolved.card.landscapeUrl ?? "" };
   roleId.value = resolved.roleId;
+  if (isDeviceHost()) takeDrafts(resolved.roleId);
   reportCard.value = resolved.authorSource || route.query.mode === "source" || typeof route.query.review === "string"
     ? null : resolved.card ?? null;
   // 沙箱殼的網址跟著卡號（換版不換）；只認這一組伺服器解析出的 roleId→卡號
@@ -199,7 +205,7 @@ async function adopt(resolved: Awaited<ReturnType<typeof resolvePlayCard>>, prov
   if (stale()) return false;
   if (playApp) applyCardHead(resolved.card, locale.value);
   if (routeId.value !== resolved.number) {
-    const destination = { path: playApp ? `/${resolved.number}/` : route.path.replace(/[^/]+\/?$/, resolved.number), query: route.query, hash: route.hash };
+    const destination = { path: playOnly ? `/${resolved.number}/` : route.path.replace(/[^/]+\/?$/, resolved.number), query: route.query, hash: route.hash };
     canonicalNavigation = router.resolve(destination).fullPath;
     await router.replace(destination);
     canonicalNavigation = "";
@@ -359,6 +365,8 @@ onMounted(() => {
     let roomCode: string | null = null;
     try {
       void preloadStage();
+      if (isDeviceHost()) await pullFromMain();
+      if (stale()) return;
       const provider = playProvider(route.query.provider);
       recoveryProvider = provider;
       // Stage installs its API and credential host once per document.
@@ -449,6 +457,13 @@ onMounted(() => {
         [authorized, , resolved] = await Promise.all([authorization, profileReady, cardRead]);
       }
       if (!authorized || stale()) return;
+      // 換網址時選好的存檔放在網址上（lib/device-page）：收進這一筆瀏覽紀錄就從網址拿掉
+      const archive = queryText(route.query.archive);
+      if (archive) {
+        await router.replace({ query: { ...route.query, archive: undefined }, hash: route.hash });
+        if (stale()) return;
+        rememberArchive(provider, archive);
+      }
       if (!reviewId && !roomCode && typeof route.query.resume !== "string") {
         const selected = rememberedArchive(provider);
         if (selected) {
@@ -524,7 +539,7 @@ onMounted(() => {
         const number = await authorPlaytest(routeId.value, recoveryProvider, contentLang(locale.value));
         if (stale()) return;
         if (number && session.me?.accountNumId === actor) {
-          authorDraftHref.value = platformPath(lp(`${playApp ? `/${number}/` : `/play/${number}`}?mode=source`), recoveryProvider);
+          authorDraftHref.value = platformPath(lp(`${playOnly ? `/${number}/` : `/play/${number}`}?mode=source`), recoveryProvider);
         }
       }
       error.value = !backToReview.value ? t("play.loadFailed") : status === 410 ? t("review.inactive") : t("play.claimFirst");
@@ -541,7 +556,7 @@ watch(locale, () => { void remergeStageMessages(); });
 <template>
   <div class="play" tabindex="-1">
     <component :is="Stage" v-if="Stage" :key="roleId" :role-id="roleId" :conversation-id="historyBootstrap.conversationId" :resume-conversation-id="historyBootstrap.resumeConversationId" :read-only="historyBootstrap.readOnly" :access-reason="historyBootstrap.reason" :history-title="historyBootstrap.title" :ws-capacity="workshopProps.wsCapacity" :ws-trial="workshopProps.wsTrial" :ws-opening="workshopProps.wsOpening" @opening-progress="openingProgress = $event" @archive-deleted="onArchiveDeleted" @archive-changed="onArchiveChanged" />
-    <RegionUnavailable v-else-if="regionBlocked" :href="playApp ? homeUrl : undefined" />
+    <RegionUnavailable v-else-if="regionBlocked" :href="playOnly ? homeUrl : undefined" />
     <div v-else-if="error || gated" class="play__state" :class="{ 'play__state--author': authorDraftHref || retryableError }">
       <AdultGate v-if="gated" :unrated="gateUnrated" @enabled="gated && retry++" />
       <div v-else role="alert">
@@ -551,17 +566,17 @@ watch(locale, () => { void remergeStageMessages(); });
       <RouterLink v-if="conversationMissing" class="btn" :to="reopenCard">{{ $t('play.reopenCard') }}</RouterLink>
       <div v-else-if="retryableError" class="play__recovery-actions">
         <button type="button" class="btn btn--primary btn--lg" @click="retry++">{{ $t('state.refresh') }}</button>
-        <a v-if="playApp" class="btn btn--lg" :href="cardPageUrl">{{ $t('play.backToCard') }}</a>
+        <a v-if="playOnly" class="btn btn--lg" :href="cardPageUrl">{{ $t('play.backToCard') }}</a>
         <RouterLink v-else class="btn btn--lg" :to="lp(cardPagePath)">{{ $t('play.backToCard') }}</RouterLink>
       </div>
       <div v-else-if="authorDraftHref" class="play__recovery-actions">
         <a class="btn btn--primary btn--lg" :href="authorDraftHref">{{ $t('card.owner.playDraft') }}</a>
-        <a v-if="playApp" class="btn btn--lg" :href="cardPageUrl">{{ $t('play.backToCard') }}</a>
+        <a v-if="playOnly" class="btn btn--lg" :href="cardPageUrl">{{ $t('play.backToCard') }}</a>
         <RouterLink v-else class="btn btn--lg" :to="lp(cardPagePath)">{{ $t('play.backToCard') }}</RouterLink>
       </div>
-      <a v-else-if="backToReview && playApp" class="btn" :href="`https://${communityHost()}${lp(reviewPath)}`">{{ $t("play.backToReview") }}</a>
+      <a v-else-if="backToReview && playOnly" class="btn" :href="`https://${communityHost()}${lp(reviewPath)}`">{{ $t("play.backToReview") }}</a>
       <RouterLink v-else-if="backToReview" class="btn" :to="lp(reviewPath)">{{ $t("play.backToReview") }}</RouterLink>
-      <a v-else-if="playApp" class="btn" :href="cardPageUrl">{{ $t("play.backToCard") }}</a>
+      <a v-else-if="playOnly" class="btn" :href="cardPageUrl">{{ $t("play.backToCard") }}</a>
       <RouterLink v-else class="btn" :to="lp(cardPagePath)">{{ $t("play.backToCard") }}</RouterLink>
       <RouterLink v-if="error && !session.me && !backToReview && isManagedAuth()" class="btn btn--ghost" :to="errorLoginHref">{{ $t('nav.login') }}</RouterLink>
     </div>
@@ -618,6 +633,8 @@ watch(locale, () => { void remergeStageMessages(); });
 .play__notice:lang(ja) { word-break: auto-phrase; }
 /* 會停留的提示：手機讓開頂列的返回與選單鍵 */
 @media (max-width: 760px) { .play__toasts:has(.play__notice) { top: calc(56px + env(safe-area-inset-top, 0px)); } }
+/* 全螢幕時錄音中的小標示在頂端正中央，提示往下讓 */
+.play:has(#lt-mic-live[data-full]:not([hidden])) .play__toasts { top: calc(56px + env(safe-area-inset-top, 0px)); }
 @media (max-width: 480px) {
   .play__notice.action-toast { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--s-2); }
   .play__notice :deep([data-toast-action]) { grid-row: 2; grid-column: 1 / -1; justify-self: end; min-height: var(--h-lg); }

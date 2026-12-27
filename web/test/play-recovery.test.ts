@@ -15,7 +15,7 @@ vi.mock('../src/lib/connections',()=>({accountToken:async()=>'fixture-token',con
 vi.mock('../src/lib/library',async original=>({...await original<typeof import('../src/lib/library')>(),libraryRequest:mocks.library}));
 vi.mock('../src/lib/owned-history',async original=>({...await original<typeof import('../src/lib/owned-history')>(),fetchOwnedHistory:mocks.owned}));
 vi.mock('../src/lib/distribution',async original=>({...await original<typeof import('../src/lib/distribution')>(),copies:mocks.copies}));
-vi.mock('../src/lib/site',async original=>({...await original<typeof import('../src/lib/site')>(),isPlayHost:()=>mocks.playApp}));
+vi.mock('../src/lib/site',async original=>({...await original<typeof import('../src/lib/site')>(),isPlayHost:()=>mocks.playApp,isPlayOnlyHost:()=>mocks.playApp}));
 vi.mock('../src/lib/api',async original=>({...await original<typeof import('../src/lib/api')>(),fetchCard:mocks.card,fetchCardPlatforms:mocks.platforms}));
 vi.mock('../src/lib/share-ref',()=>({currentReferralCode:async()=>null}));
 vi.mock('../src/lib/card-manifest',()=>({applyCardHead:vi.fn()}));

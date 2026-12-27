@@ -12,6 +12,17 @@ declare module "moonstage/stage" {
   export interface StageHost {
     /** After Back leaves a card's full stage, the stage offers the way back in when the card does not. */
     stageWayBack?: boolean;
+    /** Cards using the microphone: the site keeps the switch and the player's choice (lib/card-microphone). */
+    microphone?: {
+      /** null: the site has not answered yet. */
+      enabled(): boolean | null;
+      onChange?(fn: () => void): () => void;
+      /** Cards that record play on a host of their own (lib/device-page). */
+      page?: { recording: boolean; supported(): boolean; move(declared: boolean): boolean | Promise<boolean> };
+      choice: { get(roleId: string): "allowed" | "denied" | null; set(roleId: string, choice: "allowed" | "denied" | null): void };
+      setCard?(roleId: string, card: { choice: "allowed" | "denied" | null; choose: (allowed: boolean) => void } | null): void;
+      count?(event: string): void;
+    };
     chatDeviceToken?(): string;
     workshopWindow?: {
       allowed(roleId: string): boolean;

@@ -4,6 +4,7 @@ import { clearStageStorage } from './stage-storage';
 import { scopedStorageKeys } from './credential-store';
 import { configureProviderCompatibility } from './provider-compatibility';
 import { i18n } from './i18n';
+import { AUTH_CHANGE_KEY as changeKey, noteAuthChange as notifyOtherTabs } from './signout-note';
 
 let mode: boolean | undefined;
 let loading: Promise<boolean> | undefined;
@@ -28,10 +29,6 @@ export class ManagedCallbackStateInvalid extends Error {
 }
 export function isManagedAuth(){return mode===true;}
 
-const changeKey='hearthroom.auth.change';
-function notifyOtherTabs(action:'logout'|'disconnect',provider?:ProviderId){
-  try{localStorage.setItem(changeKey,JSON.stringify({action,provider,nonce:crypto.randomUUID()}));}catch{/* Storage-disabled browsers keep the server-side fence. */}
-}
 if(typeof window!=='undefined')window.addEventListener('storage',event=>{
   if(mode!==true||event.key!==changeKey||!event.newValue)return;
   try{

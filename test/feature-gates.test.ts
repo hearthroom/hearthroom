@@ -9,7 +9,7 @@ import { upsertCard } from "../src/cards";
 import { GAME_API, carriesGameFields, featureOn, scrubGameFields } from "../src/feature-gates";
 import worker from "../src/index";
 import { upstream } from "../src/upstream";
-import { appAdmins, bearer, eventsGate, gamesGate, makeMember, makeReviewer, resetDb, restoreUpstream, role, roomAiGate, roomsGate, whoAmI } from "./helpers";
+import { appAdmins, bearer, eventsGate, gamesGate, makeMember, makeReviewer, microphoneGate, resetDb, restoreUpstream, role, roomAiGate, roomsGate, whoAmI } from "./helpers";
 import type { Env } from "../src/types";
 
 const MEMBER = 5101;
@@ -222,5 +222,16 @@ describe("room APIs", () => {
       const got = await call(path, OUTSIDER);
       expect([got.status, got.json]).toEqual([nowhere.status, nowhere.json]);
     }
+  });
+});
+
+describe("microphone gate", () => {
+  it("is off for everyone until it is opened, and never opens another feature", async () => {
+    expect((await call("/v1/me/features")).json).toEqual({});
+    await microphoneGate("on");
+    expect((await call("/v1/me/features")).json).toEqual({ microphone: true });
+    expect((await call("/v1/me/features", MEMBER)).json).toEqual({ games: true, microphone: true });
+    await microphoneGate("off");
+    expect((await call("/v1/me/features", OUTSIDER)).json).toEqual({});
   });
 });

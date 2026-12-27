@@ -231,6 +231,14 @@ function compute(baseIn: unknown, curIn: unknown, detailed: boolean): ReviewDiff
     if (detailed) fields.push({ key, before, after });
   }
 
+  // 裝置權限是一個宣告，不是作者寫的字：列出變更，但不計入改動字數
+  const permissionsA = strList(assetA.permissions).join(', ');
+  const permissionsB = strList(assetB.permissions).join(', ');
+  if (permissionsA !== permissionsB) {
+    changedFields.push('asset.permissions');
+    if (detailed) fields.push({ key: 'asset.permissions', before: permissionsA, after: permissionsB });
+  }
+
   const openA = str(grA.welcome);
   const openB = str(grB.welcome);
   const opening = { changed: openA !== openB, charsBefore: effectiveCharacters(openA), charsAfter: effectiveCharacters(openB) };

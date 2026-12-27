@@ -8,7 +8,7 @@ import { watch } from "vue";
 import MaintenanceNotice from "./components/MaintenanceNotice.vue";
 import { createMaintenanceMonitor, maintenanceLocale } from "./lib/maintenance";
 import { applyLocale, detectLocale } from "./lib/i18n";
-import { isPlayHost } from "./lib/site";
+import { isPlayOnlyHost } from "./lib/site";
 import { useAppearance } from "./lib/appearance";
 import { i18n } from "./lib/i18n";
 import { loadLanding } from "./lib/landing-module";
@@ -69,7 +69,7 @@ const noticeRoot = document.createElement('div');
 noticeRoot.id = 'maintenance-root';
 document.body.append(noticeRoot);
 useAppearance().init();
-const initialLocale = maintenanceLocale(location.pathname, location.search, isPlayHost(), detectLocale());
+const initialLocale = maintenanceLocale(location.pathname, location.search, isPlayOnlyHost(), detectLocale());
 // 登入設定與對話頁的讀卡跟維護狀態同時問，不等語言包與維護狀態回來；維護中或問不到，startSite 會照舊再問
 void managedAuth().catch(() => {});
 startEarlyPlayCard(initialLocale);

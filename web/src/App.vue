@@ -43,7 +43,7 @@ import { SITE } from "@/lib/site";
 import { siteLockup, siteName } from "../../shared/site-name";
 import { installPrompt, openInstall } from "@/lib/pwa";
 import { shouldShowDownloadEntry } from "@/lib/download";
-import { isPlayHost } from "@/lib/site";
+import { isPlayHost, isPlayOnlyHost } from "@/lib/site";
 import { loginPath } from "@/lib/login-return";
 import NewMark from "@/components/NewMark.vue";
 import CoachTour from "@/components/CoachTour.vue";
@@ -138,7 +138,7 @@ const likelyMember = computed(() => !!session.me || (!session.ready && signedInG
 const headerWidth = ref(window.innerWidth);
 // 站務導覽多一個長入口；窄桌機沿用帳號選單內的外觀、語言與社群入口。
 const compactHeader = computed(() => headerWidth.value < 1080 || headerWidth.value < 1280 && (reviewerStore.likely || reviewerStore.blogWriter));
-provide(petMenuKey, computed(() => !route.meta.bare && !route.meta.readingNotice && !route.meta.petAway && !isPlayHost()));
+provide(petMenuKey, computed(() => !route.meta.bare && !route.meta.readingNotice && !route.meta.petAway && !isPlayOnlyHost()));
 const mainElement = ref<HTMLElement | null>(null);
 // The editor's same-origin play preview shares the notice already in its shell.
 const noticeBelongsToParent = window.frameElement?.hasAttribute("data-site-notice-hosted") === true;
@@ -284,7 +284,7 @@ const idle = (cb: () => void) => (typeof requestIdleCallback === "function" ? re
 // 會先讀一份繁體摘要、馬上又讀一份簡體（卡片頁實測 2026-10-22）
 void router.isReady().then(() => {
   if (route.meta.bare) entryConsumed = true;
-  watch(locale, (l) => { if (!isPlayHost()) idle(() => { void updates.load(l); }); }, { immediate: true });
+  watch(locale, (l) => { if (!isPlayOnlyHost()) idle(() => { void updates.load(l); }); }, { immediate: true });
 });
 // 到了某則說明「去試試」的那一頁，就當作用過它的入口，那裡的「新」收起來
 router.afterEach((to) => { updates.visited(to.path); });
@@ -434,7 +434,7 @@ onMounted(() => document.addEventListener("keydown", onSlash));
         <AppearanceMenu v-if="!compactHeader" />
         <!-- 介紹頁的訪客：窄頁首也常駐語言選擇器（≤860 只留地球；owner 12/11、ui.md v9.2 §4.1）。已登入的人在帳號選單裡換 -->
         <LocaleSwitch v-if="!compactHeader || (landingShown && !session.me)" />
-        <PassEntry v-if="session.me && festiveOn() && !isPlayHost()" />
+        <PassEntry v-if="session.me && festiveOn() && !isPlayOnlyHost()" />
         <NotificationBell :claim-entry="claimAnnouncementEntry" :blocked="!!maintenance?.value.enabled || !!session.restoreError || headerOverlays.size > 0" />
         <AccountMenu v-if="session.me" :compact="compactHeader" />
         <button v-else-if="session.restoreError && !route.meta.auth" type="button" class="btn btn--lg" :disabled="!session.ready" :aria-busy="!session.ready" :title="$t('state.serverBusy')" @click="session.retryRestore()">{{ $t('linked.retry') }}</button>
@@ -462,16 +462,16 @@ onMounted(() => document.addEventListener("keydown", onSlash));
   <template v-if="skin && !route.meta.bare">
     <div class="skin-bg" aria-hidden="true" />
     <SkinFx v-if="fx" />
-    <SkinGiftEntry v-if="session.me && !isPlayHost()" :inert="headerOverlays.size > 0" />
+    <SkinGiftEntry v-if="session.me && !isPlayOnlyHost()" :inert="headerOverlays.size > 0" />
   </template>
   <CheckinHint v-if="onBoardPage && likelyMember && !route.meta.bare" />
-  <PassLevelUp v-if="session.me && festiveOn() && !isPlayHost() && (onBoardPage || route.path === lp('/pass'))" />
+  <PassLevelUp v-if="session.me && festiveOn() && !isPlayOnlyHost() && (onBoardPage || route.path === lp('/pass'))" />
   <RouteArrivalNotice v-if="routesOn && !route.meta.bare" />
   <main id="main" ref="mainElement" tabindex="-1" :inert="headerOverlays.size > 0" :class="{ 'site-main': !route.meta.bare, 'site-main--workspace': route.meta.workspace, 'site-main--one-screen': route.meta.oneScreen, 'main--bare': route.meta.bare }"><SessionConnectionGate><RouterView /></SessionConnectionGate></main>
   <CoachTour v-if="stageAvailable" />
   <NewcomerTour v-if="stageAvailable" />
   <!-- 桌寵兼嚮導：玩卡頁與沙盒（bare、卡片 App 網域）不出現，其他每一頁都在 -->
-  <SukiPet :list-end-allowed="listEndHolds.size === 0 && (!onBoardPage || ['following', 'authors'].includes(String(route.query.mode)) || boardListEnd)" :inert="headerOverlays.size > 0" v-if="!route.meta.bare && !isPlayHost() && !route.meta.readingNotice" />
+  <SukiPet :list-end-allowed="listEndHolds.size === 0 && (!onBoardPage || ['following', 'authors'].includes(String(route.query.mode)) || boardListEnd)" :inert="headerOverlays.size > 0" v-if="!route.meta.bare && !isPlayOnlyHost() && !route.meta.readingNotice" />
   <!-- 卡片預覽：任何清單裡的磚按封面右下角的鈕打開，全站只有一個 -->
   <CardPreview />
   <ConfirmDialog />

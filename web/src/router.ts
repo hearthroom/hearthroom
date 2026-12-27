@@ -14,7 +14,8 @@ import { signedInGuess, signedInHint } from "./lib/signin-hint";
 import { can } from "./lib/provider";
 import { xmasSwitch } from "./lib/pass";
 import { updateMarkdownTwin } from "./lib/markdown-twin";
-import { isPlayHost } from "./lib/site";
+import { goingToDevice } from "./lib/device-page";
+import { isDeviceHost, isPlayOnlyHost, mainSiteLinks } from "./lib/site";
 import { setSurface } from "./lib/track";
 import { ga4PageView } from "./lib/ga4";
 import { captureGa4Source } from "./lib/ga4-attribution";
@@ -231,20 +232,32 @@ const pages: RouteRecordRaw[] = [
   },
   { path: "auth/callback", component: () => import("./pages/CallbackPage.vue"), meta: { adultLogin: "callback" } },
   // 換線路時帶著登入：原站與目的站各一個過場頁（伺服器那一跳 /auth/route/prepare 沒有畫面）
-  { path: "auth/route/issue", component: () => import("./pages/RouteHandoffPage.vue"), meta: { bare: true, handoff: "issue" } },
+  { path: "auth/route/issue", component: () => goingToDevice() ? import("./pages/DeviceHandoffPage.vue") : import("./pages/RouteHandoffPage.vue"), meta: { bare: true, handoff: "issue" } },
   { path: "auth/route/complete", component: () => import("./pages/RouteHandoffPage.vue"), meta: { bare: true, handoff: "complete" } },
   // 404 也在語言前綴底下：/en/nope 要看到英文的 404，而不是被換回預設語言
   { path: ":pathMatch(.*)*", component: () => import("./pages/NotFoundPage.vue") },
 ];
 
+/** device. 沒有首頁：登入後沒有要回的卡，或從找不到的頁離開，都到主站首頁。 */
+function toMainHome(to: RouteLocationNormalized): false {
+  const main = mainSiteLinks({ locale: localeOf(to), lp: (path) => path });
+  location.replace(main.origin + main.lp("/"));
+  return false;
+}
+
 /**
- * 卡片 App 網域（lib/site.ts 的 isPlayHost）只有三種頁：/<roleId>/ 是那張卡的對話頁，加上登入與回調。
+ * 卡片 App 網域與 device.（lib/site.ts 的 isPlayOnlyHost）只有三種頁：/<roleId>/ 是那張卡的對話頁，加上登入與回調。
  * 沒有語言前綴——每張卡 App 的範圍是 /<roleId>/，前綴會把頁面推出範圍；語言放 ?lang=。
  * 全部 bare：這裡沒有站台的頁首頁尾可去。
  */
 const playAppPages = [
   { path: "/login", component: () => import("./pages/LoginPage.vue"), meta: { bare: true, adultLogin: "login" } },
   { path: "/auth/callback", component: () => import("./pages/CallbackPage.vue"), meta: { bare: true, adultLogin: "callback" } },
+  // 主站帶著登入過來的最後一站（lib/device-page）
+  ...(isDeviceHost() ? [
+    { path: "/auth/route/complete", component: () => import("./pages/DeviceHandoffPage.vue"), meta: { bare: true, handoff: "complete" } },
+    { path: "/", component: () => import("./pages/NotFoundPage.vue"), meta: { bare: true }, beforeEnter: toMainHome },
+  ] : []),
   ...(stageSite ? [{ path: "/:roleId([^/]+)", component: stageSite.loadPlay, meta: { bare: true, playApp: true, preloadStage: true } }] : []),
   { path: "/:pathMatch(.*)*", component: () => import("./pages/NotFoundPage.vue"), meta: { bare: true } },
 ];
@@ -253,7 +266,7 @@ const playAppPages = [
 rememberAndroidAppLaunch();
 export const router = createRouter({
   history: createWebHistory(),
-  routes: isPlayHost()
+  routes: isPlayOnlyHost()
     ? playAppPages
     : [
         {
@@ -293,14 +306,14 @@ const isLocaleCode = (v: unknown): v is string => typeof v === "string" && LOCAL
 export const localeOf = (route: { params: Record<string, unknown>; query?: Record<string, unknown>; matched?: RouteLocationNormalized["matched"] }) => {
   // 首屏先掛頁首，useRoute() 此時還沒有網址參數。沿用 main.ts 已套用的語言。
   if (route.matched === START_LOCATION.matched) return String(i18n.global.locale.value);
-  if (isPlayHost()) return isLocaleCode(route.query?.lang) ? route.query.lang : detectLocale();
+  if (isPlayOnlyHost()) return isLocaleCode(route.query?.lang) ? route.query.lang : detectLocale();
   return (route.params.locale as string) || SOURCE_LOCALE;
 };
 
 /** 組出帶目前語言的路徑。所有站內連結都要經過它，否則點一下就掉回預設語言。主站是前綴，卡片 App 網域是 ?lang=。 */
 export function withLocale(path: string, locale: string): string {
   const clean = path.startsWith("/") ? path : `/${path}`;
-  if (isPlayHost()) return `${clean}${clean.includes("?") ? "&" : "?"}lang=${encodeURIComponent(locale)}`;
+  if (isPlayOnlyHost()) return `${clean}${clean.includes("?") ? "&" : "?"}lang=${encodeURIComponent(locale)}`;
   return locale === SOURCE_LOCALE ? clean : `/${locale}${clean === "/" ? "" : clean}`;
 }
 
@@ -354,7 +367,7 @@ router.beforeEach(async (to) => {
   const locale = localeOf(to);
 
   // 卡片 App 網域：/<roleId> 補上結尾斜線——App 的範圍是 /<roleId>/，少了斜線就在範圍外
-  if (isPlayHost() && to.meta.playApp && !to.path.endsWith("/")) {
+  if (isPlayOnlyHost() && to.meta.playApp && !to.path.endsWith("/")) {
     return { path: `${to.path}/`, query: to.query, hash: to.hash, replace: true };
   }
 
@@ -362,7 +375,7 @@ router.beforeEach(async (to) => {
   // 帶前綴的網址一律照前綴走；之後站內導航不再自動轉。
   if (firstNavigation) {
     firstNavigation = false;
-    if (!isPlayHost() && !to.params.locale) {
+    if (!isPlayOnlyHost() && !to.params.locale) {
       const detected = detectLocale();
       if (detected !== SOURCE_LOCALE) {
         // hash 要跟著走：換線路的過場頁把一次性的單號放在 # 後面，丟了就換不過去
@@ -391,7 +404,7 @@ router.beforeEach(async (to) => {
   // 這一家沒有的功能就沒有那一頁。擋在登入之前——不該為了一個進不去的頁先要人登入。
   // 入口本身也會依能力隱藏；這裡守的是直接貼網址與舊書籤。帶 meta.page 的由 FeatureGate 決定，不在這裡轉走。
   if (to.meta.feature && !to.meta.page && !can(to.meta.feature as Parameters<typeof can>[0])) {
-    return { path: isPlayHost() ? "/" : withLocale("/", locale), replace: true };
+    return { path: isPlayOnlyHost() ? "/" : withLocale("/", locale), replace: true };
   }
 
   if (to.meta.board || to.meta.search) {
@@ -421,7 +434,7 @@ router.beforeEach(async (to) => {
   // query 要分開給：物件位置的 path 不帶查詢字串（vue-router 只讀 path 本身），塞在 path 裡會被丟掉
   const query: Record<string, string> = to.fullPath === "/" ? {} : { returnTo: to.fullPath };
   // 卡片 App 網域的語言在查詢字串裡，不在路徑上：得放進 query 物件，放在 path 裡會被丟掉
-  const login = isPlayHost() ? { path: "/login", query: { ...query, lang: locale }, replace: true } : { path: withLocale("/login", locale), query, replace: true };
+  const login = isPlayOnlyHost() ? { path: "/login", query: { ...query, lang: locale }, replace: true } : { path: withLocale("/login", locale), query, replace: true };
   // 上次在這個瀏覽器是登入的：先開頁，身分在背景確認，不讓整頁等那一趟（約 0.6 s）；
   // 確認下來不是登入狀態就換到登入頁。只給會自己處理「身分還沒到」的頁面用。
   if (to.meta.optimisticAuth && !session.ready && signedInHint() !== null) {
@@ -441,7 +454,7 @@ router.beforeEach(async (to) => {
  */
 /** 路由 → 來源標記。API 請求帶著它，服務端才知道這次瀏覽是從哪一頁走過來的。 */
 export function surfaceOf(path: string): string {
-  if (isPlayHost()) return path.startsWith("/login") || path.startsWith("/auth") ? "login" : "play";
+  if (isPlayOnlyHost()) return path.startsWith("/login") || path.startsWith("/auth") ? "login" : "play";
   const bare = "/" + path.replace(/^\/(zh-Hans|en|ja|ko)(?=\/|$)/, "").replace(/^\//, "");
   if (bare === "/" || bare.startsWith("/discover")) return "board";
   if (bare.startsWith("/search")) return "search";
@@ -484,7 +497,7 @@ router.afterEach((to, from, failure) => {
   document.title = to.meta.componentsMessages ? pageTitle(String(i18n.global.t("componentLibrary.title"))) : pageTitle();
   ga4PageView();
   const initial = from === START_LOCATION;
-  if (!isPlayHost() && (initial || to.path !== from.path)) {
+  if (!isPlayOnlyHost() && (initial || to.path !== from.path)) {
     const barePath = locale === SOURCE_LOCALE ? to.path : to.path.replace(`/${locale}`, "") || "/";
     updateHreflang(barePath, initial);
     updateMarkdownTwin(barePath, locale);

@@ -155,6 +155,17 @@ describe('diffSettings', () => {
     expect(d.summary.changedFields).toEqual(['asset.openingPage']);
   });
 
+  it('reports a changed device permission without counting it as written text', () => {
+    const on = settings({ asset: { permissions: ['microphone'] } });
+    const d = diffSettings(settings({ asset: { permissions: [] } }), on);
+    expect(d.summary.unchanged).toBe(false);
+    expect(d.summary.changedFields).toEqual(['asset.permissions']);
+    expect(d.fields).toEqual([{ key: 'asset.permissions', before: '', after: 'microphone' }]);
+    expect(d.summary.totalChanged).toBe(0);
+    expect(diffSettings(on, on).summary.unchanged).toBe(true);
+    expect(diffSettings(settings(), settings({ asset: { permissions: [] } })).summary.unchanged).toBe(true);
+  });
+
   it('summarizeOnly returns the same numbers as diffSettings', () => {
     const a = settings({ rules: [rule('r1', 'a', 'b')] });
     const b = settings({

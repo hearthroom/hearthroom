@@ -27,3 +27,20 @@ it("reads the same nine sections without mounting submission actions or running 
     expect(el.textContent).toContain("<script>alert(1)</script>");
   } finally { app.unmount(); }
 });
+
+it("lists the device permissions the sealed card declares, and nothing for a card that declares none", () => {
+  const show = (permissions?: string[]) => {
+    const el = document.createElement("div");
+    const app = createApp(ReviewCardInfo, { info: {
+      document: { roleName: "Fixture", roleTag: "[]", talkExample: "" }, greetings: { welcome: "", alternates: [], prologue: [] },
+      authorAsset: { rules: [], pageMode: "sandbox", permissions }, worldbook: null, costProfile: {},
+    } }).use(i18n);
+    app.mount(el);
+    const at = el.querySelector("[data-permissions]");
+    try { return at && [at.querySelector("input")!.value, at.querySelector("p")?.textContent]; } finally { app.unmount(); }
+  };
+  // A reviewer who hears nothing in the test play must know the card is not at fault.
+  expect(show(["microphone"])).toEqual([i18n.global.t("editor.permissions.microphone"), i18n.global.t("play.microphone.review")]);
+  expect(show([])).toBeNull();
+  expect(show()).toBeNull();
+});

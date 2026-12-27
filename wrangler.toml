@@ -184,7 +184,7 @@ AUTH_SILENT_ENABLED = "false"
 # 生圖端點已上線，owner 批准打開；關掉（"false"）就回到原本的授權範圍。
 AUTH_MEDIA_GENERATE_ENABLED = "true"
 # Exact app origins added alongside the existing encrypted allowlist.
-AUTH_ADDITIONAL_ORIGINS = "https://sukisuki.pro,https://www.sukisuki.pro,https://play.sukisuki.pro,https://qimengchat.com,https://www.qimengchat.com,https://play.qimengchat.com,https://qimengchat1.com,https://www.qimengchat1.com,https://play.qimengchat1.com"
+AUTH_ADDITIONAL_ORIGINS = "https://sukisuki.pro,https://www.sukisuki.pro,https://play.sukisuki.pro,https://qimengchat.com,https://www.qimengchat.com,https://play.qimengchat.com,https://qimengchat1.com,https://www.qimengchat1.com,https://play.qimengchat1.com,https://device.hearthroom.club,https://device.sukisuki.ai,https://device.sukisuki.chat,https://device.sukisuki.pro,https://device.qimengchat.com,https://device.qimengchat1.com"
 # New sign-ins and existing grant renewals use Arkolink.
 ARKOLINK_API_BASE = "https://api.arkolink.com"
 ARKOLINK_AUTHORIZATION_ORIGIN = "https://api.arkolink.com"

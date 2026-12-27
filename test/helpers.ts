@@ -82,7 +82,7 @@ for (const table of ["card_update_cooldown_exempt", "card_update_events", "card_
   statements.push(env.DB.prepare("UPDATE feature_gates SET mode='group',group_id='game-preview' WHERE feature='games'"));
   // 卡片賽事：開關回到上線值，只留聖誕屆次（migrations/0228）
   statements.push(env.DB.prepare("UPDATE feature_gates SET mode='group',group_id='events-preview' WHERE feature='events'"));
-  statements.push(env.DB.prepare("UPDATE feature_gates SET mode='off',group_id=NULL WHERE feature IN ('rooms','room_ai','room_save')"));
+  statements.push(env.DB.prepare("UPDATE feature_gates SET mode='off',group_id=NULL WHERE feature IN ('rooms','room_ai','room_save','microphone')"));
   statements.push(env.DB.prepare("DELETE FROM card_event_entries"), env.DB.prepare("DELETE FROM card_event_groups WHERE event_id<>'xmas-2026'"));
   statements.push(env.DB.prepare("DELETE FROM card_events WHERE id<>'xmas-2026'"));
   await env.DB.batch(statements);
@@ -195,6 +195,12 @@ export async function roomSaveGate(mode: "on" | "off" | "group", ...members: num
     env.DB.prepare("UPDATE feature_gates SET mode=?, group_id=? WHERE feature='room_save'").bind(mode, mode === "group" ? "rooms-preview" : null),
     ...(mode === "group" ? ids.map(id => env.DB.prepare("INSERT OR IGNORE INTO test_group_members(group_id, member_id, added_at) VALUES ('rooms-preview', ?, 0)").bind(id)) : []),
   ]);
+  resetFeatureGateCache();
+}
+
+/** 卡片使用麥克風的總開關；上線值是全站關（migrations/0254）。 */
+export async function microphoneGate(mode: "on" | "off" | "group"): Promise<void> {
+  await env.DB.prepare("UPDATE feature_gates SET mode=?, group_id=? WHERE feature='microphone'").bind(mode, mode === "group" ? "game-preview" : null).run();
   resetFeatureGateCache();
 }
 

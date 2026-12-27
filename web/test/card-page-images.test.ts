@@ -24,7 +24,7 @@ vi.mock("moonstage/stage.css", () => ({}));
 // 測試頁面在 localhost：當成正式網域，縮圖才會啟用（本機開發照用原圖）
 vi.mock("../../shared/site-hosts", async (orig) => {
   const real = await orig<typeof import("../../shared/site-hosts")>();
-  return { ...real, siteRootOf: (h: string) => (h === "localhost" ? real.PRIMARY_HOST : real.siteRootOf(h)) };
+  return { ...real, servingRootOf: (h: string) => (h === "localhost" ? real.PRIMARY_HOST : real.servingRootOf(h)) };
 });
 
 import CardPage from "../src/pages/CardPage.vue";

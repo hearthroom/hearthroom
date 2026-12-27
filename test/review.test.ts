@@ -3,7 +3,7 @@ import { SELF, createExecutionContext, env, waitOnExecutionContext } from "cloud
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import worker from "../src/index";
 import { ratingBody,
-  bearer, identities, makeReviewer, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite, sealedReads, settingsReads,
+  bearer, identities, makeReviewer, microphoneGate, resetDb, restoreUpstream, reviewOff, reviewOn, reviewUpstream, rolesOnMainSite, sealedReads, settingsReads,
 } from "./helpers";
 import { purgeRetainedSnapshots, CLAIM_TTL_MS } from "../src/review";
 import { loadSnapshot } from "../src/review-snapshot";
@@ -640,6 +640,17 @@ describe("審核工具第一批：字數門檻、結果、搜尋", () => {
     const d = await detail(item.id);
     expect(d.detail.worldbooks.reduce((n: number, b: any) => n + b.entries.length, 0)).toBe(3);
     expect(d.detail.authorAsset.rules).toHaveLength(2);
+  });
+
+  it("卡片宣告麥克風時佇列帶標示；功能全站關著就不給，沒宣告的卡是 false", async () => {
+    reviewUpstream(() => ({ authorAsset: { rules: [], pageMode: "sandbox", permissions: ["microphone"] } }));
+    await makeReviewer(REVIEWER_A);
+    await submit("role-1");
+    expect((await queue("rev-a")).body.items[0].microphone).toBe(false);
+    await microphoneGate("on");
+    expect((await queue("rev-a")).body.items[0].microphone).toBe(true);
+    await env.DB.prepare("UPDATE review_submissions SET review_microphone = 0").run();
+    expect((await queue("rev-a")).body.items[0].microphone).toBe(false);
   });
 
   it("沒記數量的舊單：佇列不給（null），審核頁讀到完整設定時補記", async () => {

@@ -14,13 +14,17 @@ export function canonicalAsset(a:Record<string,any>) {
   ...(string(a.openingPage)?{openingPage:string(a.openingPage)}:{}),...(a.cardFormat==='fengyue'?{cardFormat:'fengyue'}:{}),
   ...(typeof a.cardCss==='string'&&(a.cardCss||(a.rules||[]).some((r:any)=>r.id==='hearthroom-fengyue-inner-css'))?{cardCss:a.cardCss,...(['fengyue','fengyue-v2','rili','tavern','mmd'].includes(a.cardCssDialect)?{cardCssDialect:a.cardCssDialect}:{})}:{}),
   // 開局呈現只在跟格式的預設不同時才放（風月預設開場網頁、其他預設開場白）：既有卡的快照雜湊不變
-  ...(openingModeOverride(a)?{openingMode:openingModeOverride(a)}:{})};
+  ...(openingModeOverride(a)?{openingMode:openingModeOverride(a)}:{}),
+  // 裝置權限只在有宣告時才放：沒宣告的卡雜湊不變
+  ...(declaresMicrophone(a)?{permissions:['microphone']}:{})};
 }
+/** 這份作者資產有沒有宣告要用麥克風。 */
+export const declaresMicrophone=(asset:unknown):boolean=>{const list=(asset as {permissions?:unknown}|null|undefined)?.permissions;return Array.isArray(list)&&list.includes('microphone');};
 function openingModeOverride(a:Record<string,any>):string {
  const fallback=a.cardFormat==='fengyue'?'page':'greeting';
  return (a.openingMode==='page'||a.openingMode==='greeting')&&a.openingMode!==fallback?a.openingMode:'';
 }
-export function hasAsset(a:ReturnType<typeof canonicalAsset>) { return !!(a.rules.length||a.mountTrigger||a.pageMode==='sandbox'||a.openingPage||a.openingMode||a.cardCss); }
+export function hasAsset(a:ReturnType<typeof canonicalAsset>) { return !!(a.rules.length||a.mountTrigger||a.pageMode==='sandbox'||a.openingPage||a.openingMode||a.cardCss||a.permissions); }
 export async function readBooks(call:TransferCall,roleId:string,preserveExecution=false):Promise<TransferBook[]> {
  const bindings=await call(`/worldbook/bindings?roleId=${encodeURIComponent(roleId)}`);
  if(!Array.isArray(bindings.bindings))throw new HttpError(409,'sync_unsupported_content');

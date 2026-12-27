@@ -1,4 +1,4 @@
-import { PRIMARY_HOST, siteRootOf, isCardAppHost } from '../../../shared/site-hosts';
+import { PRIMARY_HOST, isCardAppHost, isDeviceHost as isDevice, servingRootOf } from '../../../shared/site-hosts';
 /* i18n-ignore：這個檔只留專有名詞。各語言都用同一個名字，不進翻譯檔。 */
 
 /**
@@ -33,9 +33,14 @@ export const SITE = {
 export const isPlayHost = (hostname: string = location.hostname): boolean =>
   isCardAppHost(hostname) || hostname === "play.localhost";
 
+/** 現在是不是在 device.<站台>：會用到麥克風的卡在這裡玩（lib/device-page）。 */
+export const isDeviceHost = (hostname: string = location.hostname): boolean => isDevice(hostname);
+/** 只有遊玩頁與登入、沒有站台其他頁面的網域：網址是 /<卡號>/，語言在 ?lang=，要去別的頁一律回主站。 */
+export const isPlayOnlyHost = (hostname: string = location.hostname): boolean => isPlayHost(hostname) || isDeviceHost(hostname);
+
 /** 一張卡在卡片 App 網域上的網址。結尾的斜線是 App 範圍的邊界，不能少。 */
 export function playAppUrl(roleId: string, locale: string, opts: { install?: boolean; provider?: string } = {}): string {
-  const origin = isPlayHost() ? location.origin : `https://play.${siteRootOf(location.hostname) ?? PRIMARY_HOST}`;
+  const origin = isPlayHost() ? location.origin : `https://play.${servingRootOf(location.hostname) ?? PRIMARY_HOST}`;
   const q = new URLSearchParams({ lang: locale });
   if (opts.install) q.set("install", "1");
   if (opts.provider) q.set("provider", opts.provider);
@@ -43,7 +48,7 @@ export function playAppUrl(roleId: string, locale: string, opts: { install?: boo
 }
 
 /** Return from an installed card to the community in the same domain family. */
-export const communityHost = (hostname: string = location.hostname): string => siteRootOf(hostname) ?? PRIMARY_HOST;
+export const communityHost = (hostname: string = location.hostname): string => servingRootOf(hostname) ?? PRIMARY_HOST;
 
 /**
  * 從遊玩畫布連回主站頁面（簽到頁、月卡轉址頁）用的網址開頭與路徑。畫布可能跑在卡片 App 網域，
@@ -51,7 +56,7 @@ export const communityHost = (hostname: string = location.hostname): string => s
  */
 export function mainSiteLinks(o: { hostname?: string; origin?: string; locale: string; lp: (path: string) => string }): { origin: string; lp: (path: string) => string } {
   const hostname = o.hostname ?? location.hostname;
-  if (!isPlayHost(hostname)) return { origin: o.origin ?? location.origin, lp: o.lp };
+  if (!isPlayOnlyHost(hostname)) return { origin: o.origin ?? location.origin, lp: o.lp };
   const prefix = o.locale === "zh-Hant" ? "" : `/${o.locale}`;
   return { origin: `https://${communityHost(hostname)}`, lp: (path) => `${prefix}${path}` };
 }

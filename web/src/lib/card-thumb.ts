@@ -1,4 +1,4 @@
-import { PRIMARY_HOST, isCardAppHost, siteRootOf } from "../../../shared/site-hosts";
+import { PRIMARY_HOST, isCardAppHost, servingRootOf } from "../../../shared/site-hosts";
 import { cardThumbUrl } from "../../../shared/card-thumb";
 
 /**
@@ -9,7 +9,7 @@ import { cardThumbUrl } from "../../../shared/card-thumb";
 function onOurSite(): boolean {
   if (typeof location === "undefined") return false;
   const host = location.hostname;
-  return !!siteRootOf(host) || isCardAppHost(host);
+  return !!servingRootOf(host) || isCardAppHost(host);
 }
 
 export function cardThumb(url: string, width?: number): string {

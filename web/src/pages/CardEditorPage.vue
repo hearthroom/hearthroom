@@ -76,7 +76,7 @@ import {
   type WorldbookSummary,
 } from "@/lib/api";
 import { isConnectionFailure } from "@/lib/connection-failure";
-import { emptyRuleSet, ruleSetFromAuthorAsset, ruleSetFromImport, ruleSetToAuthorAsset, ruleSetToExport, ruleSetWarnings, validateRuleSet, utf8Bytes, type RegexRuleSet, chatPageOf, type ChatPageChoice, openingModeOf, type OpeningMode } from "@/lib/regex-rules";
+import { emptyRuleSet, ruleSetFromAuthorAsset, ruleSetFromImport, ruleSetToAuthorAsset, ruleSetToExport, ruleSetWarnings, validateRuleSet, utf8Bytes, type RegexRuleSet, chatPageOf, type ChatPageChoice, openingModeOf, type OpeningMode, usesMicrophone, withMicrophone } from "@/lib/regex-rules";
 import { isAbortError, OPENING_PAGE_FILENAME, openingPageMaxBytes, pageLimitMB } from "@/lib/opening-page";
 import { useOpeningFile, type OpeningSavePlan } from "@/lib/opening-file";
 import OpeningEditor from "@/components/editor/OpeningEditor.vue";
@@ -84,7 +84,7 @@ import ReplyDefaultsEditor from "@/components/editor/ReplyDefaultsEditor.vue";
 import RegexRulesEditor from "@/components/editor/RegexRulesEditor.vue";
 import RegexIssueList from "@/components/editor/RegexIssueList.vue";
 import { can } from "@/lib/provider";
-import { eventsOpen, gamesOpen } from "@/lib/features";
+import { eventsOpen, gamesOpen, microphoneOpen } from "@/lib/features";
 import EventEnrollment from "@/components/editor/EventEnrollment.vue";
 import GameSubmitSection from "@/components/editor/GameSubmitSection.vue";
 import { promoImagesWrite, WEB_GAME_ENGINE } from "@/lib/game-submit";
@@ -153,6 +153,7 @@ import WorldbookEditor from "@/components/editor/WorldbookEditor.vue";
 import type { EntryDialogSaveResult } from "@/components/editor/WorldbookEntriesDialog.vue";
 import CardStateEditor from "@/components/editor/CardStateEditor.vue";
 import CardStyleEditor from "@/components/editor/CardStyleEditor.vue";
+import DevicePermissions from "@/components/editor/DevicePermissions.vue";
 import { CARD_CSS_MAX_BYTES } from "@/lib/card-appearance";
 import { stateChanged, stateEmpty, stateLimitParams, statePayload, stateProblem } from "@/lib/card-state";
 import { readStateTable } from "@/lib/card-state-table";
@@ -323,6 +324,11 @@ const regexOriginal = ref<RegexRuleSet>(emptyRuleSet());
 const chatPage = computed<ChatPageChoice>({
   get: () => chatPageOf(regexSet.value),
   set: (v) => { regexSet.value.pageMode = v === "sandbox" ? "sandbox" : "classic"; },
+});
+/** 這張卡要不要用麥克風。跟規則存在同一份；換規則檔、匯入整張卡都不會動它，要作者自己開關。 */
+const cardMicrophone = computed<boolean>({
+  get: () => usesMicrophone(regexSet.value),
+  set: (on) => { regexSet.value.permissions = withMicrophone(regexSet.value, on); },
 });
 function defaultChatPageForNew() {
   if (isNew.value && !regexSet.value.pageMode) regexSet.value.pageMode = "sandbox";
@@ -1624,7 +1630,7 @@ async function recoverPendingRegex(token: string) {
     regexOriginal.value = ruleSetFromAuthorAsset(asset);
     regexVersion.value = asset.version;
     savedOpening.value = openingModeOf(regexOriginal.value);
-    if (local) local.pageMode ??= regexOriginal.value.pageMode;
+    if (local) { local.pageMode ??= regexOriginal.value.pageMode; local.permissions ??= regexOriginal.value.permissions; }
     regexSet.value = local ?? copied(regexOriginal.value);
     if (local || openingFile.dirty()) openingFile.adoptServer(asset);
     else openingFile.adopt(asset);
@@ -1638,6 +1644,7 @@ function regexWriteKey(set: RegexRuleSet) {
   const asset = ruleSetToAuthorAsset(set, 0);
   asset.pageMode ||= "classic";
   asset.openingMode ??= openingModeOf(set);
+  asset.permissions ??= [];
   return JSON.stringify(asset);
 }
 
@@ -1746,6 +1753,7 @@ function onRegexFile(event: Event) {
       if (regexSet.value.format === "fengyue" && !imported.set.format) imported.set.format = "fengyue";
       // 開局呈現也不是規則檔的事：照作者現在選的
       imported.set.openingMode = openingMode.value;
+      imported.set.permissions = regexSet.value.permissions;
       regexSet.value = imported.set;
       defaultChatPageForNew();
       // 魅魔島的檔帶著「第一句話」：開場白還是空的才幫他填，不蓋掉已經寫好的
@@ -2006,6 +2014,8 @@ function presentationSection(reason: string): "opening" | "display" | "advanced"
     case "mountLayer":
     case "pageMode":
       return "display";
+    case "permissions":
+      return "advanced";
   }
 }
 
@@ -2587,6 +2597,7 @@ function applyImport(result: ImportResult) {
       }
     }
     regex.pageMode ??= "classic";
+    regex.permissions = regexSet.value.permissions;
     if (keepOpeningPage) {
       regex.openingPage = regexSet.value.openingPage;
       regex.openingMode = openingMode.value;
@@ -2599,6 +2610,7 @@ function applyImport(result: ImportResult) {
       ...emptyRuleSet(),
       pageMode: "sandbox",
       format: "fengyue",
+      permissions: regexSet.value.permissions,
     };
   } else if (!mmd) {
     // 酒館未帶規則時沿用編輯器既有的顯示規則與樣式，只把聊天頁切回傳統頁
@@ -3096,6 +3108,7 @@ async function exportCard(format: "png" | "json") {
           <h2 class="pane__title">{{ $t("editor.section.advanced") }}</h2>
           <p class="muted pane__lede">{{ $t("editor.advanced.lede") }}</p>
           <CardStyleEditor v-if="can('regex')" ref="cardStyleEditor" v-model="cardCssText" :css-dialect="regexSet.cardCssDialect" :invalid="cardCssOver" @remove="removeCardCss" />
+          <DevicePermissions v-if="can('regex') && microphoneOpen" v-model="cardMicrophone" :classic="chatPage !== 'sandbox'" :disabled="saving" />
           <div v-if="can('state') && !draft.world" class="panel state-panel" data-state-panel>
             <div class="state-panel__head">
               <div class="state-panel__title">
@@ -3327,7 +3340,7 @@ async function exportCard(format: "png" | "json") {
         </div>
 
         <div v-if="panelOpen || sheetOpen" class="rail__panel">
-          <ChatTestPanel v-if="panel === 'test'" ref="testPanel" :role-id="isNew ? '' : roleId" :card-number="cardNumber" :provider="editorProvider" :dirty="dirty" :saving="saving" @save="save" />
+          <ChatTestPanel v-if="panel === 'test'" ref="testPanel" :role-id="isNew ? '' : roleId" :card-number="cardNumber" :provider="editorProvider" :dirty="dirty" :microphone="microphoneOpen && cardMicrophone && chatPage === 'sandbox'" :saving="saving" @save="save" />
           <ResourcePanel v-else />
         </div>
         <span v-if="sheetOpen" class="sr-only" tabindex="0" data-sheet-guard @focus="focusSheetEdge()" />

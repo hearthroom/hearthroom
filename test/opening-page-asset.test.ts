@@ -27,6 +27,14 @@ describe("作者資產標準形與首屏網頁", () => {
     expect(canonicalAsset({ ...base, cardFormat: "fengyue", openingMode: "greeting" })).toMatchObject({ openingMode: "greeting" });
   });
 
+  it("裝置權限只在有宣告時才帶，既有卡的標準形不變；不認得的名稱不帶", () => {
+    expect(canonicalAsset({ ...base, permissions: [] })).not.toHaveProperty("permissions");
+    expect(canonicalAsset({ ...base })).not.toHaveProperty("permissions");
+    expect(canonicalAsset({ ...base, permissions: ["camera"] })).not.toHaveProperty("permissions");
+    expect(canonicalAsset({ ...base, permissions: ["microphone", "camera"] })).toMatchObject({ permissions: ["microphone"] });
+    expect(hasAsset(canonicalAsset({ rules: [], pageMode: "classic", permissions: ["microphone"] }))).toBe(true);
+  });
+
   it("規則裡 <style> 的寫法只在有的時候才帶，既有卡的標準形不變", () => {
     const asset = canonicalAsset({ ...base, rules: [{ id: "a", name: "a", find: "x", replace: "y", enabled: true, cssDialect: "fengyue" }, { id: "b", name: "b", find: "x", replace: "y", enabled: true }, { id: "c", name: "c", find: "x", replace: "y", enabled: true, cssDialect: "bogus" }] });
     expect(asset.rules[0]).toEqual({ id: "a", name: "a", find: "x", replace: "y", enabled: true, cssDialect: "fengyue" });

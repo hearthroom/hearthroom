@@ -387,6 +387,11 @@ const METRICS = {
     operations: ["publish", "unpublish", "discard", "owner_action", "revoke", "sync", "policy_backfill"],
     outcomes: ["success", "denied", "conflict", "error", "rejected", "deferred", "noop"],
   },
+  device_host: {
+    name: "hearthroom_device_host_requests_total",
+    help: "Requests to the host that plays cards using device permissions, by how they were answered.",
+    label: "operation", operations: ["request"], outcomes: ["page", "data", "asset", "handoff", "refused"],
+  },
   card_quality_play_sync: {
     name: 'hearthroom_card_quality_play_sync_total',
     help: 'Scheduled card quality snapshot sync attempts.',

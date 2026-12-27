@@ -7,7 +7,7 @@ import { forgetCards } from './card-memory';
 import { clearStageStorage } from './stage-storage';
 import { rememberSignedIn, signedInHint } from './signin-hint';
 import { lastShown } from './mine-memory';
-import { isHandoffRouteOrigin } from '../../../shared/site-hosts';
+import { isDeviceHost, isHandoffRouteOrigin } from '../../../shared/site-hosts';
 import { markLoggedOut } from './silent-login';
 import { currentProvider, providerFromAlias, setProvider, type ProviderId } from './provider';
 import {useProviderUpstream} from './config';
@@ -289,7 +289,13 @@ export const useSession = defineStore("session", () => {
     lastShown.clear();
     // 舞台存在這台裝置上的聊天快取（作者規則的定稿結果）：登出就刪，下一個用這台裝置的人讀不到。
     await clearStageStorage();
-    if(await managedAuth()){await managedLogout(o);location.reload();}
+    if(await managedAuth()){
+      await managedLogout(o);
+      // 主站與它的 device. 是同一個登入：另一邊存在這台裝置上的草稿與聊天快取也清掉
+      if(isDeviceHost(location.hostname))await (await import('./device-sync')).signOutMain();
+      else (await import('./device-page')).forgetDevice();
+      location.reload();
+    }
     else await Promise.all(PROVIDERS.map(provider => revokeSession(provider.id)));
   }
 

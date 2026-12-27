@@ -1,6 +1,6 @@
 import { DEFAULT_PROVIDER, type ProviderId } from "./provider";
 import { contentLang } from "./i18n";
-import { isPlayHost } from "./site";
+import { isPlayOnlyHost } from "./site";
 import { signedInHint } from "./signin-hint";
 import type { CardPlatform } from "./api";
 import type { CommunityCard } from "./types";
@@ -26,7 +26,7 @@ const APP_PLAY = /^\/([1-9]\d{0,11})\/?$/;
 
 /** 網址是一般遊玩（數字卡號、本站這一家）才回卡號；續玩、審核、作者試玩有自己的授權順序，不提早讀。 */
 export function earlyPlayNumber(url: Pick<Location, "pathname" | "search" | "hostname">): string | null {
-  const number = url.pathname.match(isPlayHost(url.hostname) ? APP_PLAY : SITE_PLAY)?.[1];
+  const number = url.pathname.match(isPlayOnlyHost(url.hostname) ? APP_PLAY : SITE_PLAY)?.[1];
   if (!number) return null;
   const query = new URLSearchParams(url.search);
   return ["review", "resume", "mode", "provider"].some((key) => query.has(key)) ? null : number;

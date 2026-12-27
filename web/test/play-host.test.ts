@@ -1,5 +1,5 @@
 /**
- * 卡片 App 網域（play.<站台>）的路由：只有 /<roleId>/、登入、回調；沒有語言前綴，語言在 ?lang=；
+ * 卡片 App 網域（play.<站台>）與 device.<站台> 的路由：只有 /<roleId>/、登入、回調；沒有語言前綴，語言在 ?lang=；
  * /<roleId> 少了結尾斜線要補上（App 的範圍是 /<roleId>/）。
  */
 import { describe, expect, it, vi } from "vitest";
@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 const session = vi.hoisted(() => ({ ready: true, me: null as null | { accountNumId: number }, restore: async () => undefined }));
 vi.mock("../src/lib/session", () => ({ useSession: () => session }));
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "", setSurface: () => {} }));
-vi.mock("../src/lib/site", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/lib/site")>()), isPlayHost: () => true }));
+vi.mock("../src/lib/site", async (importOriginal) => ({ ...(await importOriginal<typeof import("../src/lib/site")>()), isPlayHost: () => true, isPlayOnlyHost: () => true }));
 
 import { localeOf, router, withLocale } from "../src/router";
 

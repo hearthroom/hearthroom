@@ -56,6 +56,7 @@ it('signing out clears every unsent composer draft on this device when Stage is 
   const { clearStageStorage } = await import('../src/lib/stage-storage');
   localStorage.setItem('moonstage-composer-draft:["a","card-1","c1"]', '{"text":"unsent","savedAt":1}');
   localStorage.setItem('moonstage-composer-draft:["a","card-2",""]', '{"text":"opening","savedAt":2}');
+  localStorage.setItem('hearthroom.card-microphone', '{"7:100021":"allowed"}');
   localStorage.setItem('other-setting', 'kept');
   sessionStorage.setItem('moonstage-composer-draft', 'older tab-only draft');
   sessionStorage.setItem('other-tab-setting', 'kept');
@@ -76,7 +77,7 @@ it('managed logout clears the cache before reloading', async () => {
   const order: string[] = [];
   const { factory, deleted } = fakeIdb(order);
   vi.stubGlobal('indexedDB', factory);
-  vi.stubGlobal('location', { reload: vi.fn(() => order.push('reload')) });
+  vi.stubGlobal('location', { hostname: 'sukisuki.ai', reload: vi.fn(() => order.push('reload')) });
   vi.stubGlobal('fetch', vi.fn(async (url: string) => url.endsWith('/config') ? Response.json({ managed: true }) : Response.json({ ok: true })));
   const { useSession } = await import('../src/lib/session');
   await useSession().logout();
@@ -98,7 +99,7 @@ it('another tab signing out clears this tab cache before the reload', async () =
   const { factory } = fakeIdb(order);
   vi.stubGlobal('indexedDB', factory);
   const reload = vi.fn(() => order.push('reload'));
-  vi.stubGlobal('location', { reload });
+  vi.stubGlobal('location', { hostname: 'sukisuki.ai', reload });
   vi.stubGlobal('fetch', async () => Response.json({ managed: true }));
   const { managedAuth } = await import('../src/lib/managed-auth');
   await managedAuth();

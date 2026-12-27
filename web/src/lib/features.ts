@@ -17,6 +17,7 @@ const games = ref<boolean | null>(null);
 const events = ref<boolean | null>(null);
 const rooms = ref<boolean | null>(null);
 const roomAi = ref(false);
+const microphone = ref<boolean | null>(null);
 
 /** 遊戲專區對這個人開著（已確定）。 */
 export const gamesOpen = computed(() => games.value === true);
@@ -30,6 +31,11 @@ export const roomsOpen = computed(() => rooms.value === true);
 /** 這個站接了房間共同 AI。 */
 export const roomAiOpen = computed(() => rooms.value === true && roomAi.value);
 export const roomsPending = computed(() => rooms.value === null);
+
+/** 卡片使用麥克風對這個人開著。還在問、問不到都是關：入口晚一點出現，比先出現再消失好。 */
+export const microphoneOpen = computed(() => microphone.value === true);
+/** 同一個開關，分得出「還沒問到」（null）與「確定關著」（false）。 */
+export const microphoneAnswer = computed(() => microphone.value);
 
 let generation = 0;
 let started = false;
@@ -45,8 +51,9 @@ export function watchFeatures(): void {
     games.value = gamesBuilt ? null : false;
     events.value = null;
     rooms.value = null;
+    microphone.value = null;
     if (!ready) return;
-    let on: { games?: boolean; events?: boolean; rooms?: boolean; roomAi?: boolean } = {};
+    let on: { games?: boolean; events?: boolean; rooms?: boolean; roomAi?: boolean; microphone?: boolean } = {};
     try {
       const token = account === null ? null : await session.accessToken();
       on = await communityRequest<typeof on>("/me/features", token);
@@ -55,6 +62,7 @@ export function watchFeatures(): void {
     events.value = on.events === true;
     roomAi.value = on.roomAi === true;
     rooms.value = on.rooms === true;
+    microphone.value = on.microphone === true;
     if (!gamesBuilt) return;
     let open = on.games === true;
     if (open) await loadGamesMessages(String(i18n.global.locale.value)).catch(() => { open = false; });
@@ -79,3 +87,4 @@ export const roomsDecided = (): Promise<boolean> => decided(rooms);
 export function setGamesForTest(value: boolean | null): void { games.value = value; }
 export function setEventsForTest(value: boolean | null): void { events.value = value; }
 export function setRoomsForTest(value: boolean | null, ai = false): void { roomAi.value = ai; rooms.value = value; }
+export function setMicrophoneForTest(value: boolean | null): void { microphone.value = value; }

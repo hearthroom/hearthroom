@@ -80,7 +80,7 @@ it('clears the adopted hint on logout and ignores an adoption response from the 
     String(input).endsWith('/open/v1/me')
       ? new Promise<Response>(resolve => { releaseIdentity = resolve; })
       : originalFetch(input, init)));
-  vi.stubGlobal('location', { reload: vi.fn() });
+  vi.stubGlobal('location', { hostname: 'sukisuki.ai', reload: vi.fn() });
   const staleAdoption = session.adopt(pair());
   await session.logout();
   expect(signedInHint()).toBeNull();

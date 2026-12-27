@@ -177,6 +177,7 @@ function display(settings: ReviewSettings, row: Evidence) {
       pageMode: fields.pageMode,
       cardFormat: fields.cardFormat,
       openingMode: fields.openingMode,
+      permissions: fields.permissions,
     },
     reviewLength: reviewLength(settings),
     costProfile: {

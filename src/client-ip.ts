@@ -1,4 +1,4 @@
-import { siteRootOf, SANDBOX_HOST_RE } from '../shared/site-hosts';
+import { servingRootOf, SANDBOX_HOST_RE } from '../shared/site-hosts';
 
 export interface EdgeBindings {
   CN_EDGE_SOURCE_IP?: string;
@@ -25,7 +25,7 @@ export async function edgeRequest(input: Request, env: EdgeBindings) {
   if (!fields.some(name => input.headers.has(name))) return { request: input, peer, verified: false };
   const [signature, time, country, address] = fields.map(name => input.headers.get(name));
   const host = new URL(input.url).hostname;
-  const site = siteRootOf(host) ?? (host !== 'cli.qimengchat1.com' && SANDBOX_HOST_RE.exec(host)?.[2]);
+  const site = servingRootOf(host) ?? (host !== 'cli.qimengchat1.com' && SANDBOX_HOST_RE.exec(host)?.[2]);
   const secret = env.CN_EDGE_SECRET;
   let verified = false;
   if (peer && site === 'qimengchat1.com' && secret && /^[a-f0-9]{64}$/.test(secret)

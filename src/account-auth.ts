@@ -14,7 +14,7 @@ import { connectedMemberId } from './connections';
 import { currentSession, hashSession as hash, requestSiteSession, SITE_SESSION_COOKIE, siteSessionCookie, type Session } from './session-read';
 import { memberProfile, resolveMember, reviewerRole } from './members';
 import { upstream } from './upstream';
-import { HANDOFF_ROUTE_ORIGINS, isHandoffRouteOrigin } from '../shared/site-hosts';
+import { HANDOFF_ROUTE_ORIGINS, isHandoffRouteOrigin, pairedOrigin } from '../shared/site-hosts';
 import { previousProviderNamespace } from './provider-alias';
 
 export { siteSessionCookie } from './session-read';
@@ -779,7 +779,7 @@ accountAuthRoutes.post('/v1/auth/session',async c=>{
         AND s.member_id=? AND s.origin<>? AND s.expires_at>? AND s.created_at>?`)
       .bind(session.token_hash,session.member_id,originOf(c),Date.now(),Date.now()-SESSION_MAX).all<{origin:string}>(),
   ]);
-  const otherLines=HANDOFF_ROUTE_ORIGINS.filter(o=>origins(c.env).includes(o)&&family.results.some(row=>row.origin===o));
+  const otherLines=HANDOFF_ROUTE_ORIGINS.filter(o=>o!==pairedOrigin(originOf(c))&&origins(c.env).includes(o)&&family.results.some(row=>row.origin===o));
   phases.push(`profile;dur=${Date.now()-started}`);
   const selected=profile!.identities.find(i=>i.provider===body.provider)??profile!.identities.find(i=>i.provider===session.provider);
   if(!selected)throw new HttpError(401,'site_session_required');
@@ -829,7 +829,20 @@ accountAuthRoutes.post('/v1/auth/logout',async c=>{
       SELECT token_hash FROM account_route_families WHERE family_hash=COALESCE((SELECT family_hash FROM account_route_families WHERE token_hash=?),?))`)
       .bind(session.token_hash,session.token_hash),
   ]);
-  if(raw)await c.env.DB.prepare('DELETE FROM account_sessions WHERE token_hash=?').bind(await hash(raw)).run();
+  if(raw){
+    const token=await hash(raw),pair=pairedOrigin(originOf(c));
+    // 主站與它的 device. 對使用者是同一個站：一邊登出，另一邊帶過去的登入也結束。
+    if(pair)await c.env.DB.batch([
+      c.env.DB.prepare(`INSERT OR IGNORE INTO account_route_logouts (token_hash, expires_at)
+        SELECT s.token_hash, MIN(?,s.created_at+?) FROM account_route_families f JOIN account_sessions s ON s.token_hash=f.token_hash
+        WHERE f.family_hash=(SELECT family_hash FROM account_route_families WHERE token_hash=?) AND s.origin=?`)
+        .bind(Date.now()+SESSION_IDLE,SESSION_MAX,token,pair),
+      c.env.DB.prepare(`DELETE FROM account_sessions WHERE origin=? AND token_hash IN (
+        SELECT token_hash FROM account_route_families WHERE family_hash=(SELECT family_hash FROM account_route_families WHERE token_hash=?))`)
+        .bind(pair,token),
+    ]);
+    await c.env.DB.prepare('DELETE FROM account_sessions WHERE token_hash=?').bind(token).run();
+  }
   writeCookie(c,ROUTE_SOURCE,'',0);writeCookie(c,ROUTE_TARGET,'',0);
   writeCookie(c,REAUTH,random(),SESSION_MAX/1000);
   writeCookie(c,SESSION,'',0);return c.json({ok:true});

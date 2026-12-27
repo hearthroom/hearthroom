@@ -1,5 +1,5 @@
 import { env } from 'cloudflare:test';
-import { beforeEach, afterEach, expect, it, vi } from 'vitest';
+import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import { resetDb } from './helpers';
 import { resolveMember } from '../src/members';
@@ -9,8 +9,9 @@ const source='https://sukisuki.ai', target='https://sukisuki.pro';
 const formerRoute='https://hearthroom.club';
 const webRoutes=[source,target,'https://qimengchat1.com','https://sukisuki.chat','https://qimengchat.com'];
 const allowed=[...webRoutes,formerRoute];
+const device='https://device.sukisuki.ai';
 let routeLimit=vi.fn(async(_input:{key:string})=>({success:true}));
-const authEnv=()=>({...env,AUTH_ENABLED:'true',AUTH_ALLOWED_ORIGINS:allowed.join(','),
+const authEnv=()=>({...env,AUTH_ENABLED:'true',AUTH_ALLOWED_ORIGINS:[...allowed,device].join(','),
   AUTH_ROUTE_LIMIT:{limit:routeLimit},
   AUTH_KEYRING:JSON.stringify({active:'test',keys:{test:'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA='}}),AUTH_METRICS_SECRET:'test-only'});
 const context={waitUntil:(_p:Promise<unknown>)=>{},passThroughOnException(){}} as ExecutionContext;
@@ -390,4 +391,59 @@ it.each([false,true])('keeps destination browser binding stable across overlappi
   await prepare(await start(source,target));
   expect((await request(target,'/v1/auth/logout',{allRoutes})).status).toBe(200);
   jars[target]=late;expect((await request(target,'/v1/auth/session',{})).status).toBe(401);
+});
+
+describe('the device host of a site',()=>{
+  async function moved(){
+    await session();const id=await prepare(await start(source,device,'/100021/?lang=en'));
+    const next=new URL((await (await request(source,'/v1/auth/route-issue',{request:id})).json() as any).url);
+    expect(next.origin).toBe(device);
+    const done=await request(device,'/v1/auth/route-redeem',{code:new URLSearchParams(next.hash.slice(1)).get('code')});
+    expect(await done.json()).toEqual({ok:true,returnTo:'/100021/?lang=en'});
+  }
+  const alive=async(origin:string)=>(await request(origin,'/v1/auth/session',{})).status===200;
+
+  it('receives the sign-in and is not offered as another line',async()=>{
+    await moved();
+    expect(await alive(device)).toBe(true);
+    for(const origin of [source,device])expect((await (await request(origin,'/v1/auth/session',{})).json() as any).otherLines).toEqual([]);
+  });
+
+  it.each([[source,device],[device,source]])('signing out on %s also signs out %s, and nothing else',async(here,twin)=>{
+    await moved();
+    const id=await prepare(await start(source,target)),issued=new URL((await (await request(source,'/v1/auth/route-issue',{request:id})).json() as any).url);
+    expect((await request(target,'/v1/auth/route-redeem',{code:new URLSearchParams(issued.hash.slice(1)).get('code')})).status).toBe(200);
+    expect((await request(here,'/v1/auth/logout',{})).status).toBe(200);
+    expect(await alive(here)).toBe(false);
+    expect(await alive(twin)).toBe(false);
+    expect(await alive(target)).toBe(true);
+  });
+
+  it('refuses names that only look like a device host',async()=>{
+    await session();
+    for(const targetOrigin of ['https://device.sukisuki.ai.evil.test','https://device.example.com','http://device.sukisuki.ai','https://x.device.sukisuki.ai'])
+      expect((await request(source,'/v1/auth/route-start',{targetOrigin,returnTo:'/'})).status,targetOrigin).toBe(400);
+  });
+});
+
+describe('signing out of the main site and its device host',()=>{
+  const forget=(at:string,from:string)=>request(at,'/v1/auth/forget',{}, {Origin:from,'X-Hearthroom-Request':'','Content-Type':'text/plain','Sec-Fetch-Dest':'empty'});
+  const signedIn=async(origin:string)=>(await request(origin,'/v1/auth/session',{})).status;
+  // Someone who signed in on each side separately: no handoff ever tied the two together.
+  it.each([[source,device],[device,source]])('ends a separate sign-in on the other side: %s then %s',async(here,there)=>{
+    await session(here);await session(there);
+    const kept=await session(target);
+    expect((await request(here,'/v1/auth/logout',{})).status).toBe(200);
+    expect(await signedIn(there)).toBe(200);
+    expect((await forget(there,here)).status).toBe(204);
+    expect(jars[there]['__Host-hr-session']).toBe('');
+    expect(await signedIn(there)).toBe(401);
+    expect(await env.DB.prepare('SELECT token_hash FROM account_sessions').all().then(r=>r.results)).toEqual([{token_hash:kept.tokenHash}]);
+  });
+
+  it.each([target,'https://device.sukisuki.pro','https://play.sukisuki.ai','https://evil.test','null'])('ignores %s',async(from)=>{
+    await session(source);await session(device);
+    for(const at of [source,device])expect((await forget(at,from)).status).toBe(404);
+    expect([await signedIn(source),await signedIn(device)]).toEqual([200,200]);
+  });
 });

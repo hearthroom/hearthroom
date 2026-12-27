@@ -25,6 +25,8 @@ const props = defineProps<{
   provider?: ProviderId;
   /** 畫面上有沒有還沒存的修改。 */
   dirty: boolean;
+  /** 這張卡要用麥克風：框裡錄不了，請作者開新分頁試（lib/device-page）。 */
+  microphone?: boolean;
   saving: boolean;
 }>();
 
@@ -65,6 +67,10 @@ defineExpose({ reload: () => { nonce.value += 1; } });
         <button type="button" class="btn btn--sm" :disabled="saving" @click="emit('save')">
           {{ $t("editor.test.saveAndReload") }}
         </button>
+      </div>
+      <div v-if="microphone" class="ct__notice" data-test-microphone>
+        <span class="subtle">{{ $t("editor.test.microphone") }}</span>
+        <a class="btn btn--sm" :href="src" target="_blank" rel="noopener">{{ $t("editor.test.microphoneOpen") }}</a>
       </div>
       <div class="ct__stage">
         <!-- key 換掉才會真的重載：只改 src 上的查詢字串，某些瀏覽器不重跑整個文件 -->

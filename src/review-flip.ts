@@ -85,11 +85,11 @@ export async function startFlip(env: Env, input: { id: string; memberId: string;
       ON CONFLICT(actor_member_id, operation_id) DO NOTHING`)
       .bind(auditId, input.memberId, reason, flipId, v.version_id, input.operationId, input.now, s.id),
     db.prepare(`INSERT INTO review_submissions (id, card_id, provider, source_role_id, kind, status, content_hash, submitted_at, rating, rating_descriptors, rating_answers,
-        review_length_total, review_worldbook_entries, review_regex_rules, flip_of, flip_by, flip_reason, claimed_by, claimed_at, claim_generation)
+        review_length_total, review_worldbook_entries, review_regex_rules, review_microphone, flip_of, flip_by, flip_reason, claimed_by, claimed_at, claim_generation)
       SELECT ?, card_id, provider, source_role_id, kind, 'pending', content_hash, ?,
         -- 管理員更正過分級的卡：改判單分級不低於下限（審核員的年齡門檻看這一欄）
         COALESCE((SELECT f.rating FROM review_rating_floors f WHERE f.card_id = o.card_id AND ${RATING_RANK_SQL("f.rating")} > ${RATING_RANK_SQL("o.rating")}), rating),
-        rating_descriptors, rating_answers, review_length_total, review_worldbook_entries, review_regex_rules, id, ?, ?, ?, ?, ?
+        rating_descriptors, rating_answers, review_length_total, review_worldbook_entries, review_regex_rules, review_microphone, id, ?, ?, ?, ?, ?
       FROM review_submissions o WHERE o.id = ? AND ${mine}`)
       .bind(flipId, input.now, input.memberId, reason, input.memberId, input.now, crypto.randomUUID(), s.id, auditId),
     db.prepare("INSERT INTO review_snapshots (submission_id, detail, created_at) SELECT ?, ?, ? WHERE EXISTS (SELECT 1 FROM review_submissions WHERE id = ?)")

@@ -28,7 +28,7 @@
  * 它屬於前一份 manifest，瀏覽器會為新的那份再發一次。
  */
 import { reactive } from "vue";
-import { isPlayHost } from "./site";
+import { isDeviceHost, isPlayHost, isPlayOnlyHost } from "./site";
 
 const DISMISS_KEY = "hearthroom.pwa.dismissedAt";
 const DISMISS_COUNT_KEY = "hearthroom.pwa.dismissCount";
@@ -244,6 +244,8 @@ export function dismissInstall(): void {
 /** 只在正式建置、且在主站網域上註冊：子網域（沙箱殼、卡片 App）跑的是同一個 Worker，不該讓站台的 SW 掛到那裡。 */
 export function registerServiceWorker(): void {
   if (!import.meta.env.PROD || !("serviceWorker" in navigator)) return;
-  if (/^c[0-9a-f-]+\./i.test(location.hostname) || isPlayHost()) return;
+  // device. 只跑伺服器當下給的檔案。這個網域以前若開過一般站台，留下的 SW 要拿掉，免得舊頁面從快取出來。
+  if (isDeviceHost()) { void navigator.serviceWorker.getRegistrations().then(all => all.forEach(one => one.unregister())).catch(() => {}); return; }
+  if (/^c[0-9a-f-]+\./i.test(location.hostname) || isPlayOnlyHost()) return;
   window.addEventListener("load", () => { navigator.serviceWorker.register("/sw.js").catch(() => { /* 註冊失敗不影響站台 */ }); });
 }

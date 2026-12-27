@@ -23,12 +23,14 @@ import { embedIntoPng, parseTavernFile, type TavernCard } from "../src/lib/taver
 import { writeChunks } from "../src/lib/png-chunks";
 import CardEditorPage from "../src/pages/CardEditorPage.vue";
 import ConfirmDialog from "../src/components/ConfirmDialog.vue";
+import ChatTestPanel from "../src/components/editor/ChatTestPanel.vue";
 import { confirmState, settleConfirm } from "../src/lib/confirm";
 import { ratingState } from "../src/lib/rating";
 import { makeDraft } from "../src/lib/role-draft";
 import { formatReviewLength } from "../src/lib/review-length";
 import { reviewLength } from "../../src/review-length";
 import { emptyRuleSet } from "../src/lib/regex-rules";
+import { setMicrophoneForTest } from "../src/lib/features";
 import { ApiError } from "../src/lib/api";
 import { OPENING_PAGE_EDIT_MAX_BYTES, setOpeningPageLimitsForTest } from "../src/lib/opening-page";
 import { VisibilityError } from "../src/lib/work-visibility";
@@ -661,6 +663,41 @@ describe('new-card author-asset draft recovery', () => {
       version: 1, rules: [expect.objectContaining({ replace: 'Edited after partial save' })],
     }), 'tok');
     expect(localStorage.getItem('hearthroom.draft.create')).toBeNull();
+  });
+
+  it("saves the microphone declaration with the card, keeps it through a rule file and a reload, and hides the switch while the feature is off", async () => {
+    await mount("/create"); await type($("#f-name"), "Microphone fixture");
+    expect(root.querySelector("[data-device-permissions]")).toBeNull();
+    setMicrophoneForTest(true); await flush();
+    try {
+      $<HTMLButtonElement>('[data-device-permissions] [role="switch"]').click(); await flush();
+      await pickFile($('.rxbar input[type=file]'), ruleFile());
+      await new Promise(r => setTimeout(r, 450));
+      await reopen();
+      // An old rule file moves a new card to the classic page: the switch goes off, the choice stays.
+      expect($<HTMLButtonElement>('[data-device-permissions] [role="switch"]').disabled).toBe(true);
+      $<HTMLButtonElement>('.chatpage [role="radio"]').click(); await flush();
+      expect($('[data-device-permissions] [role="switch"]').getAttribute("aria-checked")).toBe("true");
+      await submit();
+      expect(api.saveAuthorAsset).toHaveBeenLastCalledWith("r1", expect.objectContaining({ permissions: ["microphone"] }), "tok");
+    } finally { setMicrophoneForTest(false); }
+  });
+
+  it("tells the author to try a recording card in its own tab, because the chat beside the editor cannot record", async () => {
+    const panelWith = (props: Record<string, unknown>) => {
+      const host = document.body.appendChild(document.createElement("div"));
+      const panel = createApp(ChatTestPanel, { roleId: "r1", dirty: false, saving: false, ...props }).use(i18n).use(createRouter({ history: createMemoryHistory(), routes: [{ path: "/:rest(.*)*", component: { template: "<i/>" } }] }));
+      panel.mount(host);
+      return { host, close() { panel.unmount(); host.remove(); } };
+    };
+    const recording = panelWith({ microphone: true });
+    const link = recording.host.querySelector<HTMLAnchorElement>("[data-test-microphone] a")!;
+    expect(link.target).toBe("_blank");
+    expect(link.getAttribute("href")).toBe(recording.host.querySelector("iframe")!.getAttribute("src"));
+    recording.close();
+    const other = panelWith({});
+    expect(other.host.querySelector("[data-test-microphone]")).toBeNull();
+    other.close();
   });
 
   it("keeps rule edits made by an older editor after it rewrites a compact draft", async () => {

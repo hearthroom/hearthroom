@@ -219,6 +219,21 @@ describe("審核佇列頁", () => {
     expect(row("b").querySelector("[data-regex-chip]")).toBeNull();
   });
 
+  it("宣告麥克風的卡標出來，沒宣告的不標", async () => {
+    app.unmount();
+    host.innerHTML = "";
+    const base = { kind: "first", submittedAt: Date.now(), stamps: { approve: 0, required: 1 }, claim: "free", stampedByMe: false };
+    const card = (id: string) => ({ id, roleId: id, name: `卡${id}`, summary: "", avatarUrl: null, zone: "zh", tags: [] });
+    api.fetchReviewQueue.mockResolvedValueOnce({ items: [
+      { ...base, id: "a", card: card("a"), microphone: true }, { ...base, id: "b", card: card("b"), microphone: false },
+    ], claimTtlMs: 1 } as any);
+    app = createApp(ReviewQueuePage).use(createPinia()).use(router).use(i18n);
+    app.mount(host);
+    await vi.waitFor(() => expect(host.textContent).toContain("卡a"));
+    expect(host.querySelector('[data-review-row="a"] [data-microphone-chip]')?.textContent?.trim()).toBe(i18n.global.t("editor.permissions.microphone"));
+    expect(host.querySelector('[data-review-row="b"] [data-microphone-chip]')).toBeNull();
+  });
+
   it("遊戲投稿：卡名後第一個 chip 標遊戲，類型另起一行（前兩個＋N）；一般卡不標", async () => {
     app.unmount();
     host.innerHTML = "";

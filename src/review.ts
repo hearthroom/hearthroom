@@ -1,4 +1,6 @@
 import { blogLocale, type Localized as EventTitle } from "./blog";
+import { declaresMicrophone } from "./card-transfer-resources";
+import { gateMode } from "./feature-gates";
 import { staffLabel, type ReviewerNames } from "./reviewer-name";
 import { NOT_REVIEWER_DELETED } from "./reviewer-card-visibility";
 import { cardForReopen, currentReopenVersion, PUBLIC_REOPEN_SOURCE, reopenApprovalMetadata } from "./review-reopen-metadata";
@@ -178,6 +180,8 @@ export interface QueueItem {
   /** 世界書全部條目數、正規表示式全部規則數（含停用）；null＝不知道，清單上就不標 */
   worldbookEntries: number | null;
   regexRules: number | null;
+  /** 這一版宣告要用麥克風（功能全站關著時一律 false） */
+  microphone: boolean;
   /** 冷凍並討論：有人把這張卡擋下來了；null＝沒冷凍 */
   hold: HoldView | null;
   /** 審核員對已發布的卡發起的重新審核 */
@@ -358,7 +362,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
   const managedFilter = managedNew ? "AND s.flip_of IS NULL" : "";
   const rows = await db
     .prepare(
-      `SELECT s.id, s.kind, s.submitted_at, s.reopen_of, s.claimed_by, s.claimed_at, s.claim_generation, s.rating, s.review_length_total, s.review_worldbook_entries, s.review_regex_rules,
+      `SELECT s.id, s.kind, s.submitted_at, s.reopen_of, s.claimed_by, s.claimed_at, s.claim_generation, s.rating, s.review_length_total, s.review_worldbook_entries, s.review_regex_rules, s.review_microphone,
               EXISTS(SELECT 1 FROM review_length_exemptions e WHERE e.card_number=s.card_id AND e.enabled=1) AS length_exempt,
               EXISTS(SELECT 1 FROM review_events e WHERE e.event_key='fast_track_duplicate:'||s.id
                 AND ${cardAuthorMemberSql("c")} IS NOT ?1) AS fast_track_duplicate,
@@ -391,11 +395,12 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
     .all<CoverFlags & ManualReviewRow & ReviewEventRow & HoldRow & {
       id: string; kind: SubmissionKind; submitted_at: number; claimed_by: string | null; claimed_at: number | null; claim_generation: string;
       card_id: string; source_role_id: string; names: string; summaries: string; avatar_url: string | null; zone: string; tags: string;
-      length_exempt:number;fast_track_duplicate:number;approvals: number; mine: number; rating: string | null; earlier: number; review_length_total: number | null; review_worldbook_entries: number | null; review_regex_rules: number | null;
+      length_exempt:number;fast_track_duplicate:number;approvals: number; mine: number; rating: string | null; earlier: number; review_length_total: number | null; review_worldbook_entries: number | null; review_regex_rules: number | null; review_microphone: number;
       reopen_of: string | null; previous_status: "approved" | "rejected" | null;
       author_member: string | null; device_hash: string | null; after_drop: number; game_tags: string | null; diff_state: string | null; diff_summary: string | null;
       flip_of: string | null; flip_by: string | null; flip_reason: string; flip_name: string | null; flip_rejected_at: number | null; flip_by_active: number | null;
     }>();
+  const microphone = (await gateMode(db, "microphone")).mode !== "off";
   const manager = isManager(await reviewerRole(db, memberId));
   const profiles = await authorProfiles(db, rows.results.map((r) => r.author_member ?? ""), now);
   await applyBatchMarks(db, profiles, now);
@@ -437,6 +442,7 @@ export async function listQueue(db: D1Database, memberId: string, now: number, l
     reviewLength: r.review_length_total === null ? null : reviewLengthStatus(r.review_length_total),
     worldbookEntries: r.review_worldbook_entries,
     regexRules: r.review_regex_rules,
+    microphone: microphone && r.review_microphone === 1,
     hold: holdView(r, memberId, names),
     reopen: r.reopen_of !== null,
     afterDrop: !!r.after_drop,
@@ -987,11 +993,11 @@ export function recordReviewLengthStatement(db: D1Database, submissionId: string
  * 清單上的世界書條目數與正規表示式規則數：所有世界書的全部條目、作者資產的全部規則，含停用。
  * 跟審核頁「成本側寫」的條目總數與「正規表示式與版面」的規則數同一個口徑（都是這份設定直接數）。
  */
-export function reviewCounts(settings: Record<string, unknown>): { worldbookEntries: number; regexRules: number } {
+export function reviewCounts(settings: Record<string, unknown>): { worldbookEntries: number; regexRules: number; microphone: boolean } {
   const books = Array.isArray(settings.worldbooks) ? settings.worldbooks : settings.worldbook ? [settings.worldbook] : [];
   const worldbookEntries = books.reduce((n: number, b) => n + (Array.isArray((b as { entries?: unknown })?.entries) ? ((b as { entries: unknown[] }).entries.length) : 0), 0);
   const rules = (settings.authorAsset as { rules?: unknown } | undefined)?.rules;
-  return { worldbookEntries, regexRules: Array.isArray(rules) ? rules.length : 0 };
+  return { worldbookEntries, regexRules: Array.isArray(rules) ? rules.length : 0, microphone: declaresMicrophone(settings.authorAsset) };
 }
 
 /** 審核頁讀到完整設定時補記數量（只補沒記的）。 */
@@ -1125,10 +1131,10 @@ export async function reopenCard(env: Env, input: { cardId: string; memberId: st
         SELECT ?,c.id,c.provider,c.source_role_id,'re','pending',c.reviewed_hash,?,c.rating,c.rating_descriptors,?,?,?
         FROM cards c WHERE ${current}`).bind(id, input.now, PUBLIC_REOPEN_SOURCE, input.memberId, reason, card.id, card.approved_version_id, card.reviewed_hash, Number(verified), input.memberId)
     : db.prepare(`INSERT INTO review_submissions (id,card_id,provider,source_role_id,kind,status,content_hash,submitted_at,rating,rating_descriptors,rating_answers,
-        review_length_total,review_worldbook_entries,review_regex_rules,reopen_of,reopened_by,reopen_reason)
+        review_length_total,review_worldbook_entries,review_regex_rules,review_microphone,reopen_of,reopened_by,reopen_reason)
         SELECT ?,o.card_id,o.provider,o.source_role_id,'re','pending',o.content_hash,?,
           CASE WHEN ${RATING_RANK_SQL("c.rating")} > ${RATING_RANK_SQL("o.rating")} THEN c.rating ELSE o.rating END,
-          o.rating_descriptors,o.rating_answers,o.review_length_total,o.review_worldbook_entries,o.review_regex_rules,o.id,?,?
+          o.rating_descriptors,o.rating_answers,o.review_length_total,o.review_worldbook_entries,o.review_regex_rules,o.review_microphone,o.id,?,?
         FROM cards c JOIN hosting_versions v ON v.version_id=c.approved_version_id
         JOIN review_submissions o ON o.id=v.submission_id
         WHERE o.id=? AND o.status='approved' AND ${current}`)

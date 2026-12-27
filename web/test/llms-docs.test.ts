@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { llmsDocs, llmsHeaders, LLMS_DOC_PATHS } from '../build/llms-docs';
 import llms from '../public/llms.txt?raw';
@@ -6,6 +7,7 @@ import guideZhHant from '../../docs/guide/card-authoring.zh-Hant.md?raw';
 import developersEn from '../../docs/developers.md?raw';
 import developersJa from '../../docs/developers/ja.md?raw';
 import community from '../../docs/community-openapi.json';
+import { SITE_HOSTS } from '../../shared/site-hosts';
 
 /**
  * 站上的 /guide 與 /developers 把文件打包進前端程式，agent 抓不到原文。建置時另外產一份
@@ -102,5 +104,24 @@ describe('資源層 _headers 的快取規則', () => {
     }
     // charset 那幾條照樣在
     expect(headers).toContain(llmsHeaders());
+  });
+
+  it('靜態檔直接出的時候，device. 的每一條路徑也帶同一份規則', async () => {
+    const { assetHeaders } = await import('../build/llms-docs');
+    const { devicePolicy } = await import('../../shared/device-policy');
+    const headers = assetHeaders();
+    for (const root of SITE_HOSTS) {
+      expect(headers).toContain(`https://device.${root}/*\n  Content-Security-Policy: ${devicePolicy(root)}\n  Permissions-Policy: microphone=(self)\n  Cross-Origin-Opener-Policy: same-origin\n  X-Content-Type-Options: nosniff\n  X-Robots-Tag: noindex, nofollow`);
+    }
+    expect(headers.split('\n').filter(line => line && !line.startsWith(' ')).length).toBeLessThanOrEqual(100);
+    for (const line of headers.split('\n')) expect(line.length).toBeLessThanOrEqual(2000);
+  });
+
+  it('首繪前腳本改了、規則裡的雜湊沒跟著改，建置要停下來', async () => {
+    const { checkInlineScript } = await import('../build/llms-docs');
+    const page = readFileSync('index.html', 'utf8');
+    expect(() => checkInlineScript(page)).not.toThrow();
+    expect(() => checkInlineScript(page.replace('<script>', '<script>;'))).toThrow(/DEVICE_INLINE_SCRIPT/);
+    expect(() => checkInlineScript(page.replace('</head>', '<script>1</script></head>'))).toThrow(/DEVICE_INLINE_SCRIPT/);
   });
 });

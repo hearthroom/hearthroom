@@ -1,7 +1,7 @@
 import { API_PROXY_PREFIX } from '../../../shared/api-proxy';
 import { chatDraftRestoreReason } from "../../../shared/chat-draft-restore";
 import { stageWayBack } from "../../../shared/stage-way-back";
-import { siteRootOf } from '../../../shared/site-hosts';
+import { servingRootOf } from '../../../shared/site-hosts';
 import { track, track as reportEvent, trackMissingReplyBody } from "./track";
 import { deviceToken } from "./reward-device";
 /**
@@ -33,9 +33,10 @@ import { dropManagedToken } from "@/lib/managed-auth";
 import { restorePersisted } from "@/lib/oauth";
 import { forgetVerifiedAccount } from "@/lib/connections";
 import { applyLocale, contentLang, i18n } from "@/lib/i18n";
-import { isPlayHost, mainSiteLinks, communityHost as communityHostForHistory } from "@/lib/site";
+import { isPlayOnlyHost, mainSiteLinks, communityHost as communityHostForHistory } from "@/lib/site";
 import { isStandalone } from "@/lib/pwa";
 import { onStageSignOut, previousStageStorageScope, stageStorageScope } from "@/lib/stage-storage";
+import { cardMicrophoneHost } from "@/lib/card-microphone";
 import { playingCardOf } from "@/lib/sandbox-card";
 import { showPlayModNotice } from "@/lib/play-mod-notice";
 import { openPlayModDefaultNotice, openPlayModWindow, playModWindow, setPlayModScope } from "@/lib/play-mod-window";
@@ -172,7 +173,7 @@ const safeLocalStorage = (): Storage | null => { try { return globalThis.localSt
  */
 export function sandboxOptions(hostname: string, session: Pick<Session, 'accessToken'>, provider: ProviderId = currentProvider(), guest = false, review = false, cardOf: SandboxCardOf = () => null) {
   // 卡片 App 網域（play.<站台>）也在同一個 zone 底下，殼子網域一樣用得到
-  const root = siteRootOf(hostname);
+  const root = servingRootOf(hostname);
   const production = !!root;
   const token = () => session.accessToken();
   let lastToken: string | null = null;
@@ -405,9 +406,9 @@ export function ensureStage(page: StageDeps): Promise<Component> {
       if (back == null && document.referrer) {
         try {
           const referrer = new URL(document.referrer);
-          const root = siteRootOf(location.hostname);
+          const root = servingRootOf(location.hostname);
           previousIsInternal = referrer.origin === location.origin
-            || (referrer.protocol === 'https:' && !!root && siteRootOf(referrer.hostname) === root);
+            || (referrer.protocol === 'https:' && !!root && servingRootOf(referrer.hostname) === root);
         } catch { /* 無法辨識來源就回卡片頁。 */ }
       }
       if (window.history.length > 1 && previousIsInternal) { deps.router.back(); return; }
@@ -416,11 +417,15 @@ export function ensureStage(page: StageDeps): Promise<Component> {
       const card = path.split('/').filter(Boolean).at(-1) ?? '';
       const links = mainSiteLinks({ locale: String(i18n.global.locale.value), lp: deps.lp });
       const target = links.lp(`/cards/${card}`);
-      if (isPlayHost()) window.location.assign(`${links.origin}${target}`);
+      if (isPlayOnlyHost()) window.location.assign(`${links.origin}${target}`);
       else void deps.router.push(target);
     };
     const host = stage.browserHost({
       stageWayBack: true,
+      microphone: cardMicrophoneHost({
+        account: () => deps.session.me?.accountNumId ?? null,
+        t: (key) => i18n.global.t(key), toast: (text) => pushStageToast(text, 'warning'), notice: pushStageNotice,
+      }),
       ...(!deps.guest && !deps.reviewId ? { observeMissingReplyBody: trackMissingReplyBody } : {}),
       ...(provider === DEFAULT_PROVIDER && !deps.guest && !deps.reviewId ? { chatDeviceToken: deviceToken } : {}),
       ...(provider === DEFAULT_PROVIDER && !deps.guest && !deps.reviewId && deps.workshopAllowed
@@ -472,7 +477,7 @@ export function ensureStage(page: StageDeps): Promise<Component> {
       },
       nav: {
         toConversations: () => {
-          if (isPlayHost()) window.location.assign(`https://${communityHostForHistory()}${deps.lp('/library?tab=conversations')}`);
+          if (isPlayOnlyHost()) window.location.assign(`https://${communityHostForHistory()}${deps.lp('/library?tab=conversations')}`);
           else void deps.router.push(deps.lp('/library?tab=conversations'));
         },
         ...(!deps.guest && !deps.reviewId && provider === DEFAULT_PROVIDER ? {
@@ -480,31 +485,31 @@ export function ensureStage(page: StageDeps): Promise<Component> {
             const cardId = playingCardOf(targetRoleId) || targetRoleId;
             const qs = jobId ? `?job=${encodeURIComponent(jobId)}` : '';
             const path = deps.lp(`/cards/${encodeURIComponent(cardId)}/import${qs}`);
-            if (isPlayHost()) window.open(`https://${communityHostForHistory()}${path}`, '_blank', 'noopener');
+            if (isPlayOnlyHost()) window.open(`https://${communityHostForHistory()}${path}`, '_blank', 'noopener');
             else void deps.router.push(path);
           },
         } : {}),
         back: backToPreviousOrCard,
         toEntry: backToPreviousOrCard,
         // 從主畫面圖示開進來的獨立卡片 App：沒有上一頁，舞台（頁首與沙箱殼的頁首）都不畫返回鍵
-        canBack: () => !(isPlayHost() && isStandalone()),
+        canBack: () => !(isPlayOnlyHost() && isStandalone()),
         toLogin: (returnTo) => { void deps.router.push(deps.lp(loginPath(returnTo || deps.currentPath()))); },
         // 回覆偏好裡「管理我的預設」：站台有這一頁才給；卡片 App 網域上沒有站台頁面，到社群站開
         ...(can('presets') ? {
           toPresets: () => {
-            if (isPlayHost()) window.location.assign(`https://${communityHostForHistory()}${deps.lp('/me/presets')}`);
+            if (isPlayOnlyHost()) window.location.assign(`https://${communityHostForHistory()}${deps.lp('/me/presets')}`);
             else void deps.router.push(deps.lp('/me/presets'));
           },
           // 選擇器「在網站查看內容」：開新分頁看預設詳情，玩家留在對話裡
           toPreset: (presetId: string) => {
             const path = deps.lp(`/presets/${encodeURIComponent(presetId)}`);
-            window.open(isPlayHost() ? `https://${communityHostForHistory()}${path}` : path, "_blank", "noopener");
+            window.open(isPlayOnlyHost() ? `https://${communityHostForHistory()}${path}` : path, "_blank", "noopener");
           },
         } : {}),
         // 長期指令面板裡「管理指令組」：站台有「長期指令」頁才給
         ...(can('instructions') ? {
           toInstructions: () => {
-            if (isPlayHost()) window.location.assign(`https://${communityHostForHistory()}${deps.lp('/me/instructions')}`);
+            if (isPlayOnlyHost()) window.location.assign(`https://${communityHostForHistory()}${deps.lp('/me/instructions')}`);
             else void deps.router.push(deps.lp('/me/instructions'));
           },
         } : {}),
@@ -580,7 +585,7 @@ export function ensureStage(page: StageDeps): Promise<Component> {
       const roleId = deps.currentRoleId?.() ?? path.match(/\/play\/([^/]+)\/?$/)?.[1];
       if (typeof conversationId !== 'string' || !conversationId || !roleId || activity?.roleId !== decodeURIComponent(roleId)) return;
       void deps.session.refreshWallet?.();
-      if (!deps.guest && !isPlayHost() && provider === currentProvider()) refreshPassProgress(deps.session, player?.accountNumId);
+      if (!deps.guest && !isPlayOnlyHost() && provider === currentProvider()) refreshPassProgress(deps.session, player?.accountNumId);
       try {
         const token = await accessToken();
         if (!token) throw new Error('unauthorized');

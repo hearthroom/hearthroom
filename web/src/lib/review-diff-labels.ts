@@ -27,8 +27,13 @@ export const FIELD_LABELS: Record<string, string> = {
   "asset.pageMode": "reviewV2.diff.field.pageMode",
   "asset.mountTrigger": "reviewV2.diff.field.mountTrigger",
   "asset.mountLayer": "reviewV2.diff.field.mountLayer",
+  "asset.permissions": "editor.permissions.title",
 };
 
 /* 伺服器之後多比一個欄位、這裡還沒有字時，退回鍵名本身，不讓整塊消失 */
 export const reviewDiffFieldLabel = (key: string, t: (k: string) => string, te: (k: string) => boolean) =>
   FIELD_LABELS[key] && te(FIELD_LABELS[key]) ? t(FIELD_LABELS[key]) : key.replace(/^asset\./, "");
+
+/** 裝置權限的值：伺服器給名稱清單，畫面寫「未開啟」或權限名稱。認不得的名稱照原樣列出，不藏起來。 */
+export const permissionsText = (raw: string, t: (k: string) => string): string =>
+  raw ? raw.split(", ").map((name) => (name === "microphone" ? t("editor.permissions.microphone") : name)).join(", ") : t("editor.permissions.off");
