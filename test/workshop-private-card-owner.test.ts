@@ -726,3 +726,36 @@ it('filters R-rated private cards in SQL before LIMIT 30 in /v1/me/workshop-card
   const items = ((await res.json()) as any).items as any[];
   expect(items.map((i) => i.cardId)).toContain(String(olderGId));
 });
+
+it('returns 404 for creator-deleted DLC on a private card while keeping revoked as removed', async () => {
+  const { id: cardId } = await upsertCard(env.DB, role({ roleId: PRIVATE_ROLE, authorNumId: OWNER, name: '私密主卡' }), 1);
+  await env.DB.prepare("UPDATE cards SET status='private', rating='G' WHERE id=?").bind(cardId).run();
+
+  const deletedDlcId = crypto.randomUUID();
+  const revokedDlcId = crypto.randomUUID();
+  up.policyGet = async (_env: unknown, token: string, roleId: string) => {
+    if (token !== 'owner' || roleId !== PRIVATE_ROLE) throw new HttpError(404, 'not_found');
+    return { workId: PRIVATE_ROLE, sourceRoleId: PRIVATE_ROLE, allowNew: true, revision: 2, items: [] };
+  };
+  up.state = async (_env: unknown, query: { workshopIds?: string[]; sourceRoleId?: string }) => {
+    if (query.workshopIds?.includes(deletedDlcId)) {
+      return { items: [stateDlc(deletedDlcId, PRIVATE_ROLE, { moderationState: 'deleted', version: 1 })] };
+    }
+    if (query.workshopIds?.includes(revokedDlcId)) {
+      return { items: [stateDlc(revokedDlcId, PRIVATE_ROLE, { moderationState: 'revoked', version: 1 })] };
+    }
+    return { workId: PRIVATE_ROLE, allowNew: true, revision: 2, policyRevision: 2, items: [] };
+  };
+  up.playerDisplay = async () => ({ displayedIds: [], items: [] });
+
+  // Creator-deleted DLC on private card must 404 (not render staff-revoked removed UI).
+  expect((await SELF.fetch(`https://c.test/v1/workshops/${deletedDlcId}`, { headers: bearer('owner') })).status).toBe(404);
+  expect((await SELF.fetch(`https://c.test/v1/workshops/${deletedDlcId}/versions`, { headers: bearer('owner') })).status).toBe(404);
+  expect(await (await SELF.fetch(`https://c.test/v1/workshops?ids=${deletedDlcId}`, { headers: bearer('owner') })).json()).toEqual({ items: [] });
+
+  // Staff-revoked DLC on private card still returns 200 availability:"removed" on detail and 404 on versions.
+  const revokedDetail = await SELF.fetch(`https://c.test/v1/workshops/${revokedDlcId}`, { headers: bearer('owner') });
+  expect(revokedDetail.status).toBe(200);
+  expect(await revokedDetail.json()).toMatchObject({ id: revokedDlcId, availability: 'removed' });
+  expect((await SELF.fetch(`https://c.test/v1/workshops/${revokedDlcId}/versions`, { headers: bearer('owner') })).status).toBe(404);
+});

@@ -1036,7 +1036,7 @@ async function readOwnerUpstreamWorkshopDetail(
   ) {
     throw new HttpError(404, "not_found");
   }
-  if (version <= 0 || !["approved", "revoked", "deleted"].includes(item.moderationState)) {
+  if (version <= 0 || !["approved", "revoked"].includes(item.moderationState)) {
     throw new HttpError(404, "not_found");
   }
   const sourceRoleId = item.sourceRoleId || item.publication?.sourceRoleId || "";
@@ -1109,7 +1109,7 @@ async function readOwnerUpstreamWorkshopDetail(
   }
 
   const summary = formatOwnerUpstreamSummary(item, cardBlock.id, cardAdult, author, cardOwnerPublicNo);
-  if (item.moderationState === "revoked" || item.moderationState === "deleted") {
+  if (item.moderationState === "revoked") {
     return {
       detail: {
         ...summary,

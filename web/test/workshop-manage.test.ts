@@ -1,5 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, reactive, type App } from "vue";
+import { createMemoryHistory, createRouter } from "vue-router";
 import { i18n } from "../src/lib/i18n";
 import type { CardWorkshopState } from "../src/lib/card-workshop";
 import type { Selection, UsageSummary } from "../src/lib/workshop";
@@ -25,7 +26,10 @@ const usage = (over: Partial<UsageSummary> = {}): UsageSummary => ({
 function mount(selection: Selection, u: UsageSummary) {
   const state = reactive<CardWorkshopState>({ roleId: "r1", selection, usage: u, status: "ready", busy: false });
   const root = document.createElement("div"); document.body.append(root);
-  app = createApp({ render: () => [h(ManageDialog, { state }), h(ConfirmDialog)] }); app.use(i18n); app.mount(root);
+  app = createApp({ render: () => [h(ManageDialog, { state }), h(ConfirmDialog)] });
+  app.use(i18n);
+  app.use(createRouter({ history: createMemoryHistory(), routes: [{ path: "/:pathMatch(.*)*", component: { render: () => null } }] }));
+  app.mount(root);
   return state;
 }
 const switchButton = () => [...document.querySelectorAll("button")].find((b) => b.textContent?.includes("切換到"));
