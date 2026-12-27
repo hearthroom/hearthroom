@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "AI 回覆時，「停止」不會再壓到輸入框和上面那排按鈕。",
+    "zh-Hans": "AI 回复时，“停止”不会再压到输入框和上面那排按钮。",
+    "en": "While a reply is being written, Stop no longer covers the message box or the buttons above it.",
+    "ja": "返信の生成中に、「停止」が入力欄やその上のボタンに重ならなくなりました。",
+    "ko": "답변이 생성되는 동안 ‘중지’ 버튼이 더 이상 입력창과 그 위의 버튼을 가리지 않아요."
+  }
+}
