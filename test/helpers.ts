@@ -51,7 +51,7 @@ export async function resetDb(): Promise<void> {
  statements.push(env.DB.prepare('DELETE FROM workshop_sync_rejections'));
   statements.push(env.DB.prepare('DELETE FROM badge_stats_backfill_members'));
   statements.push(env.DB.prepare("UPDATE badge_stats_backfill_runs SET completed_at=NULL,outcome='running' WHERE job_key='invite-source-v2'"));
-  statements.push(env.DB.prepare('DELETE FROM badge_reward_claims'),env.DB.prepare('DELETE FROM annual_awards'),env.DB.prepare('DELETE FROM annual_settlements'),env.DB.prepare('DELETE FROM event_pick_awards'),env.DB.prepare('DELETE FROM event_pick_settlements'));
+  statements.push(env.DB.prepare('DELETE FROM badge_reward_claims'),env.DB.prepare('DELETE FROM annual_awards'),env.DB.prepare('DELETE FROM annual_settlements'),...['event_payouts','event_pick_awards','event_award_releases','event_award_reviews','event_award_marks','event_award_lists'].map(t=>env.DB.prepare(`DELETE FROM ${t}`)),env.DB.prepare("UPDATE card_events SET results_expected_at=1799683200000 WHERE id='xmas-2026'"));
   statements.push(...['badge_qualification_refresh','badge_qualifications','rank_payout_releases','rank_settlement_supplements','rank_window_scores','rank_attempts','rank_awards','rank_settlements','rank_publications'].map(t=>env.DB.prepare(`DELETE FROM ${t}`)));
   statements.push(env.DB.prepare('DELETE FROM leaderboard_privacy_operations'));
   statements.push(env.DB.prepare('DELETE FROM leaderboard_privacy'));

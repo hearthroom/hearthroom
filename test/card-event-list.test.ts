@@ -110,8 +110,8 @@ it("settled ranks come from the Christmas awards", async () => {
   await card(100003, START + 3, { heat: 30 });
   expect((await get(XMAS)).json.items.map((i: any) => i.rank)).toEqual([null, null, null]);
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO event_pick_settlements(event,settled_at,receipt,snapshot) VALUES('xmas2026',1,'r','{}')"),
-    env.DB.prepare("INSERT INTO event_pick_awards(id,event,card_id,rank,member_id,account_no,amount,awarded_at) VALUES('a1','xmas2026',100002,1,NULL,1,1,1),('a2','xmas2026',100003,2,NULL,1,1,1)"),
+    env.DB.prepare("INSERT INTO event_award_releases(event,revision,digest,receipt,released_by,released_at) VALUES('xmas-2026',1,'d','r','m',1)"),
+    env.DB.prepare("INSERT INTO event_pick_awards(id,event,card_id,rank,member_id,account_no,awarded_at) VALUES('a1','xmas-2026',100002,1,NULL,1,1),('a2','xmas-2026',100003,2,NULL,1,1)"),
   ]);
   snapshotCache.namespace += "-b";
   const r = await get(XMAS);
@@ -127,8 +127,8 @@ it("choosing a tag never flips the default order between rank and heat", async (
   await card(100003, START + 3, { heat: 30, tags: ["校園", "劇情"] });
   expect((await get(XMAS)).json.ranked).toBe(false);
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO event_pick_settlements(event,settled_at,receipt,snapshot) VALUES('xmas2026',1,'r','{}')"),
-    env.DB.prepare("INSERT INTO event_pick_awards(id,event,card_id,rank,member_id,account_no,amount,awarded_at) VALUES('a1','xmas2026',100002,1,NULL,1,1,1)"),
+    env.DB.prepare("INSERT INTO event_award_releases(event,revision,digest,receipt,released_by,released_at) VALUES('xmas-2026',1,'d','r','m',1)"),
+    env.DB.prepare("INSERT INTO event_pick_awards(id,event,card_id,rank,member_id,account_no,awarded_at) VALUES('a1','xmas-2026',100002,1,NULL,1,1)"),
   ]);
   snapshotCache.namespace += "-b";
   // ranked 說的是整屆（整組）有沒有名次，不看選了哪個標籤、怎麼排：前端靠它知道預設是哪一種排序
@@ -185,8 +185,8 @@ it("a delisted card disappears at once", async () => {
   await card(100002, START + 2, { heat: 9 });
   await card(100003, START + 3, { heat: 1 });
   await env.DB.batch([
-    env.DB.prepare("INSERT INTO event_pick_settlements(event,settled_at,receipt,snapshot) VALUES('xmas2026',1,'r','{}')"),
-    env.DB.prepare("INSERT INTO event_pick_awards(id,event,card_id,rank,member_id,account_no,amount,awarded_at) VALUES('a1','xmas2026',100002,1,NULL,1,1,1),('a2','xmas2026',100001,2,NULL,1,1,1),('a3','xmas2026',100003,3,NULL,1,1,1)"),
+    env.DB.prepare("INSERT INTO event_award_releases(event,revision,digest,receipt,released_by,released_at) VALUES('xmas-2026',1,'d','r','m',1)"),
+    env.DB.prepare("INSERT INTO event_pick_awards(id,event,card_id,rank,member_id,account_no,awarded_at) VALUES('a1','xmas-2026',100002,1,NULL,1,1),('a2','xmas-2026',100001,2,NULL,1,1),('a3','xmas-2026',100003,3,NULL,1,1)"),
   ]);
   expect((await get(XMAS)).json.items.map((i: any) => i.rank)).toEqual([1, 2, 3]);
   await env.DB.batch([env.DB.prepare("UPDATE cards SET board_hidden=1 WHERE id=100002"), env.DB.prepare("UPDATE moderation_clock SET revision=revision+1 WHERE id=1")]);

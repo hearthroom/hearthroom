@@ -18,6 +18,7 @@ import { bodyLimit } from "hono/body-limit";
 import { HttpError, pickLocale, type Env } from "../types";
 import { siteName } from "../../shared/site-name";
 import { isEnforcementKind } from "../../shared/enforcement-notice";
+import { isAwardNotice } from "../../shared/event-awards";
 import { hasSubscription, pushConfigured, pushLine, pushLocale, pushTitle, queuePush, removeSubscription, saveSubscription } from "./push";
 import { requireMember, memberByHandle, memberNsfw } from "../members";
 import { hashDeviceToken, notificationDeviceColumns, notificationPreferences, type DeviceRead } from "../reward-device";
@@ -380,7 +381,7 @@ app.get("/v1/me/community/notifications", async (c) => {
     `SELECT n.id,CASE WHEN ${reviewNotificationEligible} THEN n.kind ELSE 'review_reminder_expired' END AS kind,CASE WHEN ${reviewNotificationEligible} THEN n.path ELSE '/review' END AS path,n.created_at,n.read_at,n.extra,
      a.handle AS actor_handle,a.display_name AS actor_name,n.card_id,c.id AS card_num,c.names AS card_names
      FROM community_notifications n LEFT JOIN members a ON a.id=n.actor_id LEFT JOIN cards c ON c.id=n.card_id LEFT JOIN workshops w ON w.id=n.workshop_id LEFT JOIN cards wc ON wc.id=w.card_id
-     WHERE ${eligibleNotification()} AND n.member_id=? AND n.created_at>=? AND (? IS NOT 'CN' OR (c.rating IS NOT 'R' AND w.rating IS NOT 'R' AND wc.rating IS NOT 'R')) ORDER BY ((n.kind IN ('enforcement_notice','enforcement_result') OR n.kind='author_compensation') AND n.read_at IS NULL) DESC,n.created_at DESC LIMIT 50`,
+     WHERE ${eligibleNotification()} AND n.member_id=? AND n.created_at>=? AND (? IS NOT 'CN' OR (c.rating IS NOT 'R' AND w.rating IS NOT 'R' AND wc.rating IS NOT 'R')) ORDER BY ((n.kind IN ('enforcement_notice','enforcement_result','event_award_excluded') OR n.kind='author_compensation') AND n.read_at IS NULL) DESC,n.created_at DESC LIMIT 50`,
   )
     .bind(now,now,m.id,retentionCutoff,adult.countryRegion)
     .all<{ card_id:string|number|null; id: string; kind: string; path: string; created_at: number; read_at: number | null; extra: string | null; actor_handle: string | null; actor_name: string | null; card_num: number | null; card_names: string | null }>();
@@ -806,8 +807,9 @@ app.post("/internal/community/:operation", async (c) => {
     // stays bilingual, as the bot's DMs always were. Adult card titles reach Discord only for
     // the card's author (review result) and its claiming reviewer, who are adults by policy;
     // followers and commenters are not guaranteed to be.
+    // An event award notice leads with its title too: the sentence alone does not say which event.
     // A Arkolink account notice names its sender first; its link is off-site, so the bot falls back to the notification list.
-    const line = (l: ReturnType<typeof pushLocale>) => (isEnforcementKind(n.kind) ? pushTitle(n, l) + "\n" + pushLine(n, l) : pushLine(n, l));
+    const line = (l: ReturnType<typeof pushLocale>) => (isEnforcementKind(n.kind) || isAwardNotice(n.kind) ? pushTitle(n, l) + "\n" + pushLine(n, l) : pushLine(n, l));
     const text = n.locale ? line(pushLocale(n.locale)) : line("zh-Hant") + " / " + line("en");
     return c.json({ kind: n.kind, path: n.path, discord_id: n.discord_id, locale: n.locale, text });
   }

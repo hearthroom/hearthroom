@@ -11842,7 +11842,7 @@
             }
           },
           "400": {
-            "description": "`invalid_request` — `key` is not 1 to 128 letters, digits, `_` or `-`; `accountNo` or `amount` is not a positive integer; or a reference is longer than 128 characters.",
+            "description": "`invalid_request` — `key` is not 1 to 128 letters, digits, `_` or `-`; `accountNo` or `amount` is not a positive integer; `expectedUsageScope` is not `all` or `agent_only`; or a reference is longer than 128 characters.",
             "content": {
               "application/json": {
                 "schema": {
@@ -11882,7 +11882,7 @@
             }
           },
           "409": {
-            "description": "`pool_not_configured` — the platform has not set the rules for this app yet; `pool_disabled` — payouts are paused for this app; `payout_over_limit` — `amount` is above the per-payout limit `maxPayout`; `pool_insufficient` — the pool cannot cover this payout, so retry with the same `key` after it is topped up; `idempotency_conflict` — this `key` was already used for a different recipient, amount or reference, so use a new `key`.",
+            "description": "`pool_not_configured` — the platform has not set the rules for this app yet; `pool_disabled` — payouts are paused for this app; `pool_usage_mismatch` — `expectedUsageScope` differs from the scope the pool currently pays, and nothing was paid; the same `key` works once the setting is corrected; `payout_over_limit` — `amount` is above the per-payout limit `maxPayout`; `pool_insufficient` — the pool cannot cover this payout, so retry with the same `key` after it is topped up; `idempotency_conflict` — this `key` was already used for a different recipient, amount or reference, so use a new `key`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14525,7 +14525,7 @@
             }
           },
           "400": {
-            "description": "`invalid_request` — `key` is not 1 to 128 letters, digits, `_` or `-`; `accountNo` or `amount` is not a positive integer; or a reference is longer than 128 characters.",
+            "description": "`invalid_request` — `key` is not 1 to 128 letters, digits, `_` or `-`; `accountNo` or `amount` is not a positive integer; `expectedUsageScope` is not `all` or `agent_only`; or a reference is longer than 128 characters.",
             "content": {
               "application/json": {
                 "schema": {
@@ -14565,7 +14565,7 @@
             }
           },
           "409": {
-            "description": "`pool_not_configured` — the platform has not set the rules for this app yet; `pool_disabled` — payouts are paused for this app; `payout_over_limit` — `amount` is above the per-payout limit `maxPayout`; `pool_insufficient` — the pool cannot cover this payout, so retry with the same `key` after it is topped up; `idempotency_conflict` — this `key` was already used for a different recipient, amount or reference, so use a new `key`.",
+            "description": "`pool_not_configured` — the platform has not set the rules for this app yet; `pool_disabled` — payouts are paused for this app; `pool_usage_mismatch` — `expectedUsageScope` differs from the scope the pool currently pays, and nothing was paid; the same `key` works once the setting is corrected; `payout_over_limit` — `amount` is above the per-payout limit `maxPayout`; `pool_insufficient` — the pool cannot cover this payout, so retry with the same `key` after it is topped up; `idempotency_conflict` — this `key` was already used for a different recipient, amount or reference, so use a new `key`.",
             "content": {
               "application/json": {
                 "schema": {
@@ -29036,6 +29036,14 @@
             "minimum": 1,
             "description": "Credits to pay. A positive integer not above `maxPayout`."
           },
+          "expectedUsageScope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "agent_only"
+            ],
+            "description": "Optional. The usage scope you promised the recipient. When the pool currently pays a different scope, the request returns `pool_usage_mismatch` and nothing is paid. Leave it out to accept the pool's current setting. Always check `usageScope` on the receipt."
+          },
           "campaignRef": {
             "type": "string",
             "maxLength": 128,
@@ -32812,6 +32820,14 @@
             "format": "int64",
             "minimum": 1,
             "description": "Credits to pay. A positive integer not above `maxPayout`."
+          },
+          "expectedUsageScope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "agent_only"
+            ],
+            "description": "Optional. The usage scope you promised the recipient. When the pool currently pays a different scope, the request returns `pool_usage_mismatch` and nothing is paid. Leave it out to accept the pool's current setting. Always check `usageScope` on the receipt."
           },
           "campaignRef": {
             "type": "string",

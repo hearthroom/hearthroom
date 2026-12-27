@@ -15,6 +15,7 @@ import { pageTitle } from "@/lib/i18n";
 import { isExternalNotice, isPinnedNotice, noticePath, noticeDetail, noticeText, noticeUpdateNote, useNotifications } from "@/lib/notifications";
 import { disablePush, enablePush, pushConfig, pushState, pushSupported, type PushConfig, type PushState } from "@/lib/push";
 import { useSession } from "@/lib/session";
+import { isAwardNotice } from "../../../shared/event-awards";
 import { useLocalePath } from "@/lib/use-locale";
 import NewMark from "@/components/NewMark.vue";
 
@@ -126,13 +127,13 @@ onMounted(() => { document.title = pageTitle(t("nav.notifications")); void run(l
       </div>
       <ul v-else class="notices__list">
         <li v-for="n in store.items" :key="n.id" :id="'notice-'+n.id">
-          <a v-if="isExternalNotice(n)" :href="n.path" rel="noopener" class="notices__item notices__item--platform" :class="{ 'notices__item--unread': !n.read_at, 'notices__item--pinned': isPinnedNotice(n) }" @click="pickExternal(n, $event)">
-            <span class="notices__title">{{ noticeText(n) }}<AccountIcon name="external" class="notices__out" /></span>
+          <a v-if="isExternalNotice(n)" :href="n.path" rel="noopener" class="notices__item notices__item--platform" :class="{ 'notices__item--award': isAwardNotice(n.kind), 'notices__item--unread': !n.read_at, 'notices__item--pinned': isPinnedNotice(n) }" @click="pickExternal(n, $event)">
+            <span class="notices__title">{{ noticeText(n).slice(0, -1) }}<span class="notices__end">{{ noticeText(n).slice(-1) }}<AccountIcon name="external" class="notices__out" /></span></span>
             <span v-if="noticeDetail(n)?.body" class="notices__body">{{ noticeDetail(n)!.body }}</span>
             <span v-if="noticeDetail(n)?.cta" class="notices__cta">{{ noticeDetail(n)!.cta }}</span>
             <small>{{ when(n) }} · {{ t(n.read_at ? "community.read" : "community.unread") }}</small>
           </a>
-          <RouterLink v-else :to="lp(noticePath(n))" class="notices__item" :class="{ 'notices__item--letter': n.kind === 'author_compensation', 'notices__item--unread': !n.read_at, 'notices__item--pinned': isPinnedNotice(n) }" @click="pick(n)">
+          <RouterLink v-else :to="lp(noticePath(n))" class="notices__item" :class="{ 'notices__item--award': isAwardNotice(n.kind), 'notices__item--letter': n.kind === 'author_compensation', 'notices__item--unread': !n.read_at, 'notices__item--pinned': isPinnedNotice(n) }" @click="pick(n)">
             <span>{{ noticeText(n) }}</span>
             <span v-if="noticeDetail(n)?.body" class="notices__body">{{ noticeDetail(n)!.body }}</span>
             <span v-if="n.kind==='card_moderation' && noticeDetail(n)?.cta" class="notices__cta">{{ noticeDetail(n)!.cta }}</span>
@@ -190,6 +191,10 @@ onMounted(() => { document.title = pageTitle(t("nav.notifications")); void run(l
 .notices__item small { color: var(--text-3); font-size: 12px; }
 /* Arkolink 帳號通知：標題加粗、行尾離站箭頭；未讀時置頂並在未讀底上疊 3px 警示色條（inset 陰影，不推動內距）。 */
 .notices__title { font-weight: 600; overflow-wrap: anywhere; }
+.notices__item--award:lang(ko) { word-break: keep-all; }
+.notices__item--award:lang(ja) { word-break: auto-phrase; }
+/* 箭頭跟著最後一個字，不單獨換行 */
+.notices__end { white-space: nowrap; }
 .notices__out { display: inline-block; width: 14px; height: 14px; margin-inline-start: var(--s-1); vertical-align: -2px; color: var(--text-2); }
 .notices__body { color: var(--text-2); font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
 .notices__cta { color: var(--accent-text); font-size: 13px; }

@@ -50,6 +50,72 @@ Only explicit entries count toward the event list, standings and awards.
   first publications before December 31 at 04:00 UTC+8 and keeps the seven-day scoring window.
   See `shared/xmas-2026.ts` for settlement and reward settings.
 
+## Christmas awards: list, check, release, pay
+
+At `XMAS_2026.pick.settle` (`XMAS2026=on`) the minute job writes one frozen list of candidates to
+`event_award_lists`. Nothing is shown, awarded or paid at that point; the Events page says the
+ranks are under review and shows `card_events.results_expected_at`.
+
+Staff work on `/review/events/xmas-2026/awards` (`/v1/review/card-events/:id/awards`):
+
+| Step | Who | Rule |
+|---|---|---|
+| Propose an exclusion or restoration | reviewer or administrator | needs a reason; the author reads the reason of an exclusion |
+| Confirm it | another administrator | the proposer is refused by the route and by a table constraint; the author is notified and has 2 days to appeal |
+| Withdraw / decline | the proposer / an administrator | nothing is sent |
+| Mark an appeal opened / resolved | administrator | an open appeal blocks the release; a resolved one can be opened again |
+| Mark the list checked | reviewer or administrator | valid only for the same list revision, confirmed marks and result; any change asks for a new check |
+| Recalculate | administrator | reads heat again into a new revision; earlier ones stay. A card that is no longer eligible stays on the list, unranked and unpaid, so its proposal or appeal can still be closed |
+| Release | administrator | writes ranks, badges, looks and payments in one batch, or nothing |
+
+Ranks move up when a card is excluded, delisted, hidden or withdrawn before the release. After the
+release the list, ranks and amounts no longer follow the card. The agent reviewer cannot open or
+use any of this. Between the list and the release, returning an entry from the roster answers 409
+`event_awards_in_review`; use an exclusion.
+
+Rewards are a rank reward (`rankCredits`) plus an entry reward (`entryCredits`) for every listed
+card. A payment above 1,000,000 credits is split into equal parts, because the pool refuses larger
+ones. The pool's per-payout limit must be at least the largest part: 750,000 for `xmas-2026`, where
+first place is two parts of 750,000. A lower limit pays nothing wrong; the larger parts wait. Raise it
+right after the release. If it is raised later, a waiting part is sent at its next retry, up to an
+hour away. Put the limit back once the list page shows everything as paid.
+
+### Payments
+
+`event_payouts` keeps one row per payment; its id is the Provider `key`
+(`pick-<event>-<card>[-<part>]`, `entry-<event>-<card>`), so a retry never pays twice. The minute
+job sends up to five every third minute, entry rewards first, from the `default` pool with `expectedUsageScope: agent_only` and no
+`validityDays`, and accepts only a receipt with the same recipient, amount, pool, usage and no
+expiry. The author is notified once, after every part is paid.
+
+| Result | What happens | What to do |
+|---|---|---|
+| `over_limit` | that part waits, the rest continue | raise the per-payout limit in the pool settings |
+| `usage_mismatch`, `pool_disabled`, `pool_not_configured`, `pool_insufficient`, `unauthorized` | the run stops and is tried again | correct the pool settings, balance or service client |
+| `unavailable` | tried again with a growing delay | nothing, unless `overdue` appears |
+| `account_not_found`, `key_conflict` | that part needs staff, the rest continue | settle it, then "Pay again" on the list page |
+| `rejected` | that part needs staff and the event stops | find out why the Provider refuses the request, then "Pay again" |
+| `terms_mismatch` | the credits are already in the account, with other terms than promised; the event stops | see below; "Pay again" is not offered because it returns the same receipt |
+
+For `terms_mismatch`, look the key up with `GET /open/v1/campaign-pool/payouts/{key}` and let the
+owner decide how to make the author whole. Then record the part as settled, so the others continue:
+set `status='paid'`, `reason=NULL` and `paid_at` to the receipt's time on that one `event_payouts` row,
+with an `audit_log` row, through the reviewed production-write path. The winner notice is not sent by
+that correction; tell the author by hand if this was the last part.
+
+The Provider must support `expectedUsageScope` before this Worker is released; an older one ignores
+the field, and the receipt check is then the only guard.
+
+Metrics: `hearthroom_rank_settlements_total{operation="pick",outcome="list_pending_review"}` counts
+new lists. For payments, `operation="payout"` has `usage_mismatch`, `manual`, and `overdue` (waiting
+longer than a day):
+
+```promql
+sum by (outcome) (increase(hearthroom_rank_settlements_total{operation="payout",outcome=~"usage_mismatch|manual|overdue|error"}[1h])) > 0
+```
+
+MCP is not applicable: the list and the release are staff actions on rewards.
+
 ## Phases of a signup edition
 
 Group 1 defaults to four hours after signup closes. Staff can adjust release times. The update

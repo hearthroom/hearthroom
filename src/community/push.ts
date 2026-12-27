@@ -9,6 +9,7 @@ import { memberNsfw } from "../members";
 import { updateTitle } from "../updates";
 import { noticeNote } from "../../shared/notice-note";
 import { enforcementDeadline, isEnforcementKind } from "../../shared/enforcement-notice";
+import { awardDate, awardReason, isAwardNotice } from "../../shared/event-awards";
 
 /**
  * 瀏覽器推播。
@@ -144,12 +145,27 @@ const copy: Record<PushLocale, Copy> = {
     enforcement: { title: "Arkolink 계정 조치 안내", notice: "추천 코드에서 이상 징후를 발견해 조치했어요. {deadline}까지 이의를 신청할 수 있어요.", zone: " (UTC+8)", maintained: "이의 신청 결과: 조치 유지", revoked: "이의 신청 결과: 조치 취소", result: "눌러서 답변을 확인하세요." },
   },
 };
+/** 活動獎勵的三種通知；網站那份是 web/src/locales 的 eventAwards.notice.*，字相同。 */
+const awardCopy: Record<PushLocale, Record<"won" | "wonBoth" | "wonRank" | "entry" | "entryBody" | "excluded" | "excludedBody" | "restored" | "restoredBody", string>> = {
+  "zh-Hant": { won: "聖誕活動得獎", wonBoth: "你的參賽卡{card}拿到第 {rank} 名，含參賽獎共獲得 {credits} 積分。", wonRank: "你的參賽卡{card}拿到第 {rank} 名，獲得 {credits} 積分。", entry: "聖誕活動參賽獎", entryBody: "你的參賽卡{card}獲得 {credits} 積分。", excluded: "參賽卡{card}不列入聖誕活動獎勵", excludedBody: "原因：{reason}。如需申訴，請在 {deadline} 前到 Discord 聯絡團隊。", restored: "參賽卡{card}已恢復列入聖誕活動名單", restoredBody: "結果預計 {date} 公布。" },
+  "zh-Hans": { won: "圣诞活动获奖", wonBoth: "你的参赛卡{card}拿到第 {rank} 名，含参赛奖共获得 {credits} 积分。", wonRank: "你的参赛卡{card}拿到第 {rank} 名，获得 {credits} 积分。", entry: "圣诞活动参赛奖", entryBody: "你的参赛卡{card}获得 {credits} 积分。", excluded: "参赛卡{card}不列入圣诞活动奖励", excludedBody: "原因：{reason}。如需申诉，请在 {deadline} 前到 Discord 联系团队。", restored: "参赛卡{card}已恢复列入圣诞活动名单", restoredBody: "结果预计 {date} 公布。" },
+  "en": { won: "Christmas event award", wonBoth: "Your entry {card} placed #{rank} and earned {credits} credits, including the entry reward.", wonRank: "Your entry {card} placed #{rank} and earned {credits} credits.", entry: "Christmas event entry reward", entryBody: "Your entry {card} earned {credits} credits.", excluded: "Your entry {card} was removed from Christmas event rewards", excludedBody: "Reason: {reason}. To appeal, contact the team on Discord before {deadline}.", restored: "Your entry {card} is back in the Christmas event", restoredBody: "Results are expected on {date}." },
+  "ja": { won: "クリスマスイベント入賞", wonBoth: "エントリーした{card}が{rank}位になりました。参加賞を含めて {credits} ポイントを獲得しました。", wonRank: "エントリーした{card}が{rank}位になり、{credits} ポイントを獲得しました。", entry: "クリスマスイベント参加賞", entryBody: "エントリーした{card}に {credits} ポイントが贈られました。", excluded: "{card}がクリスマスイベントの報酬の対象外になりました", excludedBody: "理由：{reason}。異議がある場合は、{deadline}までに Discord で運営にご連絡ください。", restored: "{card}がクリスマスイベントの対象に戻りました", restoredBody: "結果は{date}に発表予定です。" },
+  "ko": { won: "크리스마스 이벤트 수상", wonBoth: "참가 카드 {card}의 순위는 {rank}위예요. 참가상을 포함해 {credits}포인트를 받았어요.", wonRank: "참가 카드 {card}의 순위는 {rank}위예요. {credits}포인트를 받았어요.", entry: "크리스마스 이벤트 참가상", entryBody: "참가 카드 {card}의 참가상으로 {credits}포인트를 받았어요.", excluded: "{card} 카드가 크리스마스 이벤트 보상에서 제외됐어요", excludedBody: "사유: {reason}. 이의가 있으면 {deadline}까지 Discord에서 운영팀에 문의해 주세요.", restored: "{card} 카드가 크리스마스 이벤트 명단에 다시 올랐어요", restoredBody: "결과는 {date}에 발표할 예정이에요." },
+};
+const awardCard = (extra: Record<string, unknown>, locale: PushLocale) => { const name = pickLocale((extra.names ?? {}) as Localized, locale); return name ? quote(locale, name) : ""; };
 const fill = (text: string, values: Record<string, string | number>) => text.replace(/\{(\w+)\}/g, (_, k: string) => String(values[k] ?? ""));
 /** The browser notification's title: the site name, except where someone else is speaking (Suki, the Arkolink platform). */
 export function pushTitle(row: Pick<Row, "kind" | "extra">, locale: PushLocale): string {
   const c = copy[locale];
   if (row.kind === "suki_recall") return c.sukiTitle;
   if (row.kind === "enforcement_notice") return c.enforcement.title;
+  if (isAwardNotice(row.kind)) {
+    const award = awardCopy[locale];
+    const extra = row.extra ? (JSON.parse(row.extra) as Record<string, unknown>) : {};
+    if (row.kind !== "event_award") return fill(row.kind === "event_award_excluded" ? award.excluded : award.restored, { card: awardCard(extra, locale) });
+    return extra.rank ? award.won : award.entry;
+  }
   if (row.kind === "enforcement_result") {
     const extra = row.extra ? (JSON.parse(row.extra) as Record<string, unknown>) : {};
     return extra.decision === "revoked" ? c.enforcement.revoked : c.enforcement.maintained;
@@ -187,6 +203,18 @@ export function pushLine(row: Pick<Row, "kind" | "extra" | "actor_name" | "actor
     return deadline ? fill(c.enforcement.notice, { deadline: deadline + c.enforcement.zone }) : c.enforcement.title;
   }
   if (row.kind === "enforcement_result") return c.enforcement.result;
+  if (isAwardNotice(row.kind)) {
+    const award = awardCopy[locale];
+    const values = {
+      card: awardCard(extra, locale), rank: Number(extra.rank), credits: new Intl.NumberFormat(locale).format(Number(extra.credits) || 0), reason: awardReason(extra.reason),
+      // 送到手機與 Discord 時不知道讀者的時區，寫明是哪裡的時間。
+      deadline: typeof extra.deadline === "number" ? enforcementDeadline(new Date(extra.deadline).toISOString()) + c.enforcement.zone : "",
+      date: typeof extra.expectedAt === "number" ? awardDate(extra.expectedAt, locale) : "",
+    };
+    if (row.kind === "event_award_excluded") return values.reason && values.deadline ? fill(award.excludedBody, values) : fill(award.excluded, values);
+    if (row.kind === "event_award_restored") return values.date ? fill(award.restoredBody, values) : fill(award.restored, values);
+    return fill(!extra.rank ? award.entryBody : extra.entry ? award.wonBoth : award.wonRank, values);
+  }
   if (row.kind === "suki_recall") return extra.variant === "postcard" && card ? fill(c.sukiPostcard, { card }) : c.sukiHungry;
   if (row.kind === "comment_like" && actor && card) return count > 1 ? fill(c.likes, { actor, card, others: count - 1 }) : fill(c.like, { actor, card });
   if (row.kind === "registration_pack") return Number(extra.granted) > 0 ? fill(c.packCount, { count: Number(extra.granted) }) : c.pack;
@@ -291,7 +319,7 @@ export async function dispatchPush(env: Env, send: PushSender = sendWebPush): Pr
     if(visibility.newIds.has(row.id)&&!visibility.readable.has(row.id))row.card_names=null;
     const subs = (await env.DB.prepare("SELECT id,endpoint,p256dh,auth,locale,failures FROM push_subscriptions WHERE member_id=?").bind(row.member_id).all<Sub>()).results;
     // A platform account notice links off-site (the Arkolink console); the push opens the notification list, where it sits on top.
-    const site = row.path.startsWith("/") ? row.path : isEnforcementKind(row.kind) ? "/me/notifications" : "/me/community";
+    const site = row.path.startsWith("/") ? row.path : isEnforcementKind(row.kind) || isAwardNotice(row.kind) ? "/me/notifications" : "/me/community";
     for (const sub of subs) {
       const locale = pushLocale(sub.locale);
       let status = 0;

@@ -1,91 +1,66 @@
 import type {Env} from './types';
 import {XMAS_2026,xmas2026Mode} from '../shared/xmas-2026';
-import {heatFormulaOf,rankCohort} from './rank-settlement';
-import type {AwardEntrant} from './rank-awards';
-import {fetchWindowScores,honorOwnerSql,payPendingAwards} from './rank-maintenance';
-import {listed,NOT_A_COPY} from './cards';
-import {DEFAULT_PROVIDER} from './providers';
+import {awardEligible,awardGrants,type AwardCandidate} from './event-awards';
+import {heatFormulaOf} from './rank-settlement';
+import {fetchWindowScores,honorOwnerSql} from './rank-maintenance';
 import {bumpOp} from './ops-metrics';
 
 /**
- * Christmas pick: one cohort of registered entries first published inside the event window, ranked once at the settle date by
- * heat over the days after publication (the week board's window, so its score cache is shared both ways). Credits
- * come out of the event's default pool (the event budget, not the leaderboard pool) with the award id as the payment key;
- * badge and looks follow the awards table.
- * Adult cards rank and get paid like any other.
+ * Christmas pick settlement: at the settle date it scores the registered entries first published inside the event window
+ * (heat over the days after publication, the week board's window) and stores one snapshot. Nothing is ranked in public or
+ * paid here: staff review and release the list first (event-awards.ts). Adult cards rank and get paid like any other.
  */
-const PICK=XMAS_2026.pick,EVENT=XMAS_2026.pass;
-/** Ranking and award settlement are paused (owner 2026-12-20) until the pick rules are decided again; nothing is scored or paid. */
-export const PICK_SETTLE_PAUSED=true;
+const PICK=XMAS_2026.pick,EVENT=PICK.eventId;
 export const PICK_AT={start:Date.parse(PICK.publish.start),end:Date.parse(PICK.publish.end),settle:Date.parse(PICK.settle)};
-const XMAS_ENTRY=`EXISTS(SELECT 1 FROM card_event_entries e WHERE e.event_id='${PICK.eventId}'
- AND e.provider=c.provider AND e.source_role_id=c.source_role_id AND e.state='entered' AND e.group_no=1)`;
 const HEAT_MS=PICK.heatDays*86400000;
-const BADGE='event_xmas_2026_pick',SOURCE='xmas_pick',LOOKS=['frame_xmas_crystal_a','tag_xmas_pick'];
 /** Heat requests of 200 cards per run; scores persist, so a later run resumes where this one stopped. */
 const HEAT_BATCHES=3;
-/** The brief's table pays every ranked entrant with heat up to the last band, however few entrants there are. */
-const TOP=Math.max(...Object.keys(PICK.rewards).map(Number));
-export type PickRow={id:number;hosted:string;published_at:number;talk_num:number;rating:string|null;author_num_id:number;member_id:string|null};
+type Entry={id:number;hosted:string;published_at:number;talk_num:number;author_num_id:number};
 
-/** Idempotent: derived from the awards, so they also reach a winner who links a community account later. */
-const grants=(db:D1Database)=>[
- db.prepare(`INSERT OR IGNORE INTO community_awards(member_id,badge,source,created_at)
-  SELECT member_id,?,?,MIN(awarded_at) FROM event_pick_awards WHERE event=? AND member_id IS NOT NULL GROUP BY member_id`).bind(BADGE,SOURCE,EVENT),
- db.prepare(`INSERT OR IGNORE INTO member_cosmetics(member_id,item_key,source,granted_at)
-  SELECT a.member_id,k.value,?,MIN(a.awarded_at) FROM event_pick_awards a,json_each(?) k WHERE a.event=? AND a.member_id IS NOT NULL GROUP BY a.member_id,k.value`).bind(SOURCE,JSON.stringify(LOOKS),EVENT),
-];
-
-/** Runs inside rank maintenance; load reads the eligible publications of the pick window only once it is due. Settles only while XMAS2026 is on and the settle date has come. */
-export async function xmasPickMaintenance(env:Env,now:number,load:()=>Promise<PickRow[]>):Promise<void>{
- if(PICK_SETTLE_PAUSED||now<PICK_AT.settle)return;
- const db=env.DB;
- const settled=await db.prepare('SELECT 1 FROM event_pick_settlements WHERE event=?').bind(EVENT).first();
- // Due but the switch is not on: say so instead of skipping silently (the cohort waits until it is).
- if(xmas2026Mode(env.XMAS2026)!=='on'){if(!settled)await bumpOp(db,'rank_settlement','pick','held');return;}
- if(settled){
-  const owner=honorOwnerSql('event_pick_awards.account_no');
-  const linked=await db.prepare(`UPDATE event_pick_awards SET member_id=${owner} WHERE event=? AND member_id IS NULL AND ${owner} IS NOT NULL`).bind(EVENT).run();
-  if(linked.meta.changes)await db.batch(grants(db));
-  return;
- }
- const roster=await db.prepare(`SELECT c.id FROM cards c WHERE c.id IN (SELECT card_id FROM rank_publications WHERE published_at>=? AND published_at<?)
-  AND ${XMAS_ENTRY}`).bind(PICK_AT.start,PICK_AT.end).all<{id:number}>();
- const entered=new Set(roster.results.map(r=>r.id));
- const entries=(await load()).filter(r=>entered.has(r.id)&&r.published_at>=PICK_AT.start&&r.published_at<PICK_AT.end);
- const windows=new Map(entries.map(r=>{
-  const formula=heatFormulaOf(r.published_at,'week');
-  return [r.id,{r,to:r.published_at+HEAT_MS,expected:{roleId:r.hosted,from:new Date(r.published_at).toISOString(),to:new Date(r.published_at+HEAT_MS).toISOString(),...(formula?{formula}:{})}}];
- }));
- const scores=new Map<number,{heat:number;excluded:boolean}>();
- const cached=await db.prepare("SELECT card_id,from_at,to_at,heat,excluded FROM rank_window_scores WHERE window='week' AND card_id IN(SELECT value FROM json_each(?))")
-  .bind(JSON.stringify([...windows.keys()])).all<{card_id:number;from_at:number;to_at:number;heat:number;excluded:number}>();
- for(const s of cached.results){const w=windows.get(s.card_id);if(w&&s.from_at===w.r.published_at&&s.to_at===w.to)scores.set(s.card_id,{heat:s.heat,excluded:!!s.excluded});}
- const missing=[...windows.values()].filter(w=>!scores.has(w.r.id));
- try{await fetchWindowScores(env,'week',now,missing,{left:HEAT_BATCHES},s=>scores.set(s.id,{heat:s.heat,excluded:!!s.excluded}));}
- catch{await bumpOp(db,'rank_settlement','pick','pending');return;}
- if(scores.size!==entries.length){await bumpOp(db,'rank_settlement','pick','pending');return;}
- const cards:AwardEntrant[]=entries.filter(r=>!scores.get(r.id)!.excluded).map(r=>({id:r.id,registeredAt:r.published_at,talkNum:r.talk_num,heat:scores.get(r.id)!.heat,adult:r.rating==='R',memberId:r.member_id,accountNo:r.author_num_id}));
- const receipt=crypto.randomUUID();
- const writes=[db.prepare('INSERT OR IGNORE INTO event_pick_settlements(event,settled_at,receipt,snapshot) VALUES(?,?,?,?)').bind(EVENT,now,receipt,JSON.stringify({cards,excludedCardIds:entries.filter(r=>scores.get(r.id)!.excluded).map(r=>r.id)}))];
- for(const c of rankCohort(cards,'all',TOP))writes.push(db.prepare(`INSERT OR IGNORE INTO event_pick_awards(id,event,card_id,rank,member_id,account_no,amount,awarded_at)
-  SELECT ?,?,?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM event_pick_settlements WHERE event=? AND receipt=?)`)
-  .bind(`pick-${EVENT}-${c.id}`,EVENT,c.id,c.rank,c.memberId,c.accountNo,PICK.rewards[c.band],now,EVENT,receipt));
- const [saved]=await db.batch([...writes,...grants(db)]);
- if(saved.meta.changes)await bumpOp(db,'rank_settlement','pick','success');
-}
+const entries=async(db:D1Database)=>(await db.prepare(`SELECT c.id,COALESCE(c.approved_hosted_role_id,c.source_role_id) AS hosted,p.published_at,c.talk_num,c.author_num_id
+  FROM rank_publications p INDEXED BY rank_publications_at CROSS JOIN cards c ON c.id=p.card_id
+  WHERE p.published_at>=? AND p.published_at<? AND ${awardEligible(EVENT)} ORDER BY p.published_at,c.id`).bind(PICK_AT.start,PICK_AT.end).all<Entry>()).results;
 
 /**
- * Same backoff and key discipline as the rank boards (a retry after a lost response pays once), but from the default
- * pool. The award id `pick-xmas2026-<card>` is already namespaced: Harbor keys allow only [A-Za-z0-9_-], and the
- * other default-pool payers use UUIDs (card rewards, campaign payouts) or `badge-<id>`.
+ * Every eligible entry with its heat; throws when any score is missing. `fresh` asks the provider again for all of them and
+ * leaves the shared score cache alone, so a staff recalculation never changes what the week board settled with.
  */
-export async function xmasPickPaymentMaintenance(env:Env,now:number):Promise<void>{
- if(PICK_SETTLE_PAUSED)return;
- await payPendingAwards<{id:string;event:string;card_id:number;account_no:number;amount:number;attempted_at:number|null}>(env,now,{
-  table:'event_pick_awards',pool:'default',columns:'id,event,card_id,account_no,amount,attempted_at',order:'attempted_at IS NOT NULL,attempted_at,id',limit:5,
-  payment:row=>({key:row.id,campaignRef:`pick:${row.event}`,contentRef:String(row.card_id)}),
+export async function pickCandidates(env:Env,now:number,fresh=false):Promise<AwardCandidate[]>{
+ const db=env.DB,cards=await entries(db);
+ const windows=new Map(cards.map(r=>{
+  const formula=heatFormulaOf(r.published_at,'week'),to=r.published_at+HEAT_MS;
+  return [r.id,{r,to,expected:{roleId:r.hosted,from:new Date(r.published_at).toISOString(),to:new Date(to).toISOString(),...(formula?{formula}:{})}}];
+ }));
+ const scores=new Map<number,{heat:number;excluded:boolean}>();
+ if(!fresh){
+  const cached=await db.prepare("SELECT card_id,from_at,to_at,heat,excluded FROM rank_window_scores WHERE window='week' AND card_id IN(SELECT value FROM json_each(?))")
+   .bind(JSON.stringify([...windows.keys()])).all<{card_id:number;from_at:number;to_at:number;heat:number;excluded:number}>();
+  for(const s of cached.results){const w=windows.get(s.card_id);if(w&&s.from_at===w.r.published_at&&s.to_at===w.to)scores.set(s.card_id,{heat:s.heat,excluded:!!s.excluded});}
+ }
+ const missing=[...windows.values()].filter(w=>!scores.has(w.r.id));
+ await fetchWindowScores(env,'week',now,missing,{left:fresh?10:HEAT_BATCHES},s=>scores.set(s.id,{heat:s.heat,excluded:!!s.excluded}),fresh?async()=>undefined:undefined);
+ if(scores.size!==cards.length)throw new Error('rank_incomplete');
+ return cards.map(r=>{
+  const s=scores.get(r.id)!;
+  return {id:r.id,heat:s.heat,talkNum:r.talk_num,registeredAt:r.published_at,accountNo:r.author_num_id,...(s.excluded?{unscored:true as const}:{})};
  });
 }
 
-export const PUBLIC_CARD=`${listed(true)} AND ${NOT_A_COPY('c')} AND c.provider='${DEFAULT_PROVIDER}'`;
+/** Runs inside rank maintenance. Settles only while XMAS2026 is on and the settle date has come. */
+export async function xmasPickMaintenance(env:Env,now:number):Promise<void>{
+ if(now<PICK_AT.settle)return;
+ const db=env.DB;
+ if(await db.prepare('SELECT 1 FROM event_award_lists WHERE event=? LIMIT 1').bind(EVENT).first()){
+  // Winners who link a community account after the release still get the badge and looks.
+  const owner=honorOwnerSql('event_pick_awards.account_no');
+  const linked=await db.prepare(`UPDATE event_pick_awards SET member_id=${owner} WHERE event=? AND member_id IS NULL AND ${owner} IS NOT NULL`).bind(EVENT).run();
+  if(linked.meta.changes)await db.batch(awardGrants(db,EVENT));
+  return;
+ }
+ // Due but the switch is not on: say so instead of skipping silently (the cohort waits until it is).
+ if(xmas2026Mode(env.XMAS2026)!=='on'){await bumpOp(db,'rank_settlement','pick','held');return;}
+ let cards:AwardCandidate[];
+ try{cards=await pickCandidates(env,now);}catch{await bumpOp(db,'rank_settlement','pick','pending');return;}
+ const saved=await db.prepare('INSERT OR IGNORE INTO event_award_lists(event,revision,snapshot,created_at) VALUES(?,1,?,?)').bind(EVENT,JSON.stringify(cards),now).run();
+ if(saved.meta.changes)await bumpOp(db,'rank_settlement','pick','list_pending_review');
+}

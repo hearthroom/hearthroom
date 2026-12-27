@@ -18,7 +18,7 @@ export const cardRewardTransport = {
       signal: AbortSignal.timeout(5000),
       body: new URLSearchParams({ grant_type: 'client_credentials', ...credentials, scope: 'campaign.payout' }),
     });
-    if (!response.ok) throw new Error('service_unavailable');
+    if (!response.ok) throw new Error([400, 401, 403].includes(response.status) ? 'service_refused' : 'service_unavailable');
     const body = await response.json() as { access_token?: unknown };
     if (typeof body.access_token !== 'string' || !body.access_token) throw new Error('service_unavailable');
     return body.access_token;

@@ -516,3 +516,35 @@ describe("page identity and requests", () => {
     ]);
   });
 });
+
+describe("final ranking under review", () => {
+  const settled2027 = event("xmas-2026", { title: "聖誕活動", kind: "activity", phase: "ended", publicCards: 3, entered: 3, groups: groups(-10) });
+  it("holds the place of the final ranking until it is published, then swaps in the top three", async () => {
+    let review: object | undefined = { expectedAt: Date.parse("2027-01-12T00:00:00+08:00") };
+    mocks.fetchEvents.mockImplementation(async () => list([{ ...settled2027, ...(review ? { awardsReview: review } : {}) }], "xmas-2026"));
+    mocks.fetchEventCards.mockImplementation(async () => (review ? cards([1, 2, 3]) : ranked([1, 2, 3])));
+    await mount("/events?editions=xmas-2026");
+    const box = banner().querySelector("[data-awards-review]")!;
+    expect([...box.children].map((c) => c.textContent)).toEqual(["名次核對中", "預計 2027年1月12日 公布。"]);
+    expect(box.getAttribute("role")).toBe("status");
+    expect(box.querySelector("button, a")).toBeNull();
+    expect(banner().querySelector(".ev-banner__top")).toBeNull();
+    expect(labels("sort")).not.toContain(T("events.sort.rank"));
+    review = undefined;
+    document.dispatchEvent(new Event("visibilitychange")); await settled();
+    expect(banner().querySelector("[data-awards-review]")).toBeNull();
+    expect(banner().querySelectorAll(".ev-banner__top li")).toHaveLength(3);
+    expect(on("sort")).toEqual([T("events.sort.rank")]);
+  });
+
+  it("tells the author which entry gets no reward, without calling it a re-entry ban", async () => {
+    mocks.fetchEvents.mockResolvedValue(list([settled2027], "xmas-2026"));
+    mocks.myEvents.mockResolvedValue([{ event: settled2027, limit: 3, entries: [{ roleId: "a", name: "甲", coverUrl: null, review: "approved", group: 1, enteredAt: 1, published: true, awardExcluded: true }] }]);
+    await mount("/events?editions=xmas-2026");
+    const mine = el.querySelector("[data-my-entry]")!;
+    expect(mine.textContent).toContain(T("events.mine.excluded"));
+    expect(mine.textContent).toContain(T("events.mine.excluded.hint"));
+    expect(mine.textContent).not.toContain(T("events.mine.removed"));
+    expect(mine.querySelector("button")).toBeNull();
+  });
+});

@@ -230,6 +230,7 @@ const SITE_CODE_KEY: Record<string, string> = {
   event_operation_repeated: "events.error.event_operation_repeated",
   event_entry_hidden: "events.error.event_entry_hidden",
   event_entry_unmanaged: "events.error.event_entry_unmanaged",
+  event_awards_in_review: "events.error.event_awards_in_review",
   review_approval_unavailable: "review.approvalUnavailable",
   review_reopen_provider_blocked: "review.providerReopenPaused",
   review_status_unavailable: "state.serverBusy",

@@ -3,8 +3,10 @@ import { ref, watch } from "vue";
 import { communityRequest, type CommunityNotice } from "./community";
 import { i18n } from "./i18n";
 import { useSession } from "./session";
+import { glueUnits } from "./format";
 import { noticeNote } from "../../../shared/notice-note";
 import { enforcementDeadline, isEnforcementKind } from "../../../shared/enforcement-notice";
+import { appealOpen, awardDate, awardReason, isAwardNotice } from "../../../shared/event-awards";
 import { reasonSummary } from "./review-reasons";
 import { reportCardName } from "./card-reports";
 import { isCardModerationAction, PROVIDER_TAKEDOWN_REASONS } from "../../../shared/card-moderation-notice";
@@ -123,17 +125,21 @@ export const leave = { to: (url: string) => { window.location.assign(url); } };
  * Arkolink console, an absolute https link; every other notice is a path on this site.
  */
 export function isExternalNotice(n: CommunityNotice): boolean {
-  return isEnforcementKind(n.kind) && /^https:\/\//.test(n.path);
+  return (isEnforcementKind(n.kind) || canAppeal(n)) && /^https:\/\//.test(n.path);
 }
+/** An entry left out of the event rewards: the way to appeal closes with the deadline or the case. */
+const canAppeal = (n: CommunityNotice) => n.kind === "event_award_excluded" && appealOpen(n.extra, Date.now());
 /** An unread account or author compensation notice stays on top and carries the warning stripe; once read it is an ordinary notice. */
 export function isPinnedNotice(n: CommunityNotice): boolean {
-  return (isEnforcementKind(n.kind) || n.kind === "author_compensation") && !n.read_at;
+  return (isEnforcementKind(n.kind) || n.kind === "author_compensation" || n.kind === "event_award_excluded") && !n.read_at;
 }
 function compareNotices(a: CommunityNotice, b: CommunityNotice) {
   return Number(isPinnedNotice(b)) - Number(isPinnedNotice(a)) || b.created_at - a.created_at;
 }
 export function noticePath(n: CommunityNotice): string {
-  return n.kind === "author_compensation" ? "/me/notifications#notice-" + encodeURIComponent(n.id) : n.path;
+  return n.kind === "author_compensation" ? "/me/notifications#notice-" + encodeURIComponent(n.id)
+    : n.kind === "event_award_excluded" && !isExternalNotice(n) ? (canAppeal(n) ? "/me/notifications" : `/events?editions=${encodeURIComponent(String(n.extra?.event ?? ""))}`)
+    : n.path;
 }
 // Only the addressed member receives the localized text. Render as text, never HTML.
 function letterCopy(n: CommunityNotice) {
@@ -196,7 +202,29 @@ export function noticeDetail(n: CommunityNotice): { body: string; cta: string } 
     return { body: deadline ? t("enforcement.reason.referral_abuse.notification", { deadline: deadline + t("enforcement.deadlineZone") }) : "", cta: t("enforcement.notification.cta") };
   }
   if (n.kind === "enforcement_result") return { body: t("enforcement.result.notification.body"), cta: "" };
+  if (isAwardNotice(n.kind)) return awardDetail(n);
   return null;
+}
+
+function awardDetail(n: CommunityNotice): { body: string; cta: string } {
+  const t = i18n.global.t, locale = String(i18n.global.locale.value), extra = n.extra ?? {};
+  if (n.kind === "event_award") {
+    // 金額與單位不斷行
+    const named = { card: awardCard(extra, locale), rank: Number(extra.rank), credits: new Intl.NumberFormat(locale).format(Number(extra.credits) || 0) };
+    return { body: glueUnits(t(!extra.rank ? "eventAwards.notice.entry.body" : extra.entry ? "eventAwards.notice.won.both" : "eventAwards.notice.won.rank", named)), cta: "" };
+  }
+  if (n.kind === "event_award_restored") {
+    return { body: typeof extra.expectedAt === "number" ? t("eventAwards.notice.restored.body", { date: awardDate(extra.expectedAt, locale) }) : "", cta: "" };
+  }
+  const reason = awardReason(extra.reason);
+  const deadline = typeof extra.deadline === "number" ? new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(extra.deadline) : "";
+  return { body: reason && deadline ? t("eventAwards.notice.excluded.body", { reason, deadline }) : "", cta: isExternalNotice(n) ? t("announcements.appeal") : "" };
+}
+
+/** 作者可能有好幾張參賽卡，用寫通知當下的卡名分辨。 */
+function awardCard(extra: Record<string, unknown>, locale: string): string {
+  const name = reportCardName((extra.names ?? {}) as Record<string, string>, locale);
+  return name && quote(locale, name);
 }
 
 /** Quote a card name the way each language does; vue-i18n keeps the brackets out of the translations. */
@@ -238,6 +266,9 @@ export function noticeText(n: CommunityNotice): string {
   }
   if (n.kind === "card_report_result") return t("cardReports.noticeTitle");
   if (n.kind === "enforcement_notice") return t("enforcement.notification.title");
+  if (n.kind === "event_award") return t(extra.rank ? "eventAwards.notice.won" : "eventAwards.notice.entry");
+  if (n.kind === "event_award_excluded") return t("eventAwards.notice.excluded", { card: awardCard(extra, locale) });
+  if (n.kind === "event_award_restored") return t("eventAwards.notice.restored", { card: awardCard(extra, locale) });
   if (n.kind === "enforcement_result") return t(extra.decision === "revoked" ? "enforcement.result.subject.revoked" : "enforcement.result.subject.maintained");
   if(n.kind==='review_result'&&extra.correction===true){
     const note=noticeNote(extra.note),reward=extra.rewardKept===true;

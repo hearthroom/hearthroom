@@ -20,6 +20,7 @@ const kinds = [
   'registration_pack', 'campaign_rule_notice', 'report_shipped', 'suki_recall',
   'share_needs_info', 'share_approved', 'share_rejected', 'share_paid', 'share_queued',
   'enforcement_notice', 'enforcement_result', 'card_moderation',
+  'event_award', 'event_award_excluded', 'event_award_restored',
 ];
 
 it.each(locales)('has local copy for every audited producer kind in %s', async locale => {
@@ -27,9 +28,11 @@ it.each(locales)('has local copy for every audited producer kind in %s', async l
   for (const kind of kinds) {
     const key = kind === 'enforcement_notice' ? 'enforcement.notification.title'
       : kind === 'enforcement_result' ? 'enforcement.result.subject.maintained'
+      : kind === 'event_award' ? 'eventAwards.notice.entry'
+      : kind.startsWith('event_award_') ? `eventAwards.notice.${kind.slice('event_award_'.length)}`
       : `community.notices.${kind}`;
     expect(i18n.global.te(key, locale), `${locale}: ${kind}`).toBe(true);
-    expect(noticeText(notice(kind))).not.toMatch(/^(?:community\.|enforcement\.)/);
+    expect(noticeText(notice(kind))).not.toMatch(/^(?:community\.|enforcement\.|eventAwards\.)/);
   }
   for (const key of ['community.noticeText.card_comments', 'community.notices.card_comments',
     'enforcement.result.subject.revoked', 'notifications.newNotice']) {

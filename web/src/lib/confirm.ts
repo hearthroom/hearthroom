@@ -1,6 +1,6 @@
 import { reactive } from "vue";
 import type { UpdateIntent } from "../../../shared/card-update";
-export interface ConfirmValues { text:string; id?:string; update:UpdateIntent }
+export interface ConfirmValues { text:string; id?:string; date?:string; update:UpdateIntent }
 export const publicationDrafts=new Map<string,UpdateIntent & {pending?:boolean}>();
 
 /**
@@ -79,6 +79,8 @@ export interface ConfirmOptions {
     initialId?: string;
     lookup?: (q: string) => Promise<{ id: string; label: string; description?: string }[]>;
   };
+  /** 一格必填的日期（YYYY-MM-DD），排在文字欄位上面 */
+  date?: { label: string; hint?: string; initial: string };
   /** 一個勾選框（例如「同時登出其他線路」）：initial 是預設勾不勾，hint 是下面一行小字 */
   check?: { label: string; hint?: string; initial: boolean };
 }

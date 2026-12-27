@@ -24,6 +24,8 @@ export interface EventSummary {
   id: string; kind: EventKind; entryMode: EntryMode; phase: EventPhase; title: string; intro: string; bannerUrl: string | null;
   startsAt: number | null; signupUntil: number | null; contentUntil: number | null; contentResumeAt?: number | null; groups: { no: number; releaseAt: number }[];
   entered: number; publicCards: number; scoreDays: number; rehearsal: boolean;
+  /** 結算了、站方還在核對名次；expectedAt 是預計公布的那一天。 */
+  awardsReview?: { expectedAt: number | null };
 }
 export type EventSort = "heat" | "favorites" | "talks" | "rank";
 export interface EventCard { card: CommunityCard; group: number | null; rank: number | null }
@@ -50,8 +52,8 @@ export async function fetchEventCards(id: string, query: { sort?: EventSort; gro
 }
 
 // ---- 作者報名 ----
-/** 自己報的一張卡（形狀同 src/card-events.ts 的 MyEntry）。name 是 null：還沒送審過，站上沒有卡名。removed：被站方移出，不能再報這一屆，也不佔名額。resubmit：被拒，而且截止時不會自動送審。 */
-export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: "none" | "pending" | "approved" | "rejected"; group: number | null; enteredAt: number; removed?: true; published?: true; updateCredits?: number; autoStatus?: string; waitsUntil?: number; resubmit?: true }
+/** 自己報的一張卡（形狀同 src/card-events.ts 的 MyEntry）。name 是 null：還沒送審過，站上沒有卡名。removed：被站方移出，不能再報這一屆，也不佔名額。awardExcluded：不列入獎勵（仍算有參賽）。resubmit：被拒，而且截止時不會自動送審。 */
+export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: "none" | "pending" | "approved" | "rejected"; group: number | null; enteredAt: number; removed?: true; awardExcluded?: true; published?: true; updateCredits?: number; autoStatus?: string; waitsUntil?: number; resubmit?: true }
 export interface MyEntries { entries: MyEntry[]; limit: number }
 export interface MyEvent extends MyEntries { event: EventSummary }
 
@@ -285,7 +287,7 @@ export class EventError extends ApiError {
   constructor(status: number, message: string, code: string, readonly field: string) { super(status, message, code); }
 }
 
-async function manage<T>(token: string, path: string, method = "GET", body?: unknown): Promise<T> {
+export async function manage<T>(token: string, path: string, method = "GET", body?: unknown): Promise<T> {
   const res = await fetch(`${COMMUNITY_API}/review/card-events${path}?lang=${encodeURIComponent(String(i18n.global.locale.value))}`, {
     method, headers: { ...from(), ...authHeaders(token), ...(body ? { "Content-Type": "application/json" } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}),
   });

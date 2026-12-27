@@ -9,6 +9,7 @@
  * - 自己報的卡列在橫幅下面；報名、換卡、退出之後連同屆次一起重讀，張數、按鈕與清單才會一致。
  * - 卡片照伺服器的頁讀，一頁 EVENT_PAGE_SIZE 張；每次換條件編一個新號，舊號的回應（含「載入更多」）到了也不採用。
  */
+import { awardDate } from "../../../shared/event-awards";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute, useRouter } from "vue-router";
@@ -128,8 +129,9 @@ const myRows = computed(() => mine.value.filter(m => viewing.value.some(e => e.i
   const out = !!entry.published;
   const updateOnly = open && !event.rehearsal && event.phase !== "signup";
   const waiting = !entry.removed && open ? quotaWaitNote(entry) : "";
-  const label = entry.removed ? "events.mine.removed" : entry.review === "approved" ? (out ? "mine.badge.listed" : event.rehearsal ? "events.mine.approved.trial" : "events.mine.approved") : waiting ? "events.auto.waiting.label" : { none: "events.mine.none", pending: "mine.badge.pending", rejected: "mine.badge.rejected" }[entry.review];
+  const label = entry.removed ? "events.mine.removed" : entry.awardExcluded ? "events.mine.excluded" : entry.review === "approved" ? (out ? "mine.badge.listed" : event.rehearsal ? "events.mine.approved.trial" : "events.mine.approved") : waiting ? "events.auto.waiting.label" : { none: "events.mine.none", pending: "mine.badge.pending", rejected: "mine.badge.rejected" }[entry.review];
   const hint = entry.removed ? t("events.mine.removed.hint")
+    : entry.awardExcluded ? t("events.mine.excluded.hint")
     : !open && !event.rehearsal ? t("events.editor.locked") + (event.contentResumeAt ? " " + t("events.editor.resume", { time: monthDayTime(event.contentResumeAt) }) : "")
     : locked && entry.updateCredits ? t("events.editor.credits", { n: entry.updateCredits })
     : resubmitNote(event, entry) ? resubmitNote(event, entry)
@@ -262,8 +264,8 @@ async function loadCards() {
   }
   loading.value = false;
 }
-// 到點開始、又放出一組時也要重讀，所以階段與組數也算在內
-watch(() => events.value && JSON.stringify([viewer.value, viewing.value.map(e => [e.id, e.phase, e.publicCards, released(e)]), filter()]), (key) => { if (key) void loadCards(); }, { immediate: true });
+// 到點開始、又放出一組、名次公布時也要重讀，所以階段、組數與核對狀態也算在內
+watch(() => events.value && JSON.stringify([viewer.value, viewing.value.map(e => [e.id, e.phase, e.publicCards, released(e), !!e.awardsReview]), filter()]), (key) => { if (key) void loadCards(); }, { immediate: true });
 
 async function loadMore() {
   const mine = cardsAsk, id = roster.value;
@@ -371,7 +373,7 @@ const bannerLine = computed(() => {
 /** 最終名次前三：另外讀一次，下面的卡片可能正照別的方式排、或篩過。讀不到就不放 */
 const top = ref<EventCard[]>([]);
 let topAsk = 0;
-watch(() => banner.value?.phase === "ended" && banner.value.publicCards > 0 ? JSON.stringify([viewer.value, banner.value.id]) : null, async (key) => {
+watch(() => banner.value?.phase === "ended" && banner.value.publicCards > 0 && !banner.value.awardsReview ? JSON.stringify([viewer.value, banner.value.id]) : null, async (key) => {
   const mine = ++topAsk;
   top.value = [];
   if (!key) return;
@@ -432,7 +434,12 @@ onBeforeUnmount(() => {
             <p v-if="banner.phase === 'signup' && !banner.rehearsal && banner.groups.length" class="muted ev-banner__intro">{{ t("events.editor.start", { time: monthDayTime(banner.groups[0]!.releaseAt) }) }}</p>
             <p v-if="banner.rehearsal" class="ev-banner__line">{{ t("events.trial") }}</p>
             <p v-if="banner.intro" class="muted ev-banner__intro">{{ banner.intro }}</p>
-            <div v-if="top.length" class="ev-banner__top">
+            <!-- 核對期間佔最終名次的位置；放行後原地換成前三名 -->
+            <div v-if="banner.awardsReview" class="ev-banner__review" role="status" data-awards-review>
+              <h3>{{ t("events.review.title") }}</h3>
+              <p v-if="banner.awardsReview.expectedAt !== null">{{ t("events.review.expected", { date: awardDate(banner.awardsReview.expectedAt, locale) }) }}</p>
+            </div>
+            <div v-else-if="top.length" class="ev-banner__top">
               <h3>{{ t("events.sort.rank") }}</h3>
               <ol>
                 <li v-for="{ card, rank } in top" :key="card.id">
@@ -554,6 +561,9 @@ onBeforeUnmount(() => {
 .ev-banner__name { margin: 0; font-size: 20px; font-weight: 700; line-height: 1.3; }
 .ev-banner__line { margin: 0; font-size: 14px; line-height: 1.6; font-variant-numeric: tabular-nums; }
 .ev-banner__intro { margin: 0; font-size: 13px; line-height: 1.6; white-space: pre-line; }
+.ev-banner__review { justify-self: stretch; display: grid; gap: var(--s-1); margin-top: var(--s-2); padding: var(--s-3) var(--s-4); border: 1px solid var(--line-strong); border-radius: var(--r-md); background: var(--surface-2); }
+.ev-banner__review h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text); }
+.ev-banner__review p { margin: 0; font-size: 13px; line-height: 1.6; color: var(--text-2); font-variant-numeric: tabular-nums; }
 .ev-banner__top h3 { margin: var(--s-2) 0; font-size: 13px; font-weight: 600; }
 .ev-banner__top ol { display: grid; gap: var(--s-2); margin: 0; padding: 0; list-style: none; }
 .ev-banner__top li { display: flex; align-items: baseline; gap: var(--s-2); font-size: 14px; }

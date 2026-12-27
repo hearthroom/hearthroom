@@ -23,8 +23,9 @@ export const XMAS_2026 = {
   yearReport: { year: 2026, cutoff: '2026-12-31T04:00:00+08:00', start: '2026-12-31T08:00:00+08:00', end: '2027-01-31T04:00:00+08:00' },
   /**
    * Christmas pick: signed-up cards first published in [publish.start, publish.end) are ranked once, at settle, by heat over
-   * heatDays after publication (shares the week board's score cache, so heatDays stays 7). Top 10 by band get
-   * rewards (credits from the event's default pool, not the leaderboard pool).
+   * heatDays after publication (shares the week board's score cache, so heatDays stays 7). Settling only produces a list:
+   * credits, badges and ranks go out after staff review and release it (src/event-awards.ts). Credits come from the event's
+   * default pool, not the leaderboard pool. Every eligible entry gets entryCredits, on top of rankCredits for the top 10.
    */
   pick: {
     eventId: 'xmas-2026',
@@ -32,7 +33,9 @@ export const XMAS_2026 = {
     publish: { start: '2026-12-25T08:00:00+08:00', end: '2026-12-31T04:00:00+08:00' },
     heatDays: 7,
     settle: '2027-01-08T04:00:00+08:00',
-    rewards: { 1: 50000, 3: 25000, 10: 10000 },
+    /** Index 0 is 1st place. */
+    rankCredits: [1_500_000, 750_000, 500_000, 150_000, 150_000, 150_000, 150_000, 150_000, 150_000, 150_000],
+    entryCredits: 15_000,
   },
 } as const;
 

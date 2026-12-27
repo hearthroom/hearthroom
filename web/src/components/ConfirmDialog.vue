@@ -38,9 +38,11 @@ const typed = ref("");
 /** 選填的那一格：開新彈窗時填上預設值；有 lookup 的那種還帶著對上的編號 */
 const fieldText = ref("");
 const fieldPick = ref<LookupValue>({ label: "" });
+/** 日期欄位：開新彈窗時填上預設值 */
+const day = ref("");
 /** 勾選框：開新彈窗時回到預設值 */
 const checked = ref(false);
-const typedOk = computed(() => !!confirmState.current && confirmTextMatches(confirmState.current, typed.value) && validUpdate() && !busy.value && (!confirmState.current.field?.required || !!(confirmState.current.field.lookup?fieldPick.value.label:fieldText.value).trim()));
+const typedOk = computed(() => !!confirmState.current && (!confirmState.current.date || !!day.value) && confirmTextMatches(confirmState.current, typed.value) && validUpdate() && !busy.value && (!confirmState.current.field?.required || !!(confirmState.current.field.lookup?fieldPick.value.label:fieldText.value).trim()));
 /** 低權重的危險確認：只在 danger 時生效，非危險確認忽略這個選項。 */
 const subdued = computed(() => !!confirmState.current?.danger && confirmState.current.dangerAppearance === "subdued");
 async function confirm() {
@@ -54,7 +56,7 @@ async function confirm() {
    busy.value=true;submitError.value='';submitQuotaDevice.value=false;
    try{
     if(pending.value&&cur.onPending){await cur.onPending();return;}
-    await cur.onConfirm({text:text.trim(),...(id?{id}:{}),update:intent});
+    await cur.onConfirm({text:text.trim(),...(id?{id}:{}),...(cur.date?{date:day.value}:{}),update:intent});
     if(confirmState.current!==cur)return;
     if(cur.valid&&!cur.valid()){settleConfirm(false);return;}
     if(cur.publication)publicationDrafts.delete(cur.publication.key);
@@ -86,6 +88,7 @@ watch(() => confirmState.current, async (cur) => {
   typed.value = "";
   fieldText.value = cur.field?.initial ?? "";
   checked.value = cur.check?.initial ?? false;
+  day.value = cur.date?.initial ?? "";
   fieldPick.value = { label: cur.field?.initial ?? "", ...(cur.field?.initialId ? { id: cur.field.initialId } : {}) };
   await nextTick();
   // 要照打的字：焦點直接進打字框；多選一直排焦點落在安全主按鈕（絕不落在 subdued 破壞動作）；其他破壞性動作先站在取消鍵上
@@ -146,6 +149,11 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey);if(cooldo
           <input v-model="typed" class="input" type="text" autocomplete="off" spellcheck="false" data-typed
                  :placeholder="confirmState.current.placeholder ?? confirmState.current.requireText"
                  @keydown.enter.prevent="confirm" />
+        </label>
+        <label v-if="confirmState.current.date" class="dlg__field" :inert="submissionLocked">
+          <span class="dlg__field-label">{{ confirmState.current.date.label }}</span>
+          <input v-model="day" class="input" type="date" required data-date />
+          <span v-if="confirmState.current.date.hint" class="subtle">{{ confirmState.current.date.hint }}</span>
         </label>
         <!-- 選填的一格字（例如原作）：Enter 不送出，送出仍要按確認鍵 -->
         <label v-if="confirmState.current.field" class="dlg__field" :inert="submissionLocked">

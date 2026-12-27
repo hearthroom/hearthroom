@@ -7,7 +7,10 @@ import { eventCards, eventSummaries, type EventSort } from "./card-event-list";
 import { assignGroups, enterEvent, eventEntries, getEvent, listEvents, myEntries, manageEntry, removeEntry, saveEvent, setEventState, withdrawEntry, type CardEvent, type EventInput } from "./card-events";
 import { memberNsfw, requireMember } from "./members";
 import { operationOf } from "./moderation";
+import { awardListView, cancelMark, confirmMark, markAppeal, proposeMark, recalculateAwards, releaseAwards, retryPayout, reviewAwards, setExpectedDate, type AwardAct, type AwardViewer } from "./event-awards";
+import { queuePush } from "./community/push";
 import { DEFAULT_PROVIDER } from "./providers";
+import { pickCandidates } from "./xmas-pick";
 import { communityAdmin, humanOnly, requireCommunityAdmin, staff } from "./staff";
 import { HttpError, type Env } from "./types";
 
@@ -40,6 +43,19 @@ async function editor(c: Ctx): Promise<string> {
   humanOnly(s.agent);
   await requireCommunityAdmin(c);
   return s.member.id;
+}
+
+/** 發獎名單：真人審核員可讀、可核對與提案；要管理員的動作另外過 editor。 */
+async function awardViewer(c: Ctx, admin?: true): Promise<AwardViewer> {
+  const s = await staff(c);
+  humanOnly(s.agent);
+  if (admin) await requireCommunityAdmin(c);
+  const [manages, access] = await Promise.all([admin ?? communityAdmin(c), memberNsfw(c.env.DB, s.member.id)]);
+  return { memberId: s.member.id, admin: manages, adultAllowed: access.ageVerifiedAt !== null, lang: c.req.query("lang") ?? "zh" };
+}
+async function awardAct(c: Ctx, admin?: true): Promise<{ a: AwardAct; body: Record<string, unknown> }> {
+  const viewer = await awardViewer(c, admin), body = await bodyOf(c);
+  return { a: { event: c.req.param("id")!, viewer, operationId: operationOf(body.operationId), now: Date.now() }, body };
 }
 
 /** 作者端共用：認人、找屆次（草稿跟不存在一樣）。 */
@@ -136,6 +152,50 @@ export function cardEventRoutes(deps: CardEventDeps): Hono<{ Bindings: Env }> {
     if (b.state !== "removed" || (b.ban !== undefined && typeof b.ban !== "boolean")) throw new HttpError(400, "event_invalid", undefined, { field: "state" });
     await removeEntry(c.env, { eventId, provider: DEFAULT_PROVIDER, roleId, reason: b.reason, ban: b.ban === true, actor, operationId, now: Date.now() });
     return c.json({ roleId, state: b.ban ? "removed" : "withdrawn" });
+  });
+
+  // ---- 發獎名單（規則在 event-awards.ts）----
+  app.get("/v1/review/card-events/:id/awards", async (c) => c.json(await awardListView(c.env.DB, c.req.param("id"), await awardViewer(c), Date.now())));
+
+  app.post("/v1/review/card-events/:id/awards/review", limit, async (c) => {
+    const { a, body } = await awardAct(c);
+    return c.json(await reviewAwards(c.env, a, body.digest));
+  });
+
+  app.post("/v1/review/card-events/:id/awards/marks", limit, async (c) => {
+    const { a, body } = await awardAct(c);
+    return c.json(await proposeMark(c.env, a, { cardId: body.cardId, action: body.action, reason: body.reason }));
+  });
+
+  app.post("/v1/review/card-events/:id/awards/marks/:markId/:step", limit, async (c) => {
+    const step = c.req.param("step"), id = digits(c.req.param("markId"))!;
+    if (!["confirm", "cancel", "appeal", "resolve"].includes(step)) throw new HttpError(404, "not_found");
+    const { a } = await awardAct(c, step === "cancel" ? undefined : true);
+    if (step === "cancel") return c.json(await cancelMark(c.env, a, id));
+    if (step !== "confirm") return c.json(await markAppeal(c.env, a, id, step === "resolve"));
+    const view = await confirmMark(c.env, a, id);
+    queuePush(c);
+    return c.json(view);
+  });
+
+  app.post("/v1/review/card-events/:id/awards/recalculate", limit, async (c) => {
+    const { a, body } = await awardAct(c, true);
+    return c.json(await recalculateAwards(c.env, a, { reason: body.reason }, () => pickCandidates(c.env, a.now, true)));
+  });
+
+  app.post("/v1/review/card-events/:id/awards/expected-date", limit, async (c) => {
+    const { a, body } = await awardAct(c, true);
+    return c.json(await setExpectedDate(c.env, a, { expectedAt: body.expectedAt, reason: body.reason }));
+  });
+
+  app.post("/v1/review/card-events/:id/awards/release", limit, async (c) => {
+    const { a, body } = await awardAct(c, true);
+    return c.json(await releaseAwards(c.env, a, body.digest));
+  });
+
+  app.post("/v1/review/card-events/:id/awards/payouts/:key/retry", limit, async (c) => {
+    const { a } = await awardAct(c, true);
+    return c.json(await retryPayout(c.env, a, c.req.param("key")));
   });
 
   app.use("/v1/me/card-events/*", async (c, next) => { await next(); c.header("Cache-Control", "private, no-store"); });

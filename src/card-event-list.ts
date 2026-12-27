@@ -6,7 +6,7 @@ import { listEvents, NOT_DELETED, type CardEvent } from "./card-events";
 import { decorateCardRows, listCardRowsByIds, toDiscoveryCard } from "./cards";
 import { snapshot } from "./snapshot-cache";
 import type { Env } from "./types";
-import { PUBLIC_CARD } from "./xmas-pick";
+import { awardsReview, PUBLIC_CARD } from "./event-awards";
 
 /**
  * 賽事公開名單：只存一份不分讀者的快照（含成人卡與旗標），讀取時再依讀者的成人開關與各組放出時間過濾。
@@ -18,6 +18,8 @@ export interface EventSummary {
   /** 報名制是開始報名、窗口制是開始收卡 */
   startsAt: number | null; signupUntil: number | null; contentUntil: number | null; contentResumeAt?: number | null; groups: { no: number; releaseAt: number }[];
   entered: number; publicCards: number; scoreDays: number; rehearsal: boolean;
+  /** 結算了、名次還在核對；公布後就沒有這個欄位。 */
+  awardsReview?: { expectedAt: number | null };
 }
 type Item = { id: number; heat: number; favorites: number; talks: number; adult: boolean; tags: string[]; group: number | null; rank: number | null; publishedAt: number };
 type Viewer = { revision: number; lang: string; allowNsfw: boolean };
@@ -50,8 +52,8 @@ async function load(db: D1Database, event: CardEvent): Promise<Item[]> {
   if (event.rehearsal) return [];
   const { results } = await db.prepare(`SELECT ${COLUMNS}, c.registered_at AS at, e.group_no AS grp, a.rank AS rank
     FROM card_event_entries e CROSS JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
-    LEFT JOIN event_pick_awards a ON a.card_id=c.id AND a.event=?
-    WHERE e.event_id = ? AND e.state = 'entered' AND e.group_no IS NOT NULL AND ${NOT_DELETED("e")} AND ${PUBLIC_CARD}`).bind(event.id === XMAS_2026.pick.eventId ? XMAS_2026.pass : null, event.id).all<Row>();
+    LEFT JOIN event_pick_awards a ON a.card_id=c.id AND a.event=e.event_id
+    WHERE e.event_id = ? AND e.state = 'entered' AND e.group_no IS NOT NULL AND ${NOT_DELETED("e")} AND ${PUBLIC_CARD}`).bind(event.id).all<Row>();
   return results.map(toItem);
 }
 
@@ -76,17 +78,21 @@ export async function eventSummaries(env: Env, revision: number, lang: string, a
     return Object.fromEntries(results.map((r) => [r.event_id, r.n]));
   }, ctx);
   const items = await Promise.all(events.map(async (e): Promise<EventSummary> => {
-    const publicCards = (await visible(env, e, { revision, lang, allowNsfw }, now, ctx)).length;
+    const [list, review] = await Promise.all([visible(env, e, { revision, lang, allowNsfw }, now, ctx), awardsReview(env.DB, e, now)]), publicCards = list.length;
     return {
       id: e.id, kind: e.kind, entryMode: e.entryMode, phase: eventPhase(e, now), title: text(e.title, lang), intro: text(e.intro, lang), bannerUrl: imageUrl(e.bannerKey),
       startsAt: e.entryMode === "window" ? e.windowFrom : e.signupFrom, signupUntil: e.signupUntil, contentUntil: e.contentUntil, contentResumeAt: e.contentResumeAt, groups: e.groups,
       // 窗口制沒有報名這一步：進名單就是公開的卡，人數跟著成人門走。
       entered: e.entryMode === "window" ? publicCards : entered[e.id] ?? 0, publicCards, scoreDays: e.scoreDays, rehearsal: e.rehearsal,
+      ...(review ? { awardsReview: review } : {}),
     };
   }));
   // 階段照伺服器的 now 算；前端拿同一個 now 看「已放出幾組」，到 nextAt 再來讀一次
   const next = events.map((e) => nextBoundary(e, now)).filter((t) => t !== null);
   if (releasing) next.push(now + 30_000);
+  // 到了結算時間，活動頁要換成「名次核對中」
+  const settle = Date.parse(XMAS_2026.pick.settle);
+  if (settle > now && events.some((e) => e.id === XMAS_2026.pick.eventId)) next.push(settle);
   return { items, current: (items.find((i) => i.publicCards > 0) ?? items[0])?.id ?? null, now, nextAt: next.length ? Math.min(...next) : null };
 }
 

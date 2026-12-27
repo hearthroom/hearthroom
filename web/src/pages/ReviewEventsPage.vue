@@ -32,6 +32,8 @@ async function load() {
     items.value = res.items; canEdit.value = res.canEdit;
   } catch (e) { error.value = e instanceof Error ? e.message : t('moderation.error.retry'); } finally { loading.value = false; }
 }
+/** 名單在結算之後才有 */
+const settled = Date.now() >= Date.parse(XMAS_2026.pick.settle);
 const phaseOf = (e: StaffEvent) => eventPhase(e, Date.now());
 /** 報名制從報名開始到結算；時間窗活動就是它的時間窗 */
 const periodOf = (e: StaffEvent) => formatPeriod({
@@ -60,6 +62,7 @@ onMounted(() => { document.title = pageTitle(t('moderation.title')); void load()
         <span class="subtle evl-row__period">{{ periodOf(e) }}</span>
         <div class="evl-actions">
           <RouterLink v-if="canEdit && e.entryMode === 'signup' && e.state === 'open'" class="btn btn--sm" data-action="entries" :to="lp(`/review/events/${e.id}`) + '#entries'">{{ t('events.manage.roster') }}</RouterLink>
+          <RouterLink v-if="e.id === XMAS_2026.pick.eventId && settled" class="btn btn--sm" data-action="awards" :to="lp(`/review/events/${e.id}/awards`)">{{ t('events.manage.awards') }}</RouterLink>
           <RouterLink class="btn btn--sm btn--ghost" data-action="edit" :to="lp(`/review/events/${e.id}`)">{{ canEdit && e.entryMode === 'signup' && e.id !== XMAS_2026.pick.eventId ? t('campaign.settings.edit') : t('campaign.settings.view') }}</RouterLink>
         </div>
       </li>

@@ -419,3 +419,19 @@ it('returns to the phone list after a failed read, reload and second open', asyn
     vi.unstubAllGlobals();
   }
 });
+
+it('opens an exclusion with the way to appeal, and an award with a link to the event', async () => {
+  const award = (id: string, kind: string, extra: object, path = '/events?editions=xmas-2026') => platform({ id, kind, path, extra: { event: 'xmas-2026', ...extra } });
+  items.push(award('x', 'event_award_excluded', { reason: '重複報名', deadline: Date.now() + 86_400_000 }, 'https://discord.gg/fixture'), award('a', 'event_award', { rank: 1, credits: 1_515_000, entry: true }));
+  el.querySelector<HTMLButtonElement>('.bell__btn')!.click(); await settle();
+  const row = (id: string) => document.querySelector<HTMLButtonElement>(`.bell__item[data-key="${id}"]`)!;
+  expect(document.querySelector('.bell__item')).toBe(row('x'));
+  expect(row('x').classList.contains('bell__item--pinned')).toBe(true);
+  row('x').click(); await settle();
+  expect(document.querySelector('.bell__state')).toBeNull();
+  expect(document.querySelector('.bell__detail')!.textContent).toContain('原因：重複報名。');
+  expect(document.querySelector<HTMLAnchorElement>('.bell__cta')!.getAttribute('href')).toBe('https://discord.gg/fixture');
+  row('a').click(); await settle();
+  expect(document.querySelector('.bell__detail')!.textContent!.replace(/\u00a0/g, ' ')).toContain('含參賽獎共獲得 1,515,000 積分。');
+  expect(document.querySelector<HTMLAnchorElement>('.bell__cta')!.getAttribute('href')).toBe('/events?editions=xmas-2026');
+});

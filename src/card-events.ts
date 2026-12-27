@@ -20,6 +20,8 @@ import { ownerCardSource, readOwnerVisibility } from "./work-sharing";
 export interface CardEvent extends EventTimes {
   id: string; kind: EventKind; rehearsal: boolean; title: Localized; intro: Localized;
   bannerKey: string | null; perAuthor: number; groups: { no: number; releaseAt: number }[]; revision: number;
+  /** 預計公布結果的日期；只有要核對發獎名單的屆次才有 */
+  resultsExpectedAt: number | null;
 }
 export interface EventInput {
   id: string; expectedRevision?: number; kind: EventKind; title: Localized; intro: Localized; bannerKey: string | null;
@@ -30,7 +32,7 @@ export interface EventInput {
 type Row = {
   id: string; kind: EventKind; entry_mode: EntryMode; state: EventState; rehearsal: number; title: string; intro: string; banner_key: string | null;
   signup_from: number | null; signup_until: number | null; content_until: number | null; content_resume_at: number | null; window_from: number | null; window_until: number | null;
-  per_author: number; score_days: number; revision: number;
+  per_author: number; score_days: number; revision: number; results_expected_at: number | null;
 };
 type Group = { no: number; releaseAt: number };
 
@@ -38,7 +40,7 @@ const toEvent = (r: Row, groups: Group[]): CardEvent => ({
   id: r.id, kind: r.kind, entryMode: r.entry_mode, state: r.state, rehearsal: r.rehearsal === 1,
   title: JSON.parse(r.title), intro: JSON.parse(r.intro), bannerKey: r.banner_key,
   signupFrom: r.signup_from, signupUntil: r.signup_until, contentUntil: r.content_until, contentResumeAt: r.content_resume_at, windowFrom: r.window_from, windowUntil: r.window_until,
-  perAuthor: r.per_author, scoreDays: r.score_days, groups, releases: groups.map((g) => g.releaseAt), revision: r.revision,
+  perAuthor: r.per_author, scoreDays: r.score_days, groups, releases: groups.map((g) => g.releaseAt), revision: r.revision, resultsExpectedAt: r.results_expected_at,
 });
 
 type GroupRow = { event_id: string; no: number; release_at: number };
@@ -92,10 +94,11 @@ function cleanInput(input: EventInput) {
 
 // ---- 寫入 ---------------------------------------------------------------------
 
-type EventAction = "create" | "update" | "open" | "cancel" | "assign_groups" | "remove_entry" | "unban_entry" | "grant_update" | "revoke_update";
+type EventAction = "create" | "update" | "open" | "cancel" | "assign_groups" | "remove_entry" | "unban_entry" | "grant_update" | "revoke_update"
+  | "award_review" | "award_propose" | "award_confirm" | "award_cancel" | "award_appeal" | "award_recalculate" | "award_expected_date" | "award_release" | "award_payout_retry";
 
 /** 同一個操作編號已做過：回那次的屆次 id，呼叫端照現況回、不再寫。拿去做別的事一律 409。 */
-async function priorSubject(db: D1Database, actor: string, operationId: string, action: EventAction, id: string): Promise<string | null> {
+export async function priorSubject(db: D1Database, actor: string, operationId: string, action: EventAction, id: string): Promise<string | null> {
   const r = await db.prepare("SELECT subject_kind, subject_id, action FROM audit_log WHERE actor_member_id = ? AND operation_id = ?").bind(actor, operationId)
     .first<{ subject_kind: string; subject_id: string; action: string }>();
   if (!r) return null;
@@ -107,7 +110,7 @@ async function priorSubject(db: D1Database, actor: string, operationId: string, 
 const scheduleView = (e: Pick<CardEvent, "state" | "signupFrom" | "signupUntil" | "contentUntil" | "contentResumeAt" | "scoreDays" | "perAuthor" | "groups">) => ({
   state: e.state, signupFrom: e.signupFrom, signupUntil: e.signupUntil, contentUntil: e.contentUntil, contentResumeAt: e.contentResumeAt, scoreDays: e.scoreDays, perAuthor: e.perAuthor, groups: e.groups,
 });
-const audit = (id: string, actor: string, action: EventAction, before: unknown, after: unknown, operationId: string, now: number, auditId?: string) =>
+export const audit = (id: string, actor: string, action: EventAction, before: unknown, after: unknown, operationId: string, now: number, auditId?: string) =>
   ({ id: auditId, subjectKind: "card_event" as const, subjectId: id, actorMemberId: actor, actorKind: "human" as const, action, before, after, operationId, now });
 
 const mustEvent = async (db: D1Database, id: string): Promise<CardEvent> => {
@@ -296,7 +299,9 @@ export async function assignGroups(db: D1Database, id: string, items: { roleId: 
 
 export type EntryReview = "none" | "pending" | "approved" | "rejected";
 /** removed：被站方移出這一屆，不能再報；不佔名額。自己退出的不列。resubmit：被拒，而且截止時不會自動送審。 */
-export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: EntryReview; group: number | null; enteredAt: number; removed?: true; published?: true; updateCredits?: number; autoStatus?: string; waitsUntil?: number; resubmit?: true }
+export interface MyEntry { roleId: string; name: string | null; coverUrl: string | null; review: EntryReview; group: number | null; enteredAt: number; removed?: true; published?: true; updateCredits?: number; autoStatus?: string; waitsUntil?: number; resubmit?: true;
+  /** 發獎名單核對後被剔除：還在這一屆，但沒有名次也沒有獎勵。 */
+  awardExcluded?: true }
 type Entry = { member_id: string; state: "entered" | "withdrawn" | "removed" };
 
 // 以下片段的 e 是 card_event_entries 的別名。
@@ -507,6 +512,8 @@ export async function removeEntry(env: Env, input: { eventId: string; provider: 
   if (entry?.state !== "entered") throw new HttpError(404, "not_found");
   // 編號用過、這張卡卻還在名單上：那次移的是別張
   if (await priorSubject(db, actor, operationId, "remove_entry", eventId)) throw conflict("event_operation_repeated");
+  // 名單核對期間改從發獎名單剔除：那裡有第二人確認、理由通知與申訴期限。
+  if (await db.prepare("SELECT 1 FROM event_award_lists WHERE event=? AND NOT EXISTS(SELECT 1 FROM event_award_releases WHERE event=?) LIMIT 1").bind(eventId, eventId).first()) throw conflict("event_awards_in_review");
   const state = input.ban ? "removed" : "withdrawn";
   const leave = await leaveEntry(env, { event_id: eventId, provider, source_role_id: roleId, member_id: entry.member_id }, state, now);
   let changed: number;
@@ -620,14 +627,16 @@ export async function myEntries(db: D1Database, eventId: string, memberId: strin
   // 指定索引：不指定時會掃整屆的報名列。
   const { results } = await db.prepare(`SELECT e.source_role_id, e.state, e.update_credits, e.auto_status, ev.signup_until, ev.content_until, e.group_no, e.entered_at, COALESCE(json_extract(v.public_role, '$.names'), c.names) AS names,
       COALESCE(NULLIF(json_extract(v.public_role, '$.backgroundUrl'), ''), NULLIF(json_extract(v.public_role, '$.avatarUrl'), ''), NULLIF(c.background_url, '')) AS cover,
-      c.last_public_version_id IS NOT NULL AND c.event_release_held=0 AS published, ${ENTRY_REVIEW} AS review, ${AUTO_REVIEW_SEEN} AS auto_seen
+      c.last_public_version_id IS NOT NULL AND c.event_release_held=0 AS published, ${ENTRY_REVIEW} AS review, ${AUTO_REVIEW_SEEN} AS auto_seen,
+      (SELECT k.action FROM event_award_marks k WHERE k.event = e.event_id AND k.card_id = c.id AND k.confirmed_at IS NOT NULL ORDER BY k.id DESC LIMIT 1) AS award_mark
     FROM card_event_entries e INDEXED BY card_event_by_member JOIN card_events ev ON ev.id = e.event_id LEFT JOIN cards c ON c.provider = e.provider AND c.source_role_id = e.source_role_id
     ${LATEST_REVIEW()}
     WHERE e.member_id = ? AND e.event_id = ? AND e.state IN ('entered','removed') AND ${NOT_DELETED("e")} ORDER BY e.entered_at, e.source_role_id`)
-    .bind(memberId, eventId).all<{ source_role_id: string; state: Entry["state"]; update_credits: number; auto_status: string | null; signup_until: number | null; content_until: number | null; group_no: number | null; entered_at: number; published: number; names: string | null; cover: string | null; review: EntryReview; auto_seen: string | null }>();
+    .bind(memberId, eventId).all<{ source_role_id: string; state: Entry["state"]; update_credits: number; auto_status: string | null; signup_until: number | null; content_until: number | null; group_no: number | null; entered_at: number; published: number; names: string | null; cover: string | null; review: EntryReview; auto_seen: string | null; award_mark: string | null }>();
   return results.map((r) => ({
     roleId: r.source_role_id, name: r.names ? pickLocale(JSON.parse(r.names), lang) : null, coverUrl: r.cover, review: r.review, group: r.group_no, enteredAt: r.entered_at,
     ...(r.state === "removed" ? { removed: true as const } : {}),
+    ...(r.award_mark === "exclude" ? { awardExcluded: true as const } : {}),
     ...(r.update_credits ? { updateCredits: r.update_credits } : {}),
     ...autoState(r.auto_status, r.review, entryWaitsUntil(r.signup_until, r.content_until)),
     ...(r.published ? { published: true as const } : {}),
