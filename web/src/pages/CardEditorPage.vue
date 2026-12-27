@@ -372,6 +372,8 @@ try {
   else if (saved === "test" || saved === "res") panel.value = saved;
 } catch { /* 隱私模式讀不到：用預設，功能照常 */ }
 /** 窄螢幕上右欄整條收起來，這兩塊改成鋪滿視窗的浮層，從底部動作列打開。 */
+// Match the rail's CSS breakpoint so a hidden test panel cannot start the stage.
+const toolsInSheet = ref(window.innerWidth <= 1100);
 const sheetOpen = ref(false);
 const sheetRail = ref<HTMLElement | null>(null);
 let sheetOpener: HTMLElement | null = null;
@@ -446,7 +448,10 @@ watch(sheetOpen, async open => {
   sheetRail.value?.querySelector<HTMLElement>('[data-sheet-close]')?.focus();
   sheetRail.value?.querySelectorAll('iframe').forEach(connectSheetFrame);
 }, { flush: 'post' });
-function fitSheetToViewport() { if (window.innerWidth > 1100 && sheetOpen.value) closeSheet(); }
+function fitSheetToViewport() {
+  toolsInSheet.value = window.innerWidth <= 1100;
+  if (!toolsInSheet.value && sheetOpen.value) closeSheet();
+}
 function openPanel(next: Panel) {
   if (panelOpen.value && panel.value === next) return;
   panel.value = next;
@@ -3340,8 +3345,8 @@ async function exportCard(format: "png" | "json") {
         </div>
 
         <div v-if="panelOpen || sheetOpen" class="rail__panel">
-          <ChatTestPanel v-if="panel === 'test'" ref="testPanel" :role-id="isNew ? '' : roleId" :card-number="cardNumber" :provider="editorProvider" :dirty="dirty" :microphone="microphoneOpen && cardMicrophone && chatPage === 'sandbox'" :saving="saving" @save="save" />
-          <ResourcePanel v-else />
+          <ChatTestPanel v-if="panel === 'test' && (!toolsInSheet || sheetOpen)" ref="testPanel" :role-id="isNew ? '' : roleId" :card-number="cardNumber" :provider="editorProvider" :dirty="dirty" :microphone="microphoneOpen && cardMicrophone && chatPage === 'sandbox'" :saving="saving" @save="save" />
+          <ResourcePanel v-else-if="panel === 'res'" />
         </div>
         <span v-if="sheetOpen" class="sr-only" tabindex="0" data-sheet-guard @focus="focusSheetEdge()" />
       </aside>

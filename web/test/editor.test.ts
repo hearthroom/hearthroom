@@ -913,6 +913,31 @@ describe('bounded author workspace scrolling', () => {
 });
 
 describe('mobile editor tool dialog', () => {
+  it('mounts the saved-card chat test only while the mobile sheet is open', async () => {
+    vi.stubGlobal('innerWidth', 1100);
+    await mount('/cards/r1/edit');
+    expect(document.querySelector('.ct__frame')).toBeNull();
+
+    $<HTMLButtonElement>('.bar__panel').click();
+    await flush();
+    expect(document.querySelector<HTMLIFrameElement>('.rail--sheet .ct__frame')?.getAttribute('src'))
+      .toContain('/play/r1?mode=source');
+
+    document.querySelector<HTMLButtonElement>('[data-sheet-close]')!.click();
+    await flush();
+    expect(document.querySelector('.ct__frame')).toBeNull();
+
+    vi.stubGlobal('innerWidth', 1101);
+    window.dispatchEvent(new Event('resize'));
+    await flush();
+    expect(root.querySelector('.rail .ct__frame')).not.toBeNull();
+
+    vi.stubGlobal('innerWidth', 390);
+    window.dispatchEvent(new Event('resize'));
+    await flush();
+    expect(document.querySelector('.ct__frame')).toBeNull();
+  });
+
   it('isolates the background and returns focus after Escape without changing the form', async () => {
     await mount('/create');
     root.id = 'app';
@@ -1291,6 +1316,7 @@ describe("匯入酒館卡 → 建立 → 編輯", () => {
   });
 
   it("匯入把每一區都填好，儲存照順序打四個端點，內容對得上", async () => {
+    vi.stubGlobal("innerWidth", 1440);
     await mount("/create");
     await pickFile($("input[type=file]"), new File([JSON.stringify(CARD)], "avra.json", { type: "application/json" }));
 
@@ -1957,6 +1983,7 @@ describe("匯入酒館卡 → 建立 → 編輯", () => {
   });
 
   it("對話測試：存過的卡才載入舞台，載的是這張卡自己的 /play", async () => {
+    vi.stubGlobal("innerWidth", 1440);
     api.fetchRoleDetail.mockResolvedValueOnce({ roleName: "北境", roleWelcome: "雨還在下。" });
     await mount("/cards/r1/edit");
 
@@ -4047,6 +4074,7 @@ describe('發布前至少選一個分類與玩法（ui.md D1–D8, §2, §4）',
   });
 
   it('深連結 ?section=basic&focus=tags 與伺服器回 preset_tag_required 都進已提示狀態並聚焦分類籤', async () => {
+    vi.stubGlobal("innerWidth", 1440);
     api.fetchRoleDetail.mockResolvedValueOnce({ roleBackground: "https://images.test/cover.png", roleName: '深連結卡', roleDetailDesc: '設定', roleWelcome: '開場', roleTag: [] });
     await mount('/cards/r1/edit?section=basic&focus=tags');
     expect(root.querySelector('#tag-picker [role="alert"]')).not.toBeNull();
