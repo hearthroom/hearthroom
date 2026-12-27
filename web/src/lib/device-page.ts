@@ -81,6 +81,8 @@ function calling(now = Date.now()): boolean {
 type Policy = { allowsFeature?: (name: string) => boolean };
 /** 審核中的卡留在主站：審核用的資料不放到 device.。 */
 const underReview = () => new URLSearchParams(location.search).has("review");
+/** 聯機房間留在主站：房間介面與即時連線不放到 device.。 */
+const inRoom = () => new URLSearchParams(location.search).has("room");
 /** 目前只有 Chromium 確認過允許是按網址分開記的；Android App 與主畫面 App 過去會多一條網址列，先不開。 */
 const usable = () => "userAgentData" in navigator && !inAndroidApp() && !isStandalone();
 const allowed = () => (document as { featurePolicy?: Policy }).featurePolicy?.allowsFeature?.("microphone") !== false;
@@ -164,16 +166,16 @@ export const devicePage = {
     keepText = keep;
     if (onDevice) {
       // 這裡只放有宣告的沙箱卡。答案還沒到就先開卡，晚到的答案由舞台接手；確定關著才回主站。
-      // 關著但有回覆還在跑：這次先在這裡接完，下次打開再回去。沒宣告的卡不能留，不等。
-      if (declared && !embedded && usable() && (microphoneAnswer.value !== false || calling())) return false;
+      // 關著但有回覆還在跑：這次先在這裡接完，下次打開再回去。沒宣告的卡與聯機房間不能留，不等。
+      if (declared && !embedded && usable() && !inRoom() && (microphoneAnswer.value !== false || calling())) return false;
       void leave();
       return true;
     }
-    if (!declared || !onMain || microphoneAnswer.value !== true || !usable() || underReview() || read("sessionStorage", STAY_KEY) || calling()) return false;
+    if (!declared || !onMain || microphoneAnswer.value !== true || !usable() || underReview() || inRoom() || read("sessionStorage", STAY_KEY) || calling()) return false;
     return go();
   },
   /** 玩家在卡片資訊裡自己選擇過去。主站上這張卡有宣告、功能也開著時才有。 */
-  canGo: () => onMain && microphoneAnswer.value === true && usable() && !underReview(),
+  canGo: () => onMain && microphoneAnswer.value === true && usable() && !underReview() && !inRoom(),
   /** 有回覆還在跑時不換。 */
   go: async () => !calling() && await go(),
 };

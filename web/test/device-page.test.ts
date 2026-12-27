@@ -149,6 +149,19 @@ describe("on the device host", () => {
     app.standalone = true;
     expect((await at(DEVICE)).devicePage.move(true)).toBe(true);
   });
+
+  it("keeps room sessions on the main site and leaves the device host when ?room= is present", async () => {
+    const mainRoom = await at(`${MAIN}?room=K7WM2QHX4T`, true);
+    expect(mainRoom.devicePage.move(true)).toBe(false);
+    expect(mainRoom.devicePage.canGo()).toBe(false);
+    expect(mainRoom.whyNotHere()).toBe("browser");
+    expect(replace).not.toHaveBeenCalled();
+
+    const deviceRoom = await at("https://device.sukisuki.ai/100021/?lang=en&room=K7WM2QHX4T", true);
+    expect(deviceRoom.devicePage.move(true)).toBe(true);
+    await settle();
+    expect(replace).toHaveBeenCalledWith("https://sukisuki.ai/en/play/100021?room=K7WM2QHX4T#stay");
+  });
 });
 
 describe("why a page cannot record", () => {

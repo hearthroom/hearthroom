@@ -262,7 +262,7 @@ watch(playRoom.wanted, async (on) => {
 const setRoomPanels = (ref: unknown) => playRoom.setPanels(ref as RoomPanelsRef | null);
 const siteUrl = (path: string) => { const links = mainSiteLinks({ locale: String(locale.value), lp }); return links.origin + links.lp(path); };
 function toInvite(code: string) {
-  if (playApp) location.replace(siteUrl(`/r/${code}`));
+  if (playOnly) location.replace(siteUrl(`/r/${code}`));
   else void router.replace(lp(`/r/${code}`));
 }
 /** 進出房間只換網址，不重跑開卡；這一格瀏覽紀錄記著的存檔要跟著走。 */
@@ -496,7 +496,7 @@ onMounted(() => {
           }, () => {});
         }
       }
-      if (plain && provider === DEFAULT_PROVIDER) {
+      if (plain && provider === DEFAULT_PROVIDER && !isDeviceHost()) {
         const at = room as Awaited<ReturnType<typeof fetchRoomCard>> | null;
         playRoom.enterPage({
           roleId: resolved.roleId, number: resolved.number, cardName: at?.name || displayName(resolved.card?.name ?? "", locale.value),
