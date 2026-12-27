@@ -22,7 +22,7 @@ import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import {
   busiest, clockHands, daysTogether, drawPoster, latestClock, loadYearReport, localHours, markYearReportSeen, posterData, POSTER_ART, POSTER_MASCOT, recordPoster, replyPace,
-  shareLabel, storySlides, titleFacts, topPercent, YEAR, YEAR_CUTOFF, YEAR_END, YEAR_START, type PosterCopy, type Slide, type YearBadge, type YearCard, type YearView,
+  shareLabel, storySlides, titleFacts, topPercent, YEAR, YEAR_CUTOFF, YEAR_END, YEAR_SINCE, YEAR_START, type PosterCopy, type Slide, type YearBadge, type YearCard, type YearReport, type YearView,
 } from "@/lib/year-report";
 import RankBadge from "@/components/RankBadge.vue";
 import CommunityIcon from "@/components/CommunityIcon.vue";
@@ -95,15 +95,16 @@ const titleName = computed(() => (report.value ? t(`yearReport.titles.${report.v
 const share = computed(() => shareLabel(report.value?.titleShare ?? null, locale.value));
 const shareLine = computed(() => !share.value ? t("yearReport.story.title.shareUnknown")
   : t(share.value.rare ? "yearReport.story.title.shareRare" : "yearReport.story.title.share", { pct: share.value.text, title: titleName.value }));
-/** 稱號的理由：填進這個人自己的數字（規則在 Harbor，數字從年報來） */
-const why = computed(() => {
-  const r = report.value;
-  if (!r) return "";
+/** 統計期間：到數字截止那天（預覽是當天） */
+const period = computed(() => t("yearReport.period", { from: day(YEAR_SINCE), to: new Intl.DateTimeFormat(locale.value, { month: "long", day: "numeric", timeZone: zone.value }).format(report.value ? Date.parse(report.value.cutoff) : YEAR_CUTOFF) }));
+/** 稱號的理由：填進這個人自己的數字（規則在 Harbor，數字從年報來）；海報會分享出去，成人卡與私人卡在那裡不寫卡名 */
+function whyLine(r: YearReport, poster = false): string {
   const f = titleFacts(r);
   return t(`yearReport.titles.${r.title}.why`, {
-    n: whole(f.n ?? 0), pct: pct(f.pct ?? 0, 1), date: day(f.date), card: f.card ? cardName(f.card) : "", cards: whole(f.cards ?? 0), time: latest.value ?? "",
+    n: whole(f.n ?? 0), pct: pct(f.pct ?? 0, 1), date: day(f.date), card: f.card ? cardName(poster && (f.card.adult || f.card.private) ? { ...f.card, name: null } : f.card) : "", cards: whole(f.cards ?? 0), time: latest.value ?? "",
   }, f.n ?? 1);
-});
+}
+const why = computed(() => (report.value ? whyLine(report.value) : ""));
 const cardName = (c: Pick<YearCard, "name" | "private" | "adult">) =>
   c.name ?? (c.adult && !c.private ? t("yearReport.card.adult") : t("yearReport.card.private"));
 
@@ -308,9 +309,7 @@ const stats = computed(() => {
   ];
 });
 /** 總結卡的第一名：成人卡不放（跟海報一樣），私人卡寫一張私人卡、沒有封面 */
-const summaryTop = computed(() => {
-  const r = report.value;
-  if (!r) return null;
+function topOf(r: YearReport) {
   const shown = posterData(r, null, zone.value).top;
   if (!shown.length) return null;
   const rest = shown.slice(1);
@@ -318,7 +317,8 @@ const summaryTop = computed(() => {
   /** 其他幾張：公開卡寫卡名，私人卡合成一句「還有幾張私人卡」，不重複寫同一個名字 */
   const others = [...rest.flatMap((c) => (c.name ? [c.name] : [])), ...(hidden ? [t("yearReport.card.privateMore", { n: hidden }, hidden)] : [])];
   return { name: shown[0].name ?? t("yearReport.card.private"), cover: shown[0].cover ? cardStill(shown[0].cover) : "", others: others.join(" · ") };
-});
+}
+const summaryTop = computed(() => (report.value ? topOf(report.value) : null));
 const host = typeof location === "undefined" ? "" : location.host;
 const invite = ref<string | null>(null);
 const footer = computed(() => (invite.value ? `${t("yearReport.poster.invite", { code: invite.value })} · ${host}` : host));
@@ -332,21 +332,24 @@ const stage = ref<HTMLElement | null>(null);
 const posterState = ref<"idle" | "making" | "done" | "failed">("idle");
 let posterUrl = "";
 async function makePoster() {
-  const r = report.value;
-  if (!r || posterState.value === "making") return;
+  if (!report.value || posterState.value === "making") return;
   posterState.value = "making";
   const token = await session.accessToken().catch(() => null);
   try {
     if (invite.value === null) invite.value = token ? await fetchReferral(token).then((x) => (x.enabled && x.code ? x.code : "")).catch(() => "") : "";
+    // 頁面可能開了很久：畫之前重讀一次，剛轉成私人或限制級的卡不把舊卡名帶上海報；讀不到就不畫。頁面照舊，不跳回封面。
+    const fresh = token ? await loadYearReport(token, contentLang(locale.value), true) : null;
+    if (fresh?.state !== "ok") throw new Error("year_report_stale");
+    const top = topOf(fresh.report);
     const css = stage.value ? getComputedStyle(stage.value) : null;
     const copy: PosterCopy = {
       brand: t("yearReport.story.brand", { year: YEAR }),
       kicker: t("yearReport.title", { year: YEAR }),
       title: titleName.value,
-      why: why.value,
+      why: whyLine(fresh.report, true),
       stats: stats.value.map(({ label, value }) => ({ label, value })),
       topLabel: t("yearReport.story.summary.topLabel"),
-      top: summaryTop.value ? { name: summaryTop.value.name, cover: summaryTop.value.cover || null, others: summaryTop.value.others } : null,
+      top: top && { ...top, cover: top.cover || null },
       footer: footer.value,
     };
     const blob = await drawPoster(copy, {
@@ -435,7 +438,7 @@ function again() {
                 <p class="yr__k yr-a" style="--d: 0.5s">{{ t("yearReport.story.cover.kicker", { year: YEAR }) }}</p>
                 <h1 class="yr__h yr-a" style="--d: 0.7s"><span class="yr-gold">{{ t("yearReport.story.cover.line1") }}</span><br />{{ t("yearReport.story.cover.line2") }}</h1>
                 <span class="yr__tap" aria-hidden="true">{{ t("yearReport.story.cover.tap") }}</span>
-                <p class="yr__meta yr-a" style="--d: 1s">{{ until }} · {{ t("yearReport.private") }}</p>
+                <p class="yr__meta yr-a" style="--d: 1s"><span data-period>{{ period }}</span><br />{{ until }} · {{ t("yearReport.private") }}</p>
               </div>
             </template>
 

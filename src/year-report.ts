@@ -124,17 +124,35 @@ async function badgeShowcase(c: Ctx, rows: EarnedRow[], lang: string): Promise<{
   };
 }
 
-async function compose(c: Ctx, member: Member, s: Summary, lang: string): Promise<YearReport> {
+/** What the cache keeps: everything but card names and covers. The work ids stay in here and never reach a response. */
+type Frozen = Omit<YearReport, 'topCards' | 'rhythm'> & Pick<Summary, 'topCards' | 'rhythm'>;
+async function compose(c: Ctx, member: Member, s: Summary, lang: string): Promise<Frozen> {
+  const db = c.env.DB;
+  const [published, author, earned] = await Promise.all([
+    db.prepare("SELECT COUNT(*) AS n FROM cards WHERE author_num_id=? AND provider=? AND status='approved'").bind(member.externalId, member.provider).first<number>('n'),
+    db.prepare('SELECT author_turns FROM badge_qualifications WHERE member_id=?').bind(member.id).first<number>('author_turns'),
+    db.prepare(EARNED_BADGES).bind(member.id, Date.now()).all<EarnedRow>(),
+  ]);
+  return {
+    firstChatDay: s.firstChatDay, turns: s.turns, cards: s.cards, topCards: s.topCards, latestChatAt: s.latestChatAt,
+    checkinDays: s.checkinDays, longestCheckinStreak: s.longestCheckinStreak,
+    badges: earned.results.length,
+    ...(await badgeShowcase(c, earned.results, lang)),
+    rhythm: s.rhythm,
+    author: published ? { published, turns: author ?? 0 } : null,
+    title: s.title, titleShare: s.titleShare, cutoff: s.cutoff,
+  };
+}
+
+/** Card names and covers, read on every request (≤4 ids, unique-index probes): a card its author just made private or a reviewer restricted must not keep its name for the cache's hour. */
+async function withCards(c: Ctx, member: Member, s: Frozen, lang: string): Promise<YearReport> {
   const db = c.env.DB;
   const works = [...new Set([...s.topCards, ...(s.rhythm?.longestChat ? [s.rhythm.longestChat] : [])].map(t => t.workId))];
-  const [cards, published, author, nsfw, earned] = await Promise.all([
+  const [cards, nsfw] = await Promise.all([
     works.length
       ? db.prepare(CARDS_OF_WORKS).bind(member.provider, JSON.stringify(works)).all<CardOfWork>()
       : Promise.resolve({ results: [] }),
-    db.prepare("SELECT COUNT(*) AS n FROM cards WHERE author_num_id=? AND provider=? AND status='approved'").bind(member.externalId, member.provider).first<number>('n'),
-    db.prepare('SELECT author_turns FROM badge_qualifications WHERE member_id=?').bind(member.id).first<number>('author_turns'),
     memberNsfw(db, member.id),
-    db.prepare(EARNED_BADGES).bind(member.id, Date.now()).all<EarnedRow>(),
   ]);
   const byWork = new Map<string, CardOfWork>();
   for (const r of cards.results) if (!byWork.has(r.work_id)) byWork.set(r.work_id, r);
@@ -145,52 +163,46 @@ async function compose(c: Ctx, member: Member, s: Summary, lang: string): Promis
     const cover = shown && row!.background_url && !effectiveCover(row!, row!.background_url) ? row!.background_url : null;
     return { name: shown ? pickLocale(JSON.parse(row!.names) as Localized, lang) : null, turns, private: !open, adult, cover };
   };
-  const topCards = s.topCards.map(named);
-  const rhythm = s.rhythm && { ...s.rhythm, longestChat: s.rhythm.longestChat && named(s.rhythm.longestChat) };
-  return {
-    firstChatDay: s.firstChatDay, turns: s.turns, cards: s.cards, topCards, latestChatAt: s.latestChatAt,
-    checkinDays: s.checkinDays, longestCheckinStreak: s.longestCheckinStreak,
-    badges: earned.results.length,
-    ...(await badgeShowcase(c, earned.results, lang)),
-    rhythm,
-    author: published ? { published, turns: author ?? 0 } : null,
-    title: s.title, titleShare: s.titleShare, cutoff: s.cutoff,
-  };
+  return { ...s, topCards: s.topCards.map(named), rhythm: s.rhythm && { ...s.rhythm, longestChat: s.rhythm.longestChat && named(s.rhythm.longestChat) } };
 }
 
-/** Composed reports live an hour per member and language in this colo's cache: Harbor's numbers are frozen at the cutoff, so only card names and the badge count can move, and an hour is fine for those. */
-export const yearReportCache = { name: 'year-report-v3' };
+/** Composed reports live an hour per member and language in this colo's cache: Harbor's numbers are frozen at the cutoff, so only the badge count can move, and an hour is fine for that. Card names are not in it (withCards). */
+export const yearReportCache = { name: 'year-report-v4' };
 const CACHE_SECONDS = 3600;
 
 export async function yearReport(c: Ctx, member: Member): Promise<{ report: YearReport } | { report: null; unavailable: true }> {
+  // The page reads again right before it draws a poster (?for=poster); that is not another open.
+  const opened = async (outcome: 'success' | 'unavailable' | 'denied' | 'error' | 'not_open') => { if (c.req.query('for') !== 'poster') await bumpOp(c.env.DB, 'campaign', 'year_report_open', outcome); };
   // Before the window only Harbor's preview list reads it (Harbor serves them a preview counted to today's 04:00).
   const early = Date.now() < START;
   try {
     if (!early || !(await previewStatus(c)).listed) requireYearReportOpen();
   } catch (error) {
-    await bumpOp(c.env.DB, 'campaign', 'year_report_open', 'not_open');
+    await opened('not_open');
     throw error;
   }
   const lang = c.req.query('lang') ?? 'zh';
   const key = new Request(`https://year-report.internal/${early ? 'preview/' : ''}${encodeURIComponent(member.id)}/${encodeURIComponent(lang)}`);
   const cache = await caches.open(yearReportCache.name).catch(() => null);
   const hit = await cache?.match(key).catch(() => undefined);
-  if (hit) {
-    await bumpOp(c.env.DB, 'campaign', 'year_report_open', 'success');
-    return hit.json();
-  }
   try {
+    if (hit) {
+      const report = await withCards(c, member, await hit.json<Frozen>(), lang);
+      await opened('success');
+      return { report };
+    }
     const summary = validSummary(await harbor(c, `/open/v1/me/year-summary?year=${XMAS_2026.yearReport.year}`));
     if (!summary) {
-      await bumpOp(c.env.DB, 'campaign', 'year_report_open', 'unavailable');
+      await opened('unavailable');
       return { report: null, unavailable: true };
     }
-    const body = { report: await compose(c, member, summary, lang) };
-    await cache?.put(key, new Response(JSON.stringify(body), { headers: { 'Cache-Control': `max-age=${CACHE_SECONDS}` } })).catch(() => {});
-    await bumpOp(c.env.DB, 'campaign', 'year_report_open', 'success');
-    return body;
+    const frozen = await compose(c, member, summary, lang);
+    await cache?.put(key, new Response(JSON.stringify(frozen), { headers: { 'Cache-Control': `max-age=${CACHE_SECONDS}` } })).catch(() => {});
+    const report = await withCards(c, member, frozen, lang);
+    await opened('success');
+    return { report };
   } catch (error) {
-    await bumpOp(c.env.DB, 'campaign', 'year_report_open', error instanceof HttpError && error.status === 403 ? 'denied' : 'error');
+    await opened(error instanceof HttpError && error.status === 403 ? 'denied' : 'error');
     throw error;
   }
 }

@@ -9,13 +9,20 @@ import { createApp, nextTick, type App } from "vue";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
-import { busiest, clockHands, daysTogether, latestClock, localHours, posterData, replyPace, shareLabel, storySlides, titleFacts, topPercent, yearReportEntryOn, yearReportSeen, type YearReport, type YearRhythm } from "../src/lib/year-report";
+import { busiest, clockHands, daysTogether, drawPoster, latestClock, localHours, posterData, replyPace, shareLabel, storySlides, titleFacts, topPercent, yearReportEntryOn, yearReportSeen, type YearReport, type YearRhythm } from "../src/lib/year-report";
+import { YEAR_TITLES } from "../../shared/year-titles";
 import YearReportPage from "../src/pages/YearReportPage.vue";
 
 const session = vi.hoisted(() => ({ me: { accountNumId: 7 } as { accountNumId: number } | null, token: "test" as string | null }));
 vi.mock("../src/lib/session", () => ({
   useSession: () => ({ get me() { return session.me; }, displayName: "Member", avatarUrl: "", profile: { handle: "member" }, accessToken: async () => (session.me ? session.token : null) }),
 }));
+
+// 照舊畫海報，只是記下交給畫布的字
+vi.mock("../src/lib/year-report", async (original) => {
+  const real = await original<typeof import("../src/lib/year-report")>();
+  return { ...real, drawPoster: vi.fn(real.drawPoster) };
+});
 
 const report = (over: Partial<YearReport> = {}): YearReport => ({
   firstChatDay: "2026-09-20", turns: 120, cards: 4, latestChatAt: "2026-11-02T03:30:00+08:00", checkinDays: 30, longestCheckinStreak: 9, badges: 6, author: null,
@@ -256,7 +263,7 @@ describe("年報頁", () => {
     expect(el.querySelector("[data-why]")?.textContent).toBe("You came by most often between 10 PM and midnight (UTC+8).");
     expect(el.querySelector("[data-title]")?.textContent).toContain("One of 29 titles");
     expect(el.querySelector("[data-share-pct]")?.textContent).toBe("4.6%");
-    expect(el.querySelector("[data-share]")?.textContent).toBe("Only 4.6% of members got “Bedtime Story Collector”");
+    expect(el.querySelector("[data-share]")?.textContent).toBe("Only 4.6% of members who chatted got “Bedtime Story Collector”");
   });
 
   it("日文、韓文的 24 小時用當地時間（比台北快一小時）", async () => {
@@ -490,5 +497,89 @@ describe("年報頁", () => {
     } finally {
       HTMLCanvasElement.prototype.getContext = original;
     }
+  });
+
+  it.each(["devoted", "first_love"] as const)("稱號理由帶卡名（%s）：成人卡名只有本人在頁面上看得到，不上海報", async (title) => {
+    const adult = { name: "Velvet Night", turns: 90, private: false, adult: true, cover: null };
+    reply = () => json({ report: report({ title, topCards: [adult] }) });
+    vi.mocked(drawPoster).mockClear();
+    await mount();
+    await goTo("title");
+    expect([...el.querySelectorAll("[data-why]")].pop()?.textContent).toContain("Velvet Night");
+    await goTo("summary");
+    el.querySelectorAll<HTMLButtonElement>("[data-poster] button")[1].click();
+    await flush();
+    const copy = vi.mocked(drawPoster).mock.calls[0][0];
+    expect(copy.why).toContain("An adult card");
+    expect(JSON.stringify(copy)).not.toContain("Velvet Night");
+  });
+
+  it.each(["devoted", "first_love"] as const)("打開年報後卡片轉成私人（%s）：存海報前重讀一次，海報五語都不寫舊卡名與舊封面", async (title) => {
+    for (const lang of ["zh-Hant", "zh-Hans", "en", "ja", "ko"]) {
+      await applyLocale(lang);
+      reply = () => json({ report: report({ title, topCards: [report().topCards[0]] }) });
+      vi.mocked(drawPoster).mockClear();
+      await mount();
+      await goTo("summary");
+      reply = () => json({ report: report({ title, topCards: [{ name: null, turns: 70, private: true, adult: false, cover: null }] }) });
+      el.querySelectorAll<HTMLButtonElement>("[data-poster] button")[1].click();
+      await flush();
+      const copy = vi.mocked(drawPoster).mock.calls[0][0];
+      expect(copy.why).toContain(i18n.global.t("yearReport.card.private"));
+      expect(JSON.stringify(copy)).not.toMatch(/Moon Inn|moon\.webp/);
+      expect(current()).toBe("summary");
+      app?.unmount(); el.remove();
+    }
+    app = null;
+  });
+
+  it("存海報前讀不到最新的年報：不拿舊卡名去畫，寫重試", async () => {
+    vi.mocked(drawPoster).mockClear();
+    await mount();
+    await goTo("summary");
+    reply = () => json({ report: null, unavailable: true });
+    el.querySelectorAll<HTMLButtonElement>("[data-poster] button")[1].click();
+    await flush();
+    expect(drawPoster).not.toHaveBeenCalled();
+    expect(el.querySelector("[data-poster-failed]")).not.toBeNull();
+  });
+
+  it("不管拿到哪個稱號，成人卡與私人卡的名字都不上海報", async () => {
+    const hidden = [{ name: "Velvet Night", turns: 90, private: false, adult: true, cover: "https://assets.test/velvet.webp" }, { name: null, turns: 9, private: true, adult: false, cover: null }];
+    for (const title of YEAR_TITLES.filter((x) => x !== "newcomer")) {
+      reply = () => json({ report: report({ title, topCards: hidden, rhythm: rhythm({ longestChat: hidden[0] }) }) });
+      vi.mocked(drawPoster).mockClear();
+      await mount();
+      await goTo("summary");
+      el.querySelectorAll<HTMLButtonElement>("[data-poster] button")[1].click();
+      await flush();
+      expect(JSON.stringify(vi.mocked(drawPoster).mock.calls[0][0]), title).not.toMatch(/Velvet Night|velvet\.webp/);
+      app?.unmount(); el.remove();
+    }
+    app = null;
+  });
+
+  it("封面寫統計期間：9/17 起，到數字截止那天；五語照各自的日期寫法", async () => {
+    const want = { "zh-Hant": "統計期間：9月17日至12月31日", "zh-Hans": "统计期间：9月17日至12月31日", en: "September 17 to December 31", ja: "9月17日〜12月31日", ko: "9월 17일~12월 31일" };
+    for (const [lang, line] of Object.entries(want)) {
+      await applyLocale(lang);
+      await mount();
+      expect(el.querySelector("[data-period]")?.textContent).toContain(line);
+      app?.unmount(); el.remove();
+    }
+    await applyLocale("en");
+    reply = () => json({ report: report({ cutoff: "2026-12-21T04:00:00+08:00" }) });
+    await mount();
+    expect(el.querySelector("[data-period]")?.textContent).toContain("September 17 to December 21");
+  });
+
+  it("稱號理由帶卡名：公開的一般卡照樣寫在海報上", async () => {
+    reply = () => json({ report: report({ title: "devoted" }) });
+    vi.mocked(drawPoster).mockClear();
+    await mount();
+    await goTo("summary");
+    el.querySelectorAll<HTMLButtonElement>("[data-poster] button")[1].click();
+    await flush();
+    expect(vi.mocked(drawPoster).mock.calls[0][0].why).toContain("Moon Inn");
   });
 });

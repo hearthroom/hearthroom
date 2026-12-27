@@ -16,6 +16,8 @@ export const YEAR = XMAS_2026.yearReport.year;
 export const YEAR_START = Date.parse(XMAS_2026.yearReport.start);
 /** 數字算到的時刻（Harbor 的截止），頁面在 YEAR_START 才開 */
 export const YEAR_CUTOFF = Date.parse(XMAS_2026.yearReport.cutoff);
+/** 數字從這天算起：本站開始有對話紀錄的那天 */
+export const YEAR_SINCE = "2026-09-17";
 export const YEAR_END = Date.parse(XMAS_2026.yearReport.end);
 
 /** 最常聊的卡：name 為 null＝不寫卡名（private＝不在公開榜上；adult＝限制級，本人沒開成人內容）；cover 跟著卡名走，標了敏感的封面也是 null */
@@ -63,9 +65,9 @@ export type YearView =
   | { state: "gone" };
 
 /** 404 not_open＝年報窗外；其他 404＝活動沒開或沒有預覽資格；pass_denied＝Harbor 不認這個登入；Harbor 還沒好＝not_ready */
-export async function loadYearReport(token: string, lang: string): Promise<YearView> {
+export async function loadYearReport(token: string, lang: string, forPoster = false): Promise<YearView> {
   try {
-    const r = await communityRequest<{ report: YearReport | null }>(`/me/year-report?lang=${encodeURIComponent(lang)}`, token);
+    const r = await communityRequest<{ report: YearReport | null }>(`/me/year-report?lang=${encodeURIComponent(lang)}${forPoster ? "&for=poster" : ""}`, token);
     return r.report ? { state: "ok", report: r.report } : { state: "not_ready" };
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) return e.code === "not_open" ? { state: "not_open" } : { state: "gone" };

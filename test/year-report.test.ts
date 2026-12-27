@@ -206,6 +206,27 @@ it('a second visit within minutes reuses the composed report instead of asking H
   expect(other.report.turns).toBe(1);
 });
 
+it('card names are looked up on every read: a card made private or restricted loses its name at once, without asking Harbor again', async () => {
+  harbor.body = summary({ title: 'devoted', topCards: [{ workId: 'role-public', turns: 70 }], ...rhythm() });
+  expect(await (await read()).text()).toContain('Card 100001');
+  await env.DB.prepare("UPDATE cards SET status='unlisted' WHERE id=100001").run();
+  const res = await read();
+  const body = await res.clone().json<{ report: { turns: number; topCards: unknown[]; rhythm: { longestChat: unknown } } }>();
+  expect(body.report.turns).toBe(120);
+  expect(body.report.topCards).toEqual([{ name: null, turns: 70, private: true, adult: false, cover: null }]);
+  expect(body.report.rhythm.longestChat).toEqual({ name: null, turns: 33, private: true, adult: false, cover: null });
+  for (const leak of ['Card 100001', '100001', 'role-', 'workId']) expect(await res.clone().text()).not.toContain(leak);
+  await env.DB.prepare("UPDATE cards SET status='approved', rating='R' WHERE id=100001").run();
+  expect((await (await read()).json<{ report: { topCards: unknown[] } }>()).report.topCards).toEqual([{ name: null, turns: 70, private: false, adult: true, cover: null }]);
+  expect(calls).toHaveLength(1);
+});
+
+it('the read before a poster is not counted as an open', async () => {
+  expect((await read()).status).toBe(200);
+  expect((await SELF.fetch('https://c.test/v1/me/year-report?lang=en&for=poster', { headers: bearer('player') })).status).toBe(200);
+  expect(await metric('year_report_open', 'success')).toBe(1);
+});
+
 it('counts poster results with a two-value outcome', async () => {
   expect((await poster(true)).status).toBe(200);
   expect((await poster(false)).status).toBe(200);
