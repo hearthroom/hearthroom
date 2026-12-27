@@ -1149,6 +1149,7 @@
   "res.error.engineRead": "無法讀取這個檔案，請確認檔案仍在裝置上後重新選取。",
   "res.error.engineRights": "檔案內的授權設定寫明不可再散布，無法這樣使用。請改用允許再散布的檔案；若這是你的作品，可在匯出時修改設定。",
   "res.error.engineExtension": "這個檔案使用了尚未支援的擴充功能（{extension}），請在匯出時關閉這項功能後重新上傳。",
+  "res.error.engineDraco": "目前不支援 Draco 壓縮（KHR_draco_mesh_compression）。請在匯出時關閉 Draco，需要壓縮可改用 meshopt（例如執行 npx {'@'}gltf-transform/cli meshopt input.glb output.glb）後重新上傳。",
   "res.error.engineTextureSide": "這張貼圖邊長為 {estimated}，超過上限 {limit}。請縮小解析度後重新上傳。",
   "res.error.engineTextureSideNamed": "貼圖「{name}」邊長為 {estimated}，超過上限 {limit}。請縮小解析度後重新上傳。",
   "res.error.engineTextureSideIndexed": "模型內第 {index} 張貼圖邊長為 {estimated}，超過上限 {limit}。請縮小解析度後重新上傳。",

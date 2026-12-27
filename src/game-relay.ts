@@ -277,7 +277,9 @@ async function upstreamFailure(response: Response, cache: Cache, negativeKey: Re
     await negative(cache, negativeKey, "source_rate_limited", retry);
     return { code: "source_rate_limited", retry };
   }
-  return { code: response.status === 200 ? "too_large" : "source_unavailable" };
+  return response.status === 200
+    ? { code: "too_large" }
+    : { code: "source_unavailable", retry: 2 };
 }
 const filling = new Map<string, Promise<ArrayBuffer[] | SourceFailure>>();
 
@@ -362,7 +364,7 @@ export async function serveGameRelay(request: Request, env: Env, ctx: Pick<Execu
           const upstream = await fetchFull();
           const error = await upstreamFailure(upstream, cache, negativeKey);
           if (error) return error;
-          if (!upstream.body) return { code: "source_unavailable" } as const;
+          if (!upstream.body) return { code: "source_unavailable", retry: 2 } as const;
           const hashes = await stageVerified(asset, upstream.body, cache, key);
           return typeof hashes === "string" ? { code: hashes } : hashes;
         })().finally(() => filling.delete(id));
@@ -376,7 +378,7 @@ export async function serveGameRelay(request: Request, env: Env, ctx: Pick<Execu
       const replay = await fetchFull();
       if (replay.status !== 200 || !replay.body) {
         await discardBody(replay);
-        return fail("source_unavailable");
+        return fail("source_unavailable", 2);
       }
       return deliver(new Response(verifiedReplay(replay.body, hashes)), "miss_ok");
     }
@@ -398,6 +400,6 @@ export async function serveGameRelay(request: Request, env: Env, ctx: Pick<Execu
     ctx.waitUntil(cachePut(cache, key, cacheResponse(data, ONE_YEAR, { "X-HR-Relay-Size": String(asset.bytes) })));
     return deliver(new Response(data), "miss_ok");
   } catch {
-    return fail("source_unavailable");
+    return fail("source_unavailable", 2);
   }
 }

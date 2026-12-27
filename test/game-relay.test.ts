@@ -162,7 +162,11 @@ describe("registered GitHub assets", () => {
       const result = await get(request(one.url));
       expect(result.status).toBe(expected);
       expect(result.json().error.code).toBe(code);
-      expect(result.headers.get("Retry-After") !== null).toBe(code === "source_rate_limited");
+      expect(result.headers.get("Retry-After") !== null).toBe(code === "source_rate_limited" || code === "source_unavailable");
+      if (code === "source_unavailable") {
+        expect(result.headers.get("Retry-After")).toBe("2");
+        expect(result.headers.get("Cache-Control")).toBe("no-store");
+      }
     }
     expect(fetch).toHaveBeenCalledTimes(cached ? 1 : 2);
     expect(fetch.mock.calls[0]?.[1]?.redirect).toBe("manual");

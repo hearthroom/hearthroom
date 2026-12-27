@@ -1149,6 +1149,7 @@
   "res.error.engineRead": "이 파일을 읽을 수 없어요. 기기에 파일이 있는지 확인한 뒤 다시 선택해 주세요.",
   "res.error.engineRights": "파일 안의 라이선스 설정에 재배포 금지로 적혀 있어 이 방식으로는 사용할 수 없어요. 재배포가 허용된 파일을 선택하거나, 직접 만든 작업물이라면 내보낼 때 설정을 바꿔 주세요.",
   "res.error.engineExtension": "이 파일은 아직 지원하지 않는 확장 기능({extension})을 사용하고 있어요. 내보낼 때 해당 기능을 끄고 다시 업로드해 주세요.",
+  "res.error.engineDraco": "Draco 압축(KHR_draco_mesh_compression)은 아직 지원하지 않아요. 내보낼 때 Draco를 끄거나 압축이 필요하면 meshopt로 바꾼 뒤(예: npx {'@'}gltf-transform/cli meshopt input.glb output.glb) 다시 업로드해 주세요.",
   "res.error.engineTextureSide": "이 텍스처의 한 변 길이({estimated})가 한도({limit})를 넘어요. 해상도를 낮춘 뒤 다시 업로드해 주세요.",
   "res.error.engineTextureSideNamed": "‘{name}’ 텍스처의 한 변 길이({estimated})가 한도({limit})를 넘어요. 해상도를 낮춘 뒤 다시 업로드해 주세요.",
   "res.error.engineTextureSideIndexed": "모델 안의 {index}번째 텍스처는 한 변 길이({estimated})가 한도({limit})를 넘어요. 해상도를 낮춘 뒤 다시 업로드해 주세요.",

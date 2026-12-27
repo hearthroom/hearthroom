@@ -1149,6 +1149,7 @@
   "res.error.engineRead": "无法读取这个文件，请确认文件仍在设备上后重新选择。",
   "res.error.engineRights": "文件内的授权设置写明不可再分发，无法这样使用。请改用允许再分发的文件；如果这是你的作品，可在导出时修改设置。",
   "res.error.engineExtension": "这个文件使用了尚未支持的扩展功能（{extension}），请在导出时关闭这项功能后重新上传。",
+  "res.error.engineDraco": "目前不支持 Draco 压缩（KHR_draco_mesh_compression）。请在导出时关闭 Draco，需要压缩可改用 meshopt（例如运行 npx {'@'}gltf-transform/cli meshopt input.glb output.glb）后重新上传。",
   "res.error.engineTextureSide": "这张贴图边长为 {estimated}，超过上限 {limit}。请缩小分辨率后重新上传。",
   "res.error.engineTextureSideNamed": "贴图“{name}”边长为 {estimated}，超过上限 {limit}。请缩小分辨率后重新上传。",
   "res.error.engineTextureSideIndexed": "模型内第 {index} 张贴图边长为 {estimated}，超过上限 {limit}。请缩小分辨率后重新上传。",

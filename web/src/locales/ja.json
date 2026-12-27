@@ -1149,6 +1149,7 @@
   "res.error.engineRead": "このファイルを読み込めませんでした。端末にファイルがあるか確認して、もう一度選んでください。",
   "res.error.engineRights": "ファイル内のライセンス設定に再配布不可と記載されているため、この方法では使用できません。再配布が許可されたファイルを使うか、ご自身の作品であれば書き出し時の設定を変更してください。",
   "res.error.engineExtension": "このファイルは未対応の拡張機能（{extension}）を使用しています。書き出し時にオフにしてから、もう一度アップロードしてください。",
+  "res.error.engineDraco": "Draco 圧縮（KHR_draco_mesh_compression）はまだ対応していません。書き出し時に Draco をオフにするか、圧縮が必要なら meshopt に切り替えて（例：npx {'@'}gltf-transform/cli meshopt input.glb output.glb）もう一度アップロードしてください。",
   "res.error.engineTextureSide": "このテクスチャは一辺が {estimated} あり、上限（{limit}）を超えています。解像度を下げて、もう一度アップロードしてください。",
   "res.error.engineTextureSideNamed": "テクスチャ「{name}」は一辺が {estimated} あり、上限（{limit}）を超えています。解像度を下げて、もう一度アップロードしてください。",
   "res.error.engineTextureSideIndexed": "モデル内の {index} 枚目のテクスチャは一辺が {estimated} あり、上限（{limit}）を超えています。解像度を下げて、もう一度アップロードしてください。",

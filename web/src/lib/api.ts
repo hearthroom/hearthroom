@@ -262,6 +262,8 @@ export function describeApiError(status: number, raw: string, detail?: LimitDeta
   if (raw === "invalid_param" && detail?.reason && engineRejection(detail.reason)) {
     const { reason, extension, estimated, limit } = detail;
     const amount = (value: number) => limit === TEXTURE_SIDE ? value + "\u00a0px" : Math.ceil(value / 1048576 * 100) / 100 + "\u00a0MiB";
+    if (reason === "engine_extension_required" && extension === "KHR_draco_mesh_compression")
+      return i18n.global.t("res.error.engineDraco");
     if (reason === "engine_extension_required" && !extension ||
         (reason === "engine_texture_limit" || reason === "engine_geometry_limit") && (!estimated || !limit))
       return i18n.global.t("res.error.engineInvalid");

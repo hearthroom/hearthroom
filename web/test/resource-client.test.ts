@@ -379,3 +379,22 @@ it("gives different advice for a single texture dimension and combined size",asy
   expect(total).toContain("減少");
   expect(total).not.toContain("尺寸或");
 });
+
+it("gives actionable Draco-to-meshopt advice in all five locales", async () => {
+  const { describeApiError } = await import("../src/lib/api");
+  const prev = i18n.global.locale.value;
+  try {
+    for (const loc of ["zh-Hant", "zh-Hans", "en", "ja", "ko"] as const) {
+      i18n.global.locale.value = loc;
+      const msg = describeApiError(400, "invalid_param", {
+        reason: "engine_extension_required",
+        extension: "KHR_draco_mesh_compression",
+      });
+      expect(msg, loc).toContain("KHR_draco_mesh_compression");
+      expect(msg, loc).toContain("meshopt");
+      expect(msg, loc).toContain("npx @gltf-transform/cli meshopt");
+    }
+  } finally {
+    i18n.global.locale.value = prev;
+  }
+});

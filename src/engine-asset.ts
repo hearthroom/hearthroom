@@ -307,7 +307,7 @@ const required = new Set(
   `KHR_materials_anisotropy KHR_materials_clearcoat KHR_materials_diffuse_transmission KHR_materials_dispersion
 KHR_materials_emissive_strength KHR_materials_ior KHR_materials_iridescence KHR_materials_pbrSpecularGlossiness
 KHR_materials_sheen KHR_materials_specular KHR_materials_transmission KHR_materials_unlit KHR_materials_variants KHR_materials_volume
-KHR_lights_punctual KHR_mesh_quantization KHR_texture_transform KHR_texture_basisu EXT_texture_webp KHR_draco_mesh_compression
+KHR_lights_punctual KHR_mesh_quantization KHR_texture_transform KHR_texture_basisu EXT_texture_webp
 EXT_meshopt_compression EXT_mesh_gpu_instancing VRM VRMC_vrm VRMC_materials_mtoon VRMC_springBone VRMC_node_constraint
 VRMC_materials_hdr_emissiveMultiplier`.split(/\s+/),
 );
@@ -595,14 +595,8 @@ function references(d: Entry) {
         }
       }
       const dr = p.extensions?.KHR_draco_mesh_compression;
-      if (dr) {
-        check(
-          !ref(d.bufferViews, dr.bufferView).extensions?.EXT_meshopt_compression && Object.keys(dr.attributes).length,
-        );
-        for (const [k, i] of Object.entries(dr.attributes)) {
-          check(Object.hasOwn(p.attributes, k));
-          integer(i as number);
-        }
+      if (dr !== undefined && dr !== null) {
+        throw { reason: "engine_extension_required", extension: "KHR_draco_mesh_compression" };
       }
     }
   }

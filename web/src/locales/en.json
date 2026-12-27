@@ -1149,6 +1149,7 @@
   "res.error.engineRead": "This file couldn’t be read. Make sure it’s saved on your device and select it again.",
   "res.error.engineRights": "The license settings in this file state that redistribution isn’t allowed, so it can’t be used this way. Choose a file that allows redistribution, or change the export settings if this is your own work.",
   "res.error.engineExtension": "This file uses an unsupported extension ({extension}). Turn it off when exporting, then upload again.",
+  "res.error.engineDraco": "Draco compression (KHR_draco_mesh_compression) is not supported yet. Turn off Draco when exporting, or switch to meshopt (for example: npx {'@'}gltf-transform/cli meshopt input.glb output.glb) and upload again.",
   "res.error.engineTextureSide": "This texture is {estimated} on one side, over the {limit} limit. Lower its resolution and upload again.",
   "res.error.engineTextureSideNamed": "Texture “{name}” is {estimated} on one side, over the {limit} limit. Lower its resolution and upload again.",
   "res.error.engineTextureSideIndexed": "Texture #{index} in this model is {estimated} on one side, over the {limit} limit. Lower its resolution and upload again.",

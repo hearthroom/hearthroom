@@ -19,8 +19,12 @@ describe("shared Go/TS engine-asset parity corpus", () => {
         for (let pos = 0; pos < data.length; pos += step) {
           if (!(await scan.consume(data.subarray(pos, pos + step)))) break;
         }
-        const got = scan.finish().issue?.reason ?? "";
+        const issue = scan.finish().issue;
+        const got = issue?.reason ?? "";
         expect(got, `${tc.name} (chunk=${step})`).toBe(tc.want);
+        if ("wantExtension" in tc && tc.wantExtension) {
+          expect(issue?.extension ?? "", `${tc.name} ext (chunk=${step})`).toBe(tc.wantExtension);
+        }
       }
     });
   }
