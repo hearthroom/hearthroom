@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "線路的服務商沒回覆就擋下訊息時，現在可以直接切換線路再送出。",
+    "zh-Hans": "线路的服务商没回复就拦下消息时，现在可以直接切换线路再发送。",
+    "en": "When a lane’s provider blocks your message before replying, you can now switch lanes right there and send again.",
+    "ja": "回線の提供元が返信前に送信を止めたとき、その場で回線を切り替えて送り直せます。",
+    "ko": "회선 제공업체가 답변 전에 전송을 막으면, 바로 회선을 바꿔 다시 보낼 수 있어요."
+  }
+}

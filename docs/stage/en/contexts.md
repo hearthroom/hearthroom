@@ -281,6 +281,7 @@ One instance runs one call at a time. Calls for different instances run at the s
   - `messages`: The whole conversation, only for a context declared with `"assembly": "client"`: 1 to 1000 messages, 1 MiB in all, the last one a `user` message that is not empty.
   - `tool`: The declared tool to answer with. Left out: the only tool, when the context declares one.
   - `idempotencyKey`: 1 to 128 letters, digits, `.`, `:`, `_` or `-`. A call with a key that was already used returns the first call instead of starting another. Left out: a new key.
+  - `resume`: Plain JSON note stored with this call until the card confirms it is saved (unreleased).
   - `onDelta`: Receives each new piece of text and the whole text so far. It is called only when the declaration has `"stream": true`.
   - `signal`: An `AbortSignal`. Aborting it stops the call, as `sdk.context.stop` does.
 
@@ -301,6 +302,7 @@ A Promise that fulfils when the call has ended and its charge is settled.
 - `blankReply`: Present when the AI finished without writing anything: `free` says whether the call was free, `remaining` how many free ones the player has left today, `resetsAt` when that count starts again.
 - `effective`: The `thinking` and `maxOutputTokens` that were really used, when known.
 - `warnings`: Declared settings the model did not follow: `field`, `requested`, `applied` and `reason`. `reason` is for debugging; the card does not have to react to it.
+- `resumeStored`: Whether the platform stored `options.resume` with this call (unreleased).
 
 #### Errors
 
@@ -886,6 +888,7 @@ interface ContextRunOptions {
   messages?: ClientMessage[]
   tool?: string
   idempotencyKey?: string
+  resume?: unknown
   onDelta?: (delta: string, text: string) => void
   signal?: AbortSignal
 }
@@ -903,6 +906,7 @@ interface ContextRunResult extends ContextToolOutput {
   blankReply?: BlankReplyReport
   effective?: ContextEffectiveSettings
   warnings?: ContextSettingWarning[]
+  resumeStored?: boolean
 }
 ```
 

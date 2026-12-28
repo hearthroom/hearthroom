@@ -1260,8 +1260,8 @@
       "ContextModelInfo": "interface ContextModelInfo {\n  id: string\n  name: string\n  lane?: string\n  family?: string\n  series?: string\n  vendor?: string\n  contextOptions?: ContextTierOption[]\n  contextTokens?: number\n}",
       "ContextModelPick": "interface ContextModelPick {\n  model: string | null\n  name: string\n  lane: string\n  thinkingDepth: string\n  thinkingDepthLabel: string\n  contextTier: number\n  contextTokens: number\n}",
       "ContextQuote": "interface ContextQuote {\n  model: {\n    id: string\n    name: string\n  }\n  expectedCharge: number\n  maxCharge: number\n  requestMaxCharge: number\n  compactionMaxCharge: number\n  generatedAt: string\n  expiresAt: string\n  effective?: ContextEffectiveSettings\n  warnings?: ContextSettingWarning[]\n}",
-      "ContextRunOptions": "interface ContextRunOptions {\n  instance?: string\n  source?: string\n  label?: string\n  worldbooks?: string[]\n  batch?: string\n  messages?: ClientMessage[]\n  tool?: string\n  idempotencyKey?: string\n  onDelta?: (delta: string, text: string) => void\n  signal?: AbortSignal\n}",
-      "ContextRunResult": "interface ContextRunResult extends ContextToolOutput {\n  callId: string\n  status: ContextStatus\n  text: string\n  charged: number\n  settled: boolean\n  inputTokens?: number\n  cachedTokens?: number\n  blankReply?: BlankReplyReport\n  effective?: ContextEffectiveSettings\n  warnings?: ContextSettingWarning[]\n}",
+      "ContextRunOptions": "interface ContextRunOptions {\n  instance?: string\n  source?: string\n  label?: string\n  worldbooks?: string[]\n  batch?: string\n  messages?: ClientMessage[]\n  tool?: string\n  idempotencyKey?: string\n  resume?: unknown\n  onDelta?: (delta: string, text: string) => void\n  signal?: AbortSignal\n}",
+      "ContextRunResult": "interface ContextRunResult extends ContextToolOutput {\n  callId: string\n  status: ContextStatus\n  text: string\n  charged: number\n  settled: boolean\n  inputTokens?: number\n  cachedTokens?: number\n  blankReply?: BlankReplyReport\n  effective?: ContextEffectiveSettings\n  warnings?: ContextSettingWarning[]\n  resumeStored?: boolean\n}",
       "ContextScope": "interface ContextScope {\n  context: string\n  instance: string\n  source: string\n}",
       "ContextSettingWarning": "interface ContextSettingWarning {\n  code: ContextSettingWarningCode\n  field: 'thinking' | 'maxOutputTokens'\n  requested: string | number\n  applied: string | number\n  reason: ContextSettingWarningReason\n}",
       "ContextSettingWarningCode": "type ContextSettingWarningCode = 'thinking_fallback' | 'max_output_tokens_adjusted'",
@@ -1613,7 +1613,8 @@
           "settled",
           "inputTokens?",
           "cachedTokens?",
-          "blankReply?"
+          "blankReply?",
+          "resumeStored?"
         ],
         "toolResultShape": "toolCall/reason (card tools); unavailable upstream uses reason service_unavailable; a tool reply cut off by the output limit has toolCall:null, reason interrupted and reasonCode output_limit, with any partial text; a forced tool call without the required tool invocation has status failed, toolCall:null, reason missing or multiple_calls, and reasonCode forced_tool_missing (charged for actual usage when the model wrote text, called the wrong tool or made multiple calls; an empty reply shares the player's daily free blank replies via blankReply; other outcomes follow charged)",
         "options": [
@@ -3145,5 +3146,5 @@
     "fact:save.versions",
     "method:save.version"
   ],
-  "stageCommit": "a36c475222536472516ca0cb2d35c1ec55bfe085"
+  "stageCommit": "7e19b920107e73d11b3c1a9d4f379894e54f531d"
 }

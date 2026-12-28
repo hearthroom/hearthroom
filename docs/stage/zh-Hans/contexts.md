@@ -281,6 +281,7 @@ sdk.context.run(id: string, vars: Record<string, unknown>, options?: ContextRunO
   - `messages`：整段对话，只用于声明了 `"assembly": "client"` 的 context：1 到 1000 条，合计最多 1 MiB，最后一条必须是有内容的 `user` 消息。
   - `tool`：用来作答的已声明工具。context 只声明一个工具时可以省略。
   - `idempotencyKey`：1 到 128 个英文字母、数字、`.`、`:`、`_` 或 `-`。用过的 key 会返回原本那次调用，不会再开始一次。省略时使用新的 key。
+  - `resume`：随这次调用保存的纯 JSON 接续记录，直到卡片确认存档为止（尚未开放）。
   - `onDelta`：收到每一段新的文字，以及到目前为止的全文。只有声明里有 `"stream": true` 时才会被调用。
   - `signal`：`AbortSignal`。中止时停止这次调用，效果和 `sdk.context.stop` 相同。
 
@@ -301,6 +302,7 @@ Promise。调用结束且积分结算后完成。
 - `blankReply`：AI 结束却什么都没写时才有：`free` 是这次有没有免扣积分，`remaining` 是玩家今天还剩几次免扣积分，`resetsAt` 是次数重新计算的时间。
 - `effective`：实际使用的 `thinking` 与 `maxOutputTokens`，已知时才有。
 - `warnings`：模型没有照做的声明设置：`field`、`requested`、`applied` 与 `reason`。`reason` 只供调试，卡片不需要处理。
+- `resumeStored`：平台是否已随这次调用保存 `options.resume`（尚未开放）。
 
 #### 错误
 
@@ -886,6 +888,7 @@ interface ContextRunOptions {
   messages?: ClientMessage[]
   tool?: string
   idempotencyKey?: string
+  resume?: unknown
   onDelta?: (delta: string, text: string) => void
   signal?: AbortSignal
 }
@@ -903,6 +906,7 @@ interface ContextRunResult extends ContextToolOutput {
   blankReply?: BlankReplyReport
   effective?: ContextEffectiveSettings
   warnings?: ContextSettingWarning[]
+  resumeStored?: boolean
 }
 ```
 
