@@ -1,3 +1,4 @@
+import { CANONICAL_ASSET_ORIGIN, LEGACY_ASSET_ORIGIN } from "../src/asset-origin";
 import { SELF, env } from "cloudflare:test";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { legacyPolicyFixture } from "./work-policy-fixture";
@@ -527,5 +528,27 @@ describe("重新審核：審查修正（2026-11-08）", () => {
     expect((await correctionEligibility(env.DB, id, member, Date.now())).canCorrect).toBe(false);
     const decisions = await listReviewDecisions(env.DB, member, Date.now(), "zh-Hant");
     expect(decisions.items.find((d) => d.id === id)?.canCorrect).toBe(false);
+  });
+
+  it("舊未封存卡存的是舊素材網域公開指紋，上游換成 assets.arkolink.com 後重審快照仍帶出開場白", async () => {
+    const oldBg = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const newBg = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const legacyRole = { ...role({ roleId: "legacy-pub-1", authorNumId: AUTHOR, welcome: "舊卡的開場白" }), avatarUrl: oldBg, backgroundUrl: oldBg };
+    // 模擬切換前寫進 cards.reviewed_hash 的舊網域公開指紋（未正規化）
+    const rawDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(JSON.stringify([legacyRole.names, legacyRole.summaries, oldBg, oldBg, legacyRole.tags, legacyRole.welcome])));
+    const legacyPubHash = "pub1:" + [...new Uint8Array(rawDigest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const { id: cardId } = await upsertCard(env.DB, legacyRole, Date.now(), { status: "approved" });
+    await env.DB.prepare("UPDATE cards SET rating='G',reviewed_hash=? WHERE id=?").bind(legacyPubHash, cardId).run();
+
+    // 上游切換 S3_PUBLIC_BASE 後，同一張卡改回傳 assets.arkolink.com
+    upstream.fetchRole = async () => ({ ...legacyRole, avatarUrl: newBg, backgroundUrl: newBg });
+    const res = await reopen(cardId, "rev-a", "抽查舊未封存卡");
+    expect(res.status).toBe(201);
+    const { id } = (await res.json()) as { id: string };
+    expect((await act(id, "claim", "rev-b")).status).toBe(200);
+    const detail = await SELF.fetch(`https://c.test/v1/review/${id}/detail`, { headers: bearer("rev-b") });
+    expect(detail.status).toBe(200);
+    const body = (await detail.json()) as { detail: { greetings: { welcome: string } } };
+    expect(body.detail.greetings.welcome).toBe("舊卡的開場白");
   });
 });

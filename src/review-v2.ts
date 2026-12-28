@@ -1,5 +1,6 @@
 import { effectiveCharacters, reviewLength } from './review-length';
 import { FLIP_HIDDEN, reviewCounts } from './review';
+import { CANONICAL_ASSET_ORIGIN, canonicalAssetUrl, hasBucketAssetOrigin, LEGACY_ASSET_ORIGIN, legacyAssetUrl } from './asset-origin';
 import { upstream, type UpstreamRole } from './upstream';
 import { introductionKeys } from '../shared/review-introduction';
 import type { ProviderId } from './providers';
@@ -44,20 +45,19 @@ async function sha256Hex(value: string): Promise<string> {
 // 介紹與譯文由 introductionFields 只投影非空文字，保留原文，排除衍生的媒體摘要。
 const NON_FINGERPRINT_FIELDS = new Set(['roleBackground', 'roleBackgroundLandscape', 'roleShareImage', 'readmeMedia']);
 
-/**
- * 內容指紋：判斷「不受理後原樣重送」。白名單＝封存版的設定、開場與序章、世界卡成員、世界書（含停用條目）、
- * 正規表示式與樣式，加上草稿的圖片網址、分級問卷答案與原作。版本號、狀態、封存產生的編號都不進。
- * 算不出來（讀不到設定）回 null：交人工，一律回待審。誤判「不同」只是回到佇列，誤判「相同」會讓改過的卡卡住。
- */
-export async function contentFingerprint(
+async function hashContentPayload(
   settings: Record<string, unknown>,
   draft: Pick<UpstreamRole, 'backgroundUrl' | 'backgroundLandscapeUrl' | 'shareImageUrl'>,
   extra: { ratingAnswers: string; fandomKey: string; alternateCoverDigest?: string | null },
+  mapUrl: (url: string) => string,
 ): Promise<string | null> {
   const document = record(settings.document);
   if (!('roleDetailDesc' in document)) return null;
   const doc: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(document)) if (!NON_FINGERPRINT_FIELDS.has(k)) doc[k] = v;
+  for (const [k, v] of Object.entries(document)) {
+    if (NON_FINGERPRINT_FIELDS.has(k)) continue;
+    doc[k] = k === 'roleAvatar' && typeof v === 'string' ? mapUrl(v) : v;
+  }
   const books = (Array.isArray(settings.worldbooks) ? settings.worldbooks : settings.worldbook ? [settings.worldbook] : []).map((b) => {
     const { worldbookId: _id, ...rest } = record(b);
     return rest;
@@ -69,13 +69,57 @@ export async function contentFingerprint(
     worldbooks: books,
     authorAsset: asset,
     media: {
-      background: draft.backgroundUrl ?? '', landscape: draft.backgroundLandscapeUrl ?? '', share: draft.shareImageUrl ?? '',
+      background: mapUrl(draft.backgroundUrl ?? ''), landscape: mapUrl(draft.backgroundLandscapeUrl ?? ''), share: mapUrl(draft.shareImageUrl ?? ''),
       ...(extra.alternateCoverDigest ? { alternate: extra.alternateCoverDigest } : {}),
     },
     ratingAnswers: extra.ratingAnswers,
     fandom: extra.fandomKey,
   };
   return FINGERPRINT_PREFIX + (await sha256Hex(JSON.stringify(canonical(payload))));
+}
+
+/**
+ * 內容指紋：判斷「不受理後原樣重送」。白名單＝封存版的設定、開場與序章、世界卡成員、世界書（含停用條目）、
+ * 正規表示式與樣式，加上草稿的圖片網址（同桶雙網域正規化為 Arkolink）、分級問卷答案與原作。
+ * 版本號、狀態、封存產生的編號都不進。算不出來（讀不到設定）回 null：交人工，一律回待審。
+ * 誤判「不同」只是回到佇列，誤判「相同」會讓改過的卡卡住。
+ */
+export async function contentFingerprint(
+  settings: Record<string, unknown>,
+  draft: Pick<UpstreamRole, 'backgroundUrl' | 'backgroundLandscapeUrl' | 'shareImageUrl'>,
+  extra: { ratingAnswers: string; fandomKey: string; alternateCoverDigest?: string | null },
+): Promise<string | null> {
+  return hashContentPayload(settings, draft, extra, canonicalAssetUrl);
+}
+
+/**
+ * 送審比對用的指紋候選集合：canonical 寫入新紀錄，candidates 另外涵蓋切換前以舊素材網域
+ * 算出的既有未結案不受理案件指紋。
+ */
+export async function contentFingerprintCandidates(
+  settings: Record<string, unknown>,
+  draft: Pick<UpstreamRole, 'backgroundUrl' | 'backgroundLandscapeUrl' | 'shareImageUrl'>,
+  extra: { ratingAnswers: string; fandomKey: string; alternateCoverDigest?: string | null },
+): Promise<{ canonical: string | null; candidates: string[] }> {
+  const canonicalFp = await hashContentPayload(settings, draft, extra, canonicalAssetUrl);
+  if (!canonicalFp) return { canonical: null, candidates: [] };
+  const document = record(settings.document);
+  const urls = [
+    typeof document.roleAvatar === 'string' ? document.roleAvatar : '',
+    draft.backgroundUrl ?? '',
+    draft.backgroundLandscapeUrl ?? '',
+    draft.shareImageUrl ?? '',
+  ];
+  const candidates = new Set<string>([canonicalFp]);
+  if (urls.some(hasBucketAssetOrigin)) {
+    const legacyFp = await hashContentPayload(settings, draft, extra, legacyAssetUrl);
+    if (legacyFp) candidates.add(legacyFp);
+    if (urls.some((u) => u.startsWith(CANONICAL_ASSET_ORIGIN)) && urls.some((u) => u.startsWith(LEGACY_ASSET_ORIGIN))) {
+      const rawFp = await hashContentPayload(settings, draft, extra, (u) => u);
+      if (rawFp) candidates.add(rawFp);
+    }
+  }
+  return { canonical: canonicalFp, candidates: [...candidates] };
 }
 
 export interface SubmissionFeatures {
@@ -172,12 +216,14 @@ async function sameIntroduction(env: Env, caseId: string, settings: Record<strin
 }
 
 /** 送審前要決定的事：原樣重送就沿用哪個不受理案件；改版重送就結束哪個案件。 */
-export async function dropCaseForSubmission(env: Env, settings: Record<string, unknown>, input: { cardId: string | null; memberId: string; fingerprint: string | null }): Promise<{ autoDrop: { caseId: string } | null; closeCaseId: string | null }> {
+export async function dropCaseForSubmission(env: Env, settings: Record<string, unknown>, input: { cardId: string | null; memberId: string; fingerprint: string | null; fingerprints?: readonly string[] }): Promise<{ autoDrop: { caseId: string } | null; closeCaseId: string | null }> {
   const db = env.DB;
-  if (input.fingerprint) {
+  const fps = [...new Set((input.fingerprints?.length ? input.fingerprints : input.fingerprint ? [input.fingerprint] : []).filter(Boolean))];
+  if (fps.length) {
     // 同作者複製成另一張卡原樣送也算：看作者與卡號兩邊
-    const same = await db.prepare(`SELECT id FROM review_drop_cases WHERE closed_at IS NULL AND fingerprint=? AND (card_id=? OR author_member_id=?) ORDER BY opened_at DESC LIMIT 1`)
-      .bind(input.fingerprint, input.cardId === null ? -1 : Number(input.cardId), input.memberId).first<{ id: string }>();
+    const fpClause = fps.length === 1 ? 'fingerprint=?' : `fingerprint IN (${fps.map(() => '?').join(',')})`;
+    const same = await db.prepare(`SELECT id FROM review_drop_cases WHERE closed_at IS NULL AND ${fpClause} AND (card_id=? OR author_member_id=?) ORDER BY opened_at DESC LIMIT 1`)
+      .bind(...fps, input.cardId === null ? -1 : Number(input.cardId), input.memberId).first<{ id: string }>();
     if (same && await sameIntroduction(env, same.id, settings)) return { autoDrop: { caseId: same.id }, closeCaseId: null };
   }
   if (input.cardId === null) return { autoDrop: null, closeCaseId: null };

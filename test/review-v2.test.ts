@@ -1,3 +1,4 @@
+import { CANONICAL_ASSET_ORIGIN, LEGACY_ASSET_ORIGIN } from '../src/asset-origin';
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GENERAL_RATING, makeMember, makeReviewer, resetDb, role } from './helpers';
@@ -439,6 +440,79 @@ describe('內容指紋', () => {
 
   it('讀不到設定就算不出來', async () => {
     expect(await fp({})).toBeNull();
+  });
+
+  it('同桶雙網域（舊素材網域與 assets.arkolink.com）封面與頭像算出同一個指紋；換路徑才變', async () => {
+    const oldBg = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const newBg = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const oldLand = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/33333333-3333-3333-3333-333333333333`;
+    const newLand = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/33333333-3333-3333-3333-333333333333`;
+    const oldShare = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/44444444-4444-4444-4444-444444444444`;
+    const newShare = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/44444444-4444-4444-4444-444444444444`;
+    const fpOld = await contentFingerprint(
+      settings({ document: { roleName: 'A', roleDetailDesc: 'x', roleAvatar: oldBg, roleBackground: `${LEGACY_ASSET_ORIGIN}versions/1` } }),
+      { backgroundUrl: oldBg, backgroundLandscapeUrl: oldLand, shareImageUrl: oldShare },
+      { ratingAnswers: '{}', fandomKey: '' },
+    );
+    const fpNew = await contentFingerprint(
+      settings({ document: { roleName: 'A', roleDetailDesc: 'x', roleAvatar: newBg, roleBackground: `${CANONICAL_ASSET_ORIGIN}versions/2` } }),
+      { backgroundUrl: newBg, backgroundLandscapeUrl: newLand, shareImageUrl: newShare },
+      { ratingAnswers: '{}', fandomKey: '' },
+    );
+    expect(fpNew).toBe(fpOld);
+    const fpDifferent = await contentFingerprint(
+      settings({ document: { roleName: 'A', roleDetailDesc: 'x', roleAvatar: newBg, roleBackground: `${CANONICAL_ASSET_ORIGIN}versions/2` } }),
+      { backgroundUrl: `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/99999999-9999-9999-9999-999999999999`, backgroundLandscapeUrl: newLand, shareImageUrl: newShare },
+      { ratingAnswers: '{}', fandomKey: '' },
+    );
+    expect(fpDifferent).not.toBe(fpNew);
+  });
+
+  it('既有不受理案件存的是切換前的舊網域指紋，切到 Arkolink 後原樣重送仍自動回到不受理', async () => {
+    const oldBg = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const newBg = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const f = await setup();
+    let currentBg = oldBg;
+    vi.spyOn(upstream, 'readForReview').mockImplementation(async () => ({
+      document: { roleName: 'Fixture', roleTag: ['Roleplay'], roleDetailDesc: f.content.setting, roleAvatar: currentBg, roleBackground: currentBg },
+      greetings: { welcome: f.content.welcome, alternates: [], prologue: [] },
+      worldbooks: [],
+      authorAsset: { rules: [], mountTrigger: '', mountLayer: '', pageMode: 'classic', status: 'ok', version: 1 },
+      hashes: { card: '', welcome: '', worldbook: '', authorAsset: '', content: '' },
+    }) as never);
+    f.draft.avatarUrl = oldBg;
+    f.draft.backgroundUrl = oldBg;
+    await f.submit();
+    const first = await f.pending();
+    const a = await reviewer(20001);
+    const { caseId } = await dropSubmission(env.DB, { submissionId: first.id, memberId: a, now: Date.now() });
+
+    // 模擬切換前就存在 D1 的舊網域指紋列（未正規化、以舊素材網域算出）
+    const savedAnswers = (await env.DB.prepare('SELECT rating_answers FROM review_submissions WHERE id=?').bind(first.id).first<{ rating_answers: string }>())!.rating_answers;
+    const legacyPayload = {
+      authorAsset: { mountLayer: '', mountTrigger: '', pageMode: 'classic', rules: [] },
+      document: { roleAvatar: oldBg, roleDetailDesc: f.content.setting, roleName: 'Fixture', roleTag: ['Roleplay'] },
+      fandom: '',
+      greetings: { alternates: [], prologue: [], welcome: f.content.welcome },
+      media: { background: oldBg, landscape: '', share: '' },
+      ratingAnswers: savedAnswers,
+      worldbooks: [],
+    };
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(legacyPayload)));
+    const legacyFp = 'fp1:' + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    // 確認模擬的舊網域指紋確實不同於正規化後的 Arkolink 指紋，才會真正驗到候選比對
+    expect(legacyFp).not.toBe((await env.DB.prepare('SELECT content_fingerprint FROM review_submissions WHERE id=?').bind(first.id).first<{ content_fingerprint: string }>())!.content_fingerprint);
+    await env.DB.prepare('UPDATE review_drop_cases SET fingerprint=? WHERE id=?').bind(legacyFp, caseId).run();
+
+    // 切到 assets.arkolink.com 後原樣重送，必須仍命中同一個不受理案件
+    currentBg = newBg;
+    f.draft.avatarUrl = newBg;
+    f.draft.backgroundUrl = newBg;
+    await f.edit();
+    await f.submit();
+    const second = await f.pending();
+    const drop = await env.DB.prepare('SELECT case_id, source FROM review_drops WHERE submission_id=? AND restored_at IS NULL').bind(second.id).first<{ case_id: string; source: string }>();
+    expect(drop).toEqual({ case_id: caseId, source: 'auto_same_content' });
   });
 });
 

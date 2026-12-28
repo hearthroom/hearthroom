@@ -1,7 +1,8 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CANONICAL_ASSET_ORIGIN, LEGACY_ASSET_ORIGIN } from "../src/asset-origin";
 import { HttpError } from "../src/types";
-import { cardRewardFeatures, estimateTokens, publicHash, readForReview, readSealedBundleForReview, readSealedForReview, REWARD_DISPLAY_RULE, REWARD_WORLDBOOK } from "../src/review-snapshot";
+import { cardRewardFeatures, estimateTokens, matchesPublicHash, publicHash, readForReview, readSealedBundleForReview, readSealedForReview, REWARD_DISPLAY_RULE, REWARD_WORLDBOOK } from "../src/review-snapshot";
 import { role } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -258,11 +259,14 @@ describe("公開指紋", () => {
 
   it("分享圖只在有的時候才進指紋：沒有分享圖的卡，指紋一個位元都不變", async () => {
     const base = legacyCard;
-    // 釘死現有的值：加欄位之前就過審的卡，同步時算出來的指紋必須跟過審時記下的一樣，不然整批被當成改過
-    const pinned = "pub1:137d3e63e0a417b0852ce648af23eda094768a0eea54aa772ea1620c14a361a6";
+    // 釘死正規化為 Arkolink 後的基準值，同時保留切換前舊網域基準值的相容比對
+    const pinned = "pub1:bd4c9ce283e265aba5bf3053d708a265d6aac50a4ce6496f6615160194e20e9b";
+    const legacyPinned = "pub1:137d3e63e0a417b0852ce648af23eda094768a0eea54aa772ea1620c14a361a6";
     expect(await publicHash(base)).toBe(pinned);
     expect(await publicHash({ ...base, shareImageUrl: null })).toBe(pinned);
     expect(await publicHash({ ...base, shareImageUrl: "" })).toBe(pinned);
+    expect(await matchesPublicHash(base, legacyPinned)).toBe(true);
+    expect(await matchesPublicHash({ ...base, avatarUrl: "https://assets.arkolink.com/cover.png", backgroundUrl: "https://assets.arkolink.com/bg.png" }, legacyPinned)).toBe(true);
     const withShare = await publicHash({ ...base, shareImageUrl: "https://assets.arkolink.com/share.png" });
     expect(withShare).not.toBe(pinned);
     expect(await publicHash({ ...base, shareImageUrl: "https://assets.arkolink.com/other-share.png" })).not.toBe(withShare);
@@ -270,13 +274,26 @@ describe("公開指紋", () => {
 
   it("橫式背景同理：沒有就不進指紋，有才算", async () => {
     const base = legacyCard;
-    const pinned = "pub1:137d3e63e0a417b0852ce648af23eda094768a0eea54aa772ea1620c14a361a6";
+    const pinned = "pub1:bd4c9ce283e265aba5bf3053d708a265d6aac50a4ce6496f6615160194e20e9b";
     expect(await publicHash({ ...base, backgroundLandscapeUrl: null })).toBe(pinned);
     expect(await publicHash({ ...base, backgroundLandscapeUrl: "" })).toBe(pinned);
     const withLandscape = await publicHash({ ...base, backgroundLandscapeUrl: "https://assets.arkolink.com/land.png" });
     expect(withLandscape).not.toBe(pinned);
     // 兩個欄位各有各的位置：同一個網址放在分享圖或橫式背景，指紋不同
     expect(await publicHash({ ...base, shareImageUrl: "https://assets.arkolink.com/land.png" })).not.toBe(withLandscape);
+  });
+
+  it("同桶雙網域（舊素材網域與 assets.arkolink.com）算出同一個公開指紋；換路徑才變", async () => {
+    const oldBg = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const newBg = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const oldLand = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/33333333-3333-3333-3333-333333333333`;
+    const newLand = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/33333333-3333-3333-3333-333333333333`;
+    const oldShare = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/44444444-4444-4444-4444-444444444444`;
+    const newShare = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/44444444-4444-4444-4444-444444444444`;
+    const hOld = await publicHash({ ...legacyCard, avatarUrl: oldBg, backgroundUrl: oldBg, backgroundLandscapeUrl: oldLand, shareImageUrl: oldShare });
+    const hNew = await publicHash({ ...legacyCard, avatarUrl: newBg, backgroundUrl: newBg, backgroundLandscapeUrl: newLand, shareImageUrl: newShare });
+    expect(hNew).toBe(hOld);
+    expect(await publicHash({ ...legacyCard, avatarUrl: newBg, backgroundUrl: "https://assets.arkolink.com/card-media/11111111-1111-1111-1111-111111111111/99999999-9999-9999-9999-999999999999", backgroundLandscapeUrl: newLand, shareImageUrl: newShare })).not.toBe(hNew);
   });
 });
 

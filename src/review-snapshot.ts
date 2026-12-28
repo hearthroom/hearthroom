@@ -16,6 +16,7 @@ import { streamJson } from './stream-json';
  * 它也不會出現在榜單上；作者想讓審核人看新版，重新送審即可。
  */
 import { canonicalAsset, readBooks, type TransferCall } from "./card-transfer-resources";
+import { CANONICAL_ASSET_ORIGIN, canonicalAssetUrl, hasBucketAssetOrigin, LEGACY_ASSET_ORIGIN, legacyAssetUrl } from "./asset-origin";
 import { DEFAULT_PROVIDER, openApiBaseOf, type ProviderId } from "./providers";
 import { type Env, HttpError } from "./types";
 import type { UpstreamRole } from "./upstream";
@@ -52,16 +53,38 @@ async function hashSealedJson(value: unknown): Promise<string> {
   return digestHex(digest);
 }
 
+function mapNullableUrl(url: string | null, mapUrl: (url: string) => string): string | null {
+  return typeof url === "string" ? mapUrl(url) : url;
+}
+
+function publicHashFields(role: UpstreamRole, mapUrl: (url: string) => string): unknown[] {
+  const fields: unknown[] = [role.names, role.summaries, mapNullableUrl(role.avatarUrl, mapUrl), mapNullableUrl(role.backgroundUrl, mapUrl), role.tags, role.welcome];
+  if (role.backgroundLandscapeUrl) fields.push({ landscape: mapUrl(role.backgroundLandscapeUrl) });
+  if (role.shareImageUrl) fields.push({ share: mapUrl(role.shareImageUrl) });
+  return fields;
+}
+
 /**
  * 訪客看得到的那幾個欄位的指紋。欄位順序固定，同一張卡算幾次都一樣。
+ * 同桶雙網域（舊素材網域／assets.arkolink.com）正規化為 Arkolink；
  * 橫式背景與分享圖只在有的時候才接在最後（帶欄位名，同一個網址放在哪一欄算不同）：
  * 兩張都沒有的卡（包括加這兩個欄位之前的每一張）指紋一個位元都不變。
  */
 export async function publicHash(role: UpstreamRole): Promise<string> {
-  const fields: unknown[] = [role.names, role.summaries, role.avatarUrl, role.backgroundUrl, role.tags, role.welcome];
-  if (role.backgroundLandscapeUrl) fields.push({ landscape: role.backgroundLandscapeUrl });
-  if (role.shareImageUrl) fields.push({ share: role.shareImageUrl });
-  return PUBLIC_HASH_PREFIX + (await sha256(fields));
+  return PUBLIC_HASH_PREFIX + (await sha256(publicHashFields(role, canonicalAssetUrl)));
+}
+
+/** 比對公開指紋：同時認得正規化後的 Arkolink 指紋，以及切換前以舊網域算出的既有 pub1 值。 */
+export async function matchesPublicHash(role: UpstreamRole, expected: string): Promise<boolean> {
+  if (!expected.startsWith(PUBLIC_HASH_PREFIX)) return false;
+  if ((await publicHash(role)) === expected) return true;
+  const urls = [role.avatarUrl, role.backgroundUrl, role.backgroundLandscapeUrl, role.shareImageUrl].filter((u): u is string => typeof u === "string");
+  if (!urls.some(hasBucketAssetOrigin)) return false;
+  if (PUBLIC_HASH_PREFIX + (await sha256(publicHashFields(role, legacyAssetUrl))) === expected) return true;
+  if (urls.some((u) => u.startsWith(CANONICAL_ASSET_ORIGIN)) && urls.some((u) => u.startsWith(LEGACY_ASSET_ORIGIN))) {
+    return PUBLIC_HASH_PREFIX + (await sha256(publicHashFields(role, (u) => u))) === expected;
+  }
+  return false;
 }
 
 /** 中日韓一字一 token，其餘四個字元一 token。只是給審核人看的量級，不是計費。 */
