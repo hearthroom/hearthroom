@@ -97,6 +97,8 @@ it('all configured targets are safe local landings with attribution', () => {
         'bh-60215-wendaolu-20261207',
         'blog-dnd-actions-20261218',
       ].includes(code) ? 'H2DG5Q6Y'
+      : ['bh-7506-wh40k-20261229', 'blog-wh40k-20261229'].includes(code) ? 'J626GC8S'
+      : ['vc-streamer-20261229', 'blog-streamer-20261229'].includes(code) ? 'SSY9F7ND'
       : code === 'bh-47099-sakiko-20261208' ? 'JNW49DBZ'
       : code === 'bh-60446-shibuya-20261208' ? 'CCCRM85M'
       : code === 'bh-60603-botianji-20261208' ? 'HEZEBZNC'
