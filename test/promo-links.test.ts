@@ -100,7 +100,7 @@ it('all configured targets are safe local landings with attribution', () => {
       : code === 'bh-47099-sakiko-20261208' ? 'JNW49DBZ'
       : code === 'bh-60446-shibuya-20261208' ? 'CCCRM85M'
       : code === 'bh-60603-botianji-20261208' ? 'HEZEBZNC'
-      : code === 'bh-60603-evolution-20261208' ? 'RFPEFEJN'
+      : ['bh-60603-evolution-20261208', 'bh-18673-craft-20261228', 'blog-craft-20261228'].includes(code) ? 'RFPEFEJN'
       : ['bh-72822-feixiao-20261202', 'bh-72822-firefly-20261210'].includes(code) ? 'R8P7JNNH'
       : code === 'bh-74604-endfield-20261203' ? 'PD9GXFUC'
       : ['bh-78342-delta-20261203', 'bh-78342-delta-20261211', 'blog-card-delta-20261218'].includes(code) ? 'C3HWHRFQ'
