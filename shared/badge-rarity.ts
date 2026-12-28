@@ -74,6 +74,8 @@ export const badgeAp = (badge: { key: string; category: string }) => PAID_BADGES
  * 全服唯一各自在 REWARD_BY_KEY 定。不發積分的：榜單榮譽（結算時已發獎金）、消費（疊在儲值贈送上會超過定價憲章 6% 上限）、
  * 活動與比賽（每次活動自己定）、元老（只看註冊時間，不是成就）。
  */
+/** 徽章單筆獎勵上限，對齊平台活動點數池單筆上限可設最高值；高於現行池上限的改動另通知團隊負責人。 */
+export const MAX_BADGE_REWARD = 1_000_000;
 export const BADGE_REWARD: Record<BadgeRarity, number> = { common: 100, fine: 250, rare: 500, epic: 2000, legendary: 6000, unique: 30000 };
 const NO_REWARD_CATEGORIES = new Set(['rank', 'spend', 'event', 'contest']);
 const NO_REWARD_KEYS = new Set(['beta_veteran', 'opening_veteran']);

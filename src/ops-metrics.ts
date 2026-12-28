@@ -1,6 +1,7 @@
 import { CARD_MODERATION_ACTIONS } from '../shared/card-moderation-notice';
 import { CARD_REPORT_REASONS } from "../shared/card-reports";
 import { cardRewardBacklog } from "./card-reward-service";
+import { BADGE_REWARD_OVERDUE_REASONS, badgeRewardOverdueSummary } from "./community/badge-rewards";
 import { allowedApiProxyRequest, PROXY_ROUTES, proxyRoute } from './api-proxy';
 import { flushMetrics, recordOpsMetric } from "./metrics-buffer";
 import { ROOM_ALERT_SIGNALS, readRoomAlertFiringState } from "./room-alerts";
@@ -434,7 +435,7 @@ export async function rewardBacklogSample(db:D1Database,now=Date.now()) {
   return sample ?? cardRewardBacklog(db,now);
 }
 
-export async function opsMetrics(db: D1Database, proxyMetricKey = DEFAULT_PROXY_METRIC_KEY): Promise<string> {
+export async function opsMetrics(db: D1Database, proxyMetricKey = DEFAULT_PROXY_METRIC_KEY, now = Date.now()): Promise<string> {
   await flushMetrics(db, { force: true });
   const rows = await db.prepare("SELECT metric, operation, outcome, value FROM ops_metrics ORDER BY metric, operation, outcome").all<{ metric: string; operation: string; outcome: string; value: number }>();
   const out: string[] = [];
@@ -474,6 +475,17 @@ export async function opsMetrics(db: D1Database, proxyMetricKey = DEFAULT_PROXY_
   for (const signal of ROOM_ALERT_SIGNALS) {
     out.push(`hearthroom_room_alert_firing{signal="${signal}"} ${roomAlerts.firing[signal]}`);
   }
+  const badgeOverdue = await badgeRewardOverdueSummary(db, now);
+  out.push("# HELP hearthroom_badge_reward_overdue_claims Pending badge reward claims unresolved for at least one hour, by bounded wait reason.", "# TYPE hearthroom_badge_reward_overdue_claims gauge");
+  for (const reason of BADGE_REWARD_OVERDUE_REASONS) {
+    out.push(`hearthroom_badge_reward_overdue_claims{reason="${reason}"} ${badgeOverdue[reason].claims}`);
+  }
+  out.push("# HELP hearthroom_badge_reward_overdue_credits Total credits of pending badge reward claims unresolved for at least one hour, by bounded wait reason.", "# TYPE hearthroom_badge_reward_overdue_credits gauge");
+  for (const reason of BADGE_REWARD_OVERDUE_REASONS) {
+    out.push(`hearthroom_badge_reward_overdue_credits{reason="${reason}"} ${badgeOverdue[reason].credits}`);
+  }
+  const badgeRejected = rows.results.reduce((sum, r) => r.metric === "badge_reward_rejected" && r.operation === "payout" && r.outcome === "rejected" ? sum + r.value : sum, 0);
+  out.push("# HELP hearthroom_badge_reward_rejected_total Badge reward claims permanently rejected by the payout service.", "# TYPE hearthroom_badge_reward_rejected_total counter", `hearthroom_badge_reward_rejected_total ${badgeRejected}`);
   return out.join("\n") + "\n";
 }
 
