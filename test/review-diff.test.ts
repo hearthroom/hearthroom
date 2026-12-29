@@ -63,13 +63,62 @@ describe('diffSettings', () => {
     expect(d.summary.unchanged).toBe(false);
   });
 
-  it('matches entries across books regardless of which book holds them', () => {
-    const base = settings();
-    const split = { ...settings(), worldbooks: [
-      { ...base.worldbooks[0]!, worldbookId: 'x', entries: base.worldbooks[0]!.entries.slice(0, 1) },
-      { ...base.worldbooks[0]!, worldbookId: 'y', entries: base.worldbooks[0]!.entries.slice(1) },
-    ] };
-    expect(diffSettings(base, split).summary.unchanged).toBe(true);
+  describe('whole books and entries', () => {
+    const book = (name: string, entries: Entry[]) => ({ name, entries: entries.map(entry) });
+    const main = book('城鎮誌', baseEntries);
+    const extra = book('秘密筆記', Array.from({ length: 165 }, (_, i) => ({ name: String(i), content: '甲乙' })));
+    const noEntries = { added: 0, removed: 0, modified: 0 };
+
+    it('detaches a whole book without deleting its entries or storing its name', () => {
+      const a = { worldbooks: [main, extra] }, b = { worldbooks: [main] };
+      const d = diffSettings(a, b);
+      expect(d.worldbook.books).toEqual([{ change: 'detached', name: extra.name, entryCount: 165 }]);
+      expect(d.worldbook.removed).toEqual([]);
+      expect(d.summary).toMatchObject({ worldbook: noEntries, books: { detached: 1, attached: 0 }, unchanged: false, totalChanged: 330 });
+      expect(summarizeOnly(a, b)).toEqual(d.summary);
+      expect(JSON.stringify(d.summary)).not.toContain(extra.name);
+    });
+
+    it('attaches a whole book, even if it is empty or inserted before a retained book', () => {
+      const d = diffSettings({ worldbook: main }, { worldbooks: [extra, main, book('地圖', [])] });
+      expect(d.worldbook.books).toEqual([{ change: 'attached', name: extra.name, entryCount: 165 }, { change: 'attached', name: '地圖', entryCount: 0 }]);
+      expect(d.summary).toMatchObject({ worldbook: noEntries, books: { attached: 2, detached: 0 }, totalChanged: 330 });
+      expect(d.worldbook.added).toEqual([]);
+      expect(diffSettings({}, { worldbook: book('', []) }).summary.unchanged).toBe(false);
+    });
+
+    it('detaches one book and edits another without pairing against the detached copy', () => {
+      const edited = book(main.name, [{ ...baseEntries[0]!, content: '新港' }, ...baseEntries.slice(1)]);
+      const d = diffSettings({ worldbooks: [book('副本', baseEntries), main] }, { worldbooks: [edited] });
+      expect(d.worldbook.books).toEqual([{ change: 'detached', name: '副本', entryCount: 3 }]);
+      expect(d.summary.worldbook).toEqual({ ...noEntries, modified: 1 });
+      expect(d.worldbook.modified[0]!.after.content).toBe('新港');
+    });
+
+    it('counts only actual removals from a retained book, even down to its last entry', () => {
+      for (const left of [1, 0]) {
+        const d = diffSettings({ worldbook: main }, { worldbook: book(main.name, baseEntries.slice(0, left)) });
+        expect(d.worldbook.books).toEqual([]);
+        expect(d.summary.worldbook).toEqual({ ...noEntries, removed: 3 - left });
+        expect(d.worldbook.removed.map(e => e.name)).toEqual(baseEntries.slice(left).map(e => e.name));
+      }
+    });
+
+    it('matches an entry moved between retained books without hiding a new binding', () => {
+      const other = book('副冊', []);
+      const split = { worldbooks: [book(main.name, baseEntries.slice(0, 1)), book(other.name, baseEntries.slice(1))] };
+      expect(diffSettings({ worldbooks: [main, other] }, split).summary.unchanged).toBe(true);
+      const d = diffSettings({ worldbooks: [main] }, split);
+      expect(d.worldbook.books).toEqual([{ change: 'attached', name: other.name, entryCount: 2 }]);
+      expect(d.summary.worldbook).toEqual({ ...noEntries, removed: 2 });
+    });
+
+    it('pairs identical copies first when two books share a name', () => {
+      const older = book(main.name, baseEntries.slice(0, 1));
+      const d = diffSettings({ worldbooks: [older, main] }, { worldbook: main });
+      expect(d.worldbook.books).toEqual([{ change: 'detached', name: main.name, entryCount: 1 }]);
+      expect(d.summary.worldbook).toEqual(noEntries);
+    });
   });
 
   it('pairs an edited entry by name as modified', () => {

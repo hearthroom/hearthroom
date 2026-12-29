@@ -181,7 +181,7 @@ async function aiUpdateDiff(env: Env, s: SubmissionRow, cacheSummary = true) {
     fields: view.diff.fields.map(f => f.key.startsWith("role")
       ? { key: f.key, ...changedExcerpt(f.before, f.after) }
       : { key: f.key, before: clipText(f.before), after: clipText(f.after) }),
-    lorebook: { added: view.diff.worldbook.added.length, removed: view.diff.worldbook.removed.length, modified: view.diff.worldbook.modified.length },
+    books: view.diff.worldbook.books, lorebook: view.diff.summary.worldbook,
   };
 }
 
@@ -271,6 +271,7 @@ reviewAiRoutes.get("/v1/review-ai/submissions/:id/diff", (c) => counted(c, "upda
   const view = await diffView(c.env, s.id, { cacheSummary: false });
   if (view.state !== "ready") return c.json(view, 200, NO_STORE);
   return c.json({ state: "ready", baseKind: view.baseKind, summary: view.diff.summary,
+    books: view.diff.worldbook.books, lorebook: view.diff.summary.worldbook,
     fields: view.diff.fields.map(({ key, before, after }) => {
       if (key === "asset.cardCss") return { key, before: null, after: null };
       if (key === "asset.openingPage") return { key, ...changedExcerpt(openingMarkup(before, MAX_OPENING_MARKUP).text, openingMarkup(after, MAX_OPENING_MARKUP).text) };

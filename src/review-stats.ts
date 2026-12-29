@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import { requireMember, reviewerRole } from './members';
 import { bumpOp } from './ops-metrics';
+import type { DiffSummary } from './review-diff';
 import { NOT_DECIDED } from './review';
 import { REVIEW_SPEC_VERSION } from './review-v2';
 import { PROFILE_RULE_VERSION } from './review-profile';
@@ -541,9 +542,9 @@ export async function reviewStats(db: D1Database, input: { now: number; weeks?: 
 function fieldGroups(raw: string): Set<string> {
   const out = new Set<string>();
   try {
-    const s = JSON.parse(raw) as { changedFields?: string[]; worldbook?: { added: number; removed: number; modified: number }; rules?: { added: number; removed: number; modified: number }; unchanged?: boolean };
+    const s = JSON.parse(raw) as Partial<DiffSummary>;
     for (const f of s.changedFields ?? []) out.add(f.startsWith('asset.') ? 'presentation' : FIELD_GROUP_OF[f] ?? 'setting');
-    if (s.worldbook && (s.worldbook.added || s.worldbook.removed || s.worldbook.modified)) out.add('lorebook');
+    if (s.books?.attached || s.books?.detached || s.worldbook?.added || s.worldbook?.removed || s.worldbook?.modified) out.add('lorebook');
     if (s.rules && (s.rules.added || s.rules.removed || s.rules.modified)) out.add('rules');
     if (s.unchanged || !out.size) out.add('unchanged');
   } catch { /* 摘要壞掉：不歸任何欄位組，base 仍算 */ }

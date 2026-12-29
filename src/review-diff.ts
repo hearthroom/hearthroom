@@ -19,6 +19,7 @@ export interface DiffSummary {
   changedFields: string[];
   setting: { charsAdded: number; charsRemoved: number };
   opening: { changed: boolean; charsBefore: number; charsAfter: number };
+  books: { attached: number; detached: number };
   worldbook: { added: number; removed: number; modified: number };
   rules: { added: number; removed: number; modified: number };
   tags: { added: number; removed: number };
@@ -31,7 +32,10 @@ export type RuleChange = 'added' | 'removed' | 'modified';
 export interface ReviewDiff {
   summary: DiffSummary;
   fields: FieldDiff[];
-  worldbook: { added: EntryView[]; removed: EntryView[]; modified: { before: EntryView; after: EntryView }[] };
+  worldbook: {
+    books: { change: 'attached' | 'detached'; name: string; entryCount: number }[];
+    added: EntryView[]; removed: EntryView[]; modified: { before: EntryView; after: EntryView }[];
+  };
   rules: { added: number; removed: number; modified: number; items: { change: RuleChange; label: string }[] };
 }
 
@@ -131,9 +135,8 @@ export function lineDelta(before: string, after: string): { added: number; remov
 
 interface Entry { name: string; content: string; keywords: string[]; secondaryKeywords: string[]; category: string; isEnabled: boolean; isConstant: boolean; triggerRegion: string }
 
-function entriesOf(settings: Obj): Entry[] {
-  const books = Array.isArray(settings.worldbooks) ? settings.worldbooks : settings.worldbook ? [settings.worldbook] : [];
-  return books.flatMap((b) => (Array.isArray(obj(b).entries) ? (obj(b).entries as unknown[]) : [])).map((raw) => {
+function entriesOf(book: Obj): Entry[] {
+  return (Array.isArray(book.entries) ? book.entries : []).map((raw) => {
     const e = obj(raw);
     return {
       name: str(e.name), content: str(e.content), keywords: strList(e.keywords), secondaryKeywords: strList(e.secondaryKeywords),
@@ -169,6 +172,28 @@ function pairBy<T>(base: T[], cur: T[], restBase: Set<number>, restCur: Set<numb
   return pairs;
 }
 const indices = (n: number) => new Set(Array.from({ length: n }, (_, i) => i));
+
+function booksOf(settings: Obj) {
+  const books = Array.isArray(settings.worldbooks) ? settings.worldbooks : settings.worldbook ? [settings.worldbook] : [];
+  return books.filter((b) => b && typeof b === 'object' && !Array.isArray(b)).map(obj)
+    .map(b => ({ name: str(b.name), entries: entriesOf(b) }));
+}
+
+/** 封存會換 ID。先消去同名同內容的書（同名多本時也不受排序影響），其餘同名的按順序配對。
+ * 留在卡上的書沿用跨書條目比對，條目搬家不算刪除再新增。 */
+function compareBooks(base: Obj, cur: Obj) {
+  const a = booksOf(base), b = booksOf(cur);
+  const detached = indices(a.length), attached = indices(b.length);
+  pairBy(a, b, detached, attached, book => JSON.stringify(book));
+  // 空書名也要參與配對。
+  const retained = pairBy(a, b, detached, attached, book => JSON.stringify(book.name));
+  return {
+    detached: [...detached].map(i => a[i]!),
+    attached: [...attached].map(j => b[j]!),
+    before: retained.flatMap(([i]) => a[i]!.entries),
+    after: retained.flatMap(([, j]) => b[j]!.entries),
+  };
+}
 
 /** 排序過鍵的 JSON：同一條規則不論欄位順序都得到同一個字串。 */
 function canonicalJson(v: unknown): string {
@@ -246,8 +271,15 @@ function compute(baseIn: unknown, curIn: unknown, detailed: boolean): ReviewDiff
   const opening = { changed: openA !== openB, charsBefore: effectiveCharacters(openA), charsAfter: effectiveCharacters(openB) };
 
   // 世界書：先整條完全相同（不算改動），再同名配對，再同內容配對（改名），剩下的是新增或刪除。
-  const ea = entriesOf(base);
-  const eb = entriesOf(cur);
+  const { attached, detached, before: ea, after: eb } = compareBooks(base, cur);
+  const books = { attached: attached.length, detached: detached.length };
+  const bookChanges: ReviewDiff['worldbook']['books'] = [];
+  for (const change of ['detached', 'attached'] as const) {
+    for (const book of change === 'detached' ? detached : attached) {
+      if (detailed) bookChanges.push({ change, name: book.name, entryCount: book.entries.length });
+      for (const e of book.entries) totalChanged += effectiveCharacters(e.content);
+    }
+  }
   const restA = indices(ea.length);
   const restB = indices(eb.length);
   pairBy(ea, eb, restA, restB, entryKey);
@@ -277,14 +309,14 @@ function compute(baseIn: unknown, curIn: unknown, detailed: boolean): ReviewDiff
       ]
     : [];
 
-  const unchanged = !changedFields.length && !worldbook.added && !worldbook.removed && !worldbook.modified && !rules.added && !rules.removed && !rules.modified;
-  const summary: DiffSummary = { changedFields, setting, opening, worldbook, rules, tags, totalChanged, coverCompared: false, unchanged };
+  const unchanged = !changedFields.length && !books.attached && !books.detached && !worldbook.added && !worldbook.removed && !worldbook.modified && !rules.added && !rules.removed && !rules.modified;
+  const summary: DiffSummary = { changedFields, setting, opening, books, worldbook, rules, tags, totalChanged, coverCompared: false, unchanged };
   return {
     summary,
     fields,
     worldbook: detailed
-      ? { added: [...restB].map((j) => view(eb[j]!)), removed: [...restA].map((i) => view(ea[i]!)), modified: modifiedPairs.map(([i, j]) => ({ before: view(ea[i]!), after: view(eb[j]!) })) }
-      : { added: [], removed: [], modified: [] },
+      ? { books: bookChanges, added: [...restB].map((j) => view(eb[j]!)), removed: [...restA].map((i) => view(ea[i]!)), modified: modifiedPairs.map(([i, j]) => ({ before: view(ea[i]!), after: view(eb[j]!) })) }
+      : { books: [], added: [], removed: [], modified: [] },
     rules: { ...rules, items: ruleItems },
   };
 }

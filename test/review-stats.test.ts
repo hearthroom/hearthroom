@@ -409,3 +409,13 @@ it('查詢走索引：大表（審核事件、審核章、審核單）都不整�
   expect(plans.firstAction!.join('\n')).toContain('idx_review_events_submission (submission_id=?)');
   expect(plans.v2Start!.every((l) => !/^SCAN review_events/.test(l))).toBe(true);
 });
+
+it('整本取下算世界書改動，與舊版逐條摘要一起統計', async () => {
+  for (let i = 0; i < 30; i++) {
+    const { id } = await decision({ author: 'writer-' + i, result: 'approved', at: W2 + DAY });
+    const summary = i % 2 ? { worldbook: { removed: 1 } } : { books: { detached: 1, attached: 0 }, worldbook: { added: 0, removed: 0, modified: 0 } };
+    await env.DB.prepare("INSERT INTO review_submission_diffs(submission_id,base_kind,state,summary,created_at) VALUES(?,'approved','done',?,?)")
+      .bind(id, JSON.stringify(summary), W2).run();
+  }
+  expect(await cellOf('updates', 'field:lorebook')).toMatchObject({ n: 30 });
+});

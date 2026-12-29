@@ -172,6 +172,28 @@ describe('審卡員讀卡', () => {
       .toEqual({ state: 'pending', summary: null });
   });
 
+  it('讀卡和差異共用整本變更，書名不進佇列摘要，原文不進 AI 差異', async () => {
+    const { id, sealed } = await submitCard();
+    await env.DB.prepare("INSERT INTO review_submission_diffs(submission_id,base_kind,base_revision,state,created_at) VALUES(?,'approved','sealed-base','pending',?)")
+      .bind(id, Date.now()).run();
+    sealed.mockImplementation(async (_env, revision) => ({
+      worldbooks: [{ name: revision === 'sealed-base' ? '潮汐' : '港口', entries: [{ content: '未公開的正文' }] }],
+    }) as never);
+    const path = `/v1/review-ai/submissions/${id}`;
+    const expected = {
+      books: [{ change: 'detached', name: '潮汐', entryCount: 1 }, { change: 'attached', name: '港口', entryCount: 1 }],
+      lorebook: { added: 0, removed: 0, modified: 0 },
+      summary: { books: { detached: 1, attached: 1 }, unchanged: false },
+    };
+    const diff = await json(await get(`${path}/diff`, 'key'));
+    expect(diff).toMatchObject(expected);
+    expect(JSON.stringify(diff)).not.toContain('未公開的正文');
+    expect((await json(await get(path, 'key'))).update).toEqual(expect.objectContaining({ ...expected, summary: diff.summary }));
+    const row = await env.DB.prepare('SELECT summary FROM review_submission_diffs WHERE submission_id=?').bind(id).first<{ summary: string }>();
+    expect(JSON.parse(row!.summary)).toEqual(diff.summary);
+    expect(row!.summary).not.toMatch(/潮汐|港口|未公開的正文/);
+  });
+
   it('重送只換封面時，讀卡與差異都明示封面沒有比對', async () => {
     const { id, sealed } = await submitCard();
     await env.DB.prepare("INSERT INTO review_submission_diffs(submission_id,base_kind,base_revision,state,created_at) VALUES(?,'rejected','sealed-base','pending',?)")

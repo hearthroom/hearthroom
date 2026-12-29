@@ -819,6 +819,7 @@ export interface ReviewDiffSummary {
   changedFields: string[];
   setting: { charsAdded: number; charsRemoved: number };
   opening: { changed: boolean; charsBefore: number; charsAfter: number };
+  books?: { attached: number; detached: number };
   worldbook: { added: number; removed: number; modified: number };
   rules: { added: number; removed: number; modified: number };
   tags: { added: number; removed: number };
@@ -826,13 +827,14 @@ export interface ReviewDiffSummary {
   coverCompared?: false;
   unchanged: boolean;
 }
+export interface ReviewBookChange { change: "attached" | "detached"; name: string; entryCount: number }
 export interface ReviewDiffEntry { name: string; content: string; keywords: string[]; isEnabled: boolean; isConstant: boolean }
 export type ReviewDiffChange = "added" | "removed" | "modified";
 /** 審核頁的完整差異。fields 的 key：name、summary、setting…，作者資產的欄位帶 asset. 前綴 */
 export interface ReviewDiff {
   summary: ReviewDiffSummary;
   fields: { key: string; before: string; after: string }[];
-  worldbook: { added: ReviewDiffEntry[]; removed: ReviewDiffEntry[]; modified: { before: ReviewDiffEntry; after: ReviewDiffEntry }[] };
+  worldbook: { books?: ReviewBookChange[]; added: ReviewDiffEntry[]; removed: ReviewDiffEntry[]; modified: { before: ReviewDiffEntry; after: ReviewDiffEntry }[] };
   rules: { added: number; removed: number; modified: number; items: { change: ReviewDiffChange; label: string }[] };
 }
 /** no_base＝沒有過審或駁回過的版本可比；unreadable／missing＝讀不到，無法比較 */

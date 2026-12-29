@@ -1,4 +1,5 @@
 import { zoneLabel } from "./i18n";
+import type { ReviewBookChange } from "./api";
 
 /**
  * 送審差異的欄位名稱（審核頁「更新內容」與 AI 分歧仲裁共用）。伺服器的欄位鍵見 src/review-diff.ts。
@@ -47,3 +48,8 @@ export const reviewDiffFieldLabel = (key: string, t: (k: string) => string, te: 
 /** 裝置權限的值：伺服器給名稱清單，畫面寫「未開啟」或權限名稱。認不得的名稱照原樣列出，不藏起來。 */
 export const permissionsText = (raw: string, t: (k: string) => string): string =>
   raw ? raw.split(", ").map((name) => (name === "microphone" ? t("editor.permissions.microphone") : name)).join(", ") : t("editor.permissions.off");
+
+export function reviewBookChangeLabel(book: ReviewBookChange, t: (key: string, named?: Record<string, unknown>, plural?: number) => string) {
+  const key = book.change === "attached" ? "reviewV2.diff.book.attached" : "reviewV2.diff.book.detached";
+  return t(key, { name: book.name.trim() || t("reviewV2.diff.book.untitled"), n: book.entryCount }, book.entryCount);
+}

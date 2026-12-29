@@ -10,7 +10,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createApp, h, nextTick, type App } from 'vue';
 import { createPinia } from 'pinia';
 import { createMemoryHistory, createRouter, RouterView, type Router } from 'vue-router';
-import { i18n } from '../src/lib/i18n';
+import { applyLocale, i18n } from '../src/lib/i18n';
 import { confirmState, settleConfirm } from '../src/lib/confirm';
 
 const mocks = vi.hoisted(() => ({
@@ -556,9 +556,10 @@ it('shows the AI arbitration tab to every reviewer (managers also get stats and 
 });
 
 it.each([false,true])('arbitration: reference checkbox only for a winner, names the pool, links to re-review when the AI was right about an approved card (moderationV2=%s)', async (v2) => {
+  await applyLocale('en');
   routes['/v1/moderation/capabilities'] = () => [200, { moderationV2:v2 }];
   routes['/v1/review-ai/disagreements/g1/arbitration'] = (c) => [200, { id: 'x1', value: c.body.value, referencePool: c.body.addToReference ? 'reject' : null }];
-  routes['/v1/review-ai/disagreements/g1'] = () => [200, disagreement({ update: { state: 'ready', baseKind: 'approved', fields: [{ key: 'opening', before: 'Old opening', after: 'New opening' }], lorebook: { added: 1, removed: 0, modified: 0 } } })];
+  routes['/v1/review-ai/disagreements/g1'] = () => [200, disagreement({ update: { state: 'ready', baseKind: 'approved', fields: [{ key: 'opening', before: 'Old opening', after: 'New opening' }], books: [{ change: 'detached', name: 'Tides', entryCount: 165 }], lorebook: { added: 1, removed: 0, modified: 0 } } })];
   routes['/v1/review-ai/disagreements?'] = () => [200, { total: 4, items: [{ suggestionId: 'g2' }] }];
   await mountPage('/en/review/ai/g1');
   await vi.waitFor(() => expect($('[data-arbitration]')).not.toBeNull());
@@ -567,6 +568,8 @@ it.each([false,true])('arbitration: reference checkbox only for a winner, names 
   expect($('[data-col=ai]')!.textContent).toContain(t('reviewAi.flag.ai_unedited'));
   expect($('[data-col=ai]')!.textContent).toContain('deepseek-x');
   // 更新：逐欄改前改後，欄位名稱與審核頁「更新內容」同一份
+  expect($('[data-update]')!.textContent).toContain('Tides');
+  expect($('[data-update]')!.textContent).toContain('165 entries');
   const field = $('[data-update-field=opening]')!;
   expect(field.querySelector('summary')!.textContent).toBe(t('editor.welcome'));
   expect(field.textContent).toContain('Old opening');

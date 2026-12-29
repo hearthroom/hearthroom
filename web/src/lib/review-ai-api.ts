@@ -1,4 +1,4 @@
-import { authHeaders, json, type ReviewAiSuggestion, type ReviewFinalSource } from "./api";
+import { authHeaders, json, type ReviewAiSuggestion, type ReviewBookChange, type ReviewFinalSource } from "./api";
 import { COMMUNITY_API } from "./config";
 import { currentProvider } from "./provider";
 import { currentSurface } from "./track";
@@ -62,7 +62,7 @@ export interface AiCardContent {
   openings: { mode: string; page: string; welcome: string; alternates: string[]; prologue: string[] };
   lorebook: { entryCount: number; entries: { name: string; content: string }[] };
 }
-export type AiUpdate = null | { state: "no_base" | "unreadable" | "missing" } | { state: "ready"; baseKind: string; fields: { key: string; before: string; after: string }[]; lorebook: { added: number; removed: number; modified: number } };
+export type AiUpdate = null | { state: "no_base" | "unreadable" | "missing" } | { state: "ready"; baseKind: string; fields: { key: string; before: string; after: string }[]; books?: ReviewBookChange[]; lorebook: { added: number; removed: number; modified: number } };
 export interface DisagreementDetail {
   submission: { id: string; cardId: string; status: string; submittedAt: number };
   direction: Direction;

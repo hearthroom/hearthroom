@@ -283,10 +283,12 @@ The sealed version the author submitted, without claiming it. Long text is cut a
           lorebook: { entryCount, constantCount, recallCount, index: { name, chars, constant, keywords, mentionedInCard }[], entries: { name, content }[] },
           rules: { count, enabled, list: { name, findChars, replaceChars }[], hasCardCss } },
   originality: { available: false } | { available: true, similarity, earlierMax, sources },  // setting overlap with other authors' cards, numbers only
-  update: null | { state: "no_base"|"unreadable"|"missing" } | { state: "ready", baseKind, summary, fields: { key, before, after }[], lorebook: { added, removed, modified } },
+  update: null | { state: "no_base"|"unreadable"|"missing" } | { state: "ready", baseKind, summary, fields: { key, before, after }[], books: { change: "attached"|"detached", name, entryCount }[], lorebook: { added, removed, modified } },
   stats: { settingChars, openingChars, openingPageChars, openingPageHtmlChars, openingPageElements, openingPageInteractive, openingPageScript, openingHtmlTags, openingOptions, openingRuleHits, lorebookConstantChars, alternateCount, lorebookEntries, lorebookChars, ellipsisPer1k, dashPer1k, openingQuestion, openingChoices },
   allowed: { verdicts, reasons, flags, handoffCauses, handoffReasons } }
 ```
+
+For a ready update, `books` lists whole Lorebooks attached to or detached from the card. Detaching a book does not imply its entries were deleted. Only entries from retained books count towards `lorebook`. The AI evidence endpoint `GET /v1/review-ai/submissions/:id/diff` returns the same two fields. The stored summary contains only counts for these changes (`summary.books.attached`, `summary.books.detached`, and `summary.worldbook` for entries). Older summaries may omit `books`.
 
 `phase` is `shadow` (pending), `backfill` (decided, submitted within the last 7 days) or `closed` (decided earlier). Closed submissions can still be read, for example to open an author's other cards, but suggestions and tags can only be written for `shadow` and `backfill` (410 `review_ai_window_closed` otherwise). A superseded or withdrawn submission gives 410 `review_ai_window_closed` for reads too. Content the host can no longer read gives 404 `content_unavailable`.
 

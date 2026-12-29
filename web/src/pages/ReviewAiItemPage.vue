@@ -20,7 +20,7 @@ import { ApiError } from '@/lib/api';
 import { ARBITRATION_VALUES, PERSUASION_VALUES, arbitrate, fetchDisagreement, fetchDisagreements, noteTypesOf, sendPersuasion, type AiNoteType, type Arbitration, type DisagreementDetail, type Persuasion } from '@/lib/review-ai-api';
 import { referencePool } from '@/lib/review-ai';
 import { reasonKey } from '@/lib/review-reasons';
-import { permissionsText, reviewDiffFieldLabel } from '@/lib/review-diff-labels';
+import { permissionsText, reviewBookChangeLabel, reviewDiffFieldLabel } from '@/lib/review-diff-labels';
 import { useReviewer } from '@/lib/review';
 import { useModerationMode, useReopenGuidance } from '@/lib/moderation-v2';
 import { useSession } from '@/lib/session';
@@ -236,6 +236,7 @@ const history = computed(() => [...(data.value?.arbitrations ?? [])].reverse());
             <div v-if="update" class="ai-field" data-update>
               <p class="ai-label">{{ update.state === 'ready' ? t('reviewAi.arb.update.ready', { n: update.fields.length, a: update.lorebook.added, r: update.lorebook.removed, m: update.lorebook.modified }) : t('reviewAi.arb.update.unavailable') }}</p>
               <template v-if="update.state === 'ready'">
+                <p v-for="(book, i) in update.books" :key="i" class="ai-text">{{ reviewBookChangeLabel(book, t) }}</p>
                 <details v-for="f in update.fields" :key="f.key" class="ai-fold" :data-update-field="f.key">
                   <summary>{{ fieldLabel(f.key) }}</summary>
                   <div class="ai-diff">
