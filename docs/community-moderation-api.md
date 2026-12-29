@@ -278,7 +278,7 @@ The sealed version the author submitted, without claiming it. Long text is cut a
   originality: { available: false } | { available: true, similarity, earlierMax, sources },  // setting overlap with other authors' cards, numbers only
   update: null | { state: "no_base"|"unreadable"|"missing" } | { state: "ready", baseKind, summary, fields: { key, before, after }[], lorebook: { added, removed, modified } },
   stats: { settingChars, openingChars, openingPageChars, openingPageHtmlChars, openingPageElements, openingPageInteractive, openingPageScript, openingHtmlTags, openingOptions, openingRuleHits, lorebookConstantChars, alternateCount, lorebookEntries, lorebookChars, ellipsisPer1k, dashPer1k, openingQuestion, openingChoices },
-  allowed: { verdicts, reasons, flags, handoffCauses } }
+  allowed: { verdicts, reasons, flags, handoffCauses, handoffReasons } }
 ```
 
 `phase` is `shadow` (pending), `backfill` (decided, submitted within the last 7 days) or `closed` (decided earlier). Closed submissions can still be read, for example to open an author's other cards, but suggestions and tags can only be written for `shadow` and `backfill` (410 `review_ai_window_closed` otherwise). A superseded or withdrawn submission gives 410 `review_ai_window_closed` for reads too. Content the host can no longer read gives 404 `content_unavailable`.
@@ -296,6 +296,8 @@ The same evidence a human reviewer has on the review page, for the AI key only (
 ### `PUT /v1/review-ai/submissions/:id/suggestion` and `PUT /v1/review-ai/submissions/:id/tags`
 
 Body: `{ criteriaVersion: "v<n>", model, verdict: "pass"|"reject"|"handoff", reasons?: string[], flags?: string[], confidence?: 0..1, note?: string (≤400), handoffCause?, inputTokens?, outputTokens?, costUsd?, latencyMs? }`. Codes must come from `allowed`; `reject` needs at least one reason or flag; `pass` takes no reasons; `handoff` defaults its cause to `unsure`. One record per account, criteria version and submission: sending again overwrites it. The `tags` route takes `{ criteriaVersion, model, flags }` and keeps any verdict already written. A `suggestion` write that omits `flags` (or sends `null`) keeps the flags already stored on that record; send `flags: []` to clear them. Response: `{ id, verdict, phase, criteriaVersion }`.
+
+For `handoff` with cause `unsure`, send exactly one reason from `allowed.handoffReasons`. Use `["introduction_content"]` for human review of the introduction or translations. The server stores the fixed note “卡片介紹或譯文的內容需要人工確認。” for this reason. It does not assign a rating or reject the card.
 
 If overload stops a `suggestion` before the database executes the write, the response is HTTP 503 with `{"error":"review_suggestion_unavailable"}` and `Retry-After: 2`. Wait at least two seconds before resending the same suggestion. If a different error leaves the write result unclear, ask a reviewer with access to verify the stored suggestion before resending.
 

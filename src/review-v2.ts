@@ -1,4 +1,3 @@
-import { introductionKeys } from "../shared/review-introduction";
 import { effectiveCharacters, reviewLength } from './review-length';
 import { FLIP_HIDDEN, reviewCounts } from './review';
 import type { UpstreamRole } from './upstream';
@@ -40,7 +39,8 @@ async function sha256Hex(value: string): Promise<string> {
 // 封存時背景、橫式背景、分享圖會複製成新的版本路徑（Harbor SealHosted 的 frozenImages）、世界書會換新編號：
 // 這些欄位每次封存都不同，不能進指紋，改用作者草稿上的網址（同一張圖不重傳就不變，換了圖就變）。
 // 頭像不在複製之列，留在封存版的設定裡比：只換頭像也算改了（草稿的 avatarUrl 會被背景蓋過，不能拿來比）。
-const NON_FINGERPRINT_FIELDS = new Set(['roleBackground', 'roleBackgroundLandscape', 'roleShareImage', ...introductionKeys, 'readmeMedia']);
+// 介紹與譯文由 introductionFields 只投影非空文字，保留原文，排除衍生的媒體摘要。
+const NON_FINGERPRINT_FIELDS = new Set(['roleBackground', 'roleBackgroundLandscape', 'roleShareImage', 'readmeMedia']);
 
 /**
  * 內容指紋：判斷「不受理後原樣重送」。白名單＝封存版的設定、開場與序章、世界卡成員、世界書（含停用條目）、

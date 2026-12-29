@@ -375,8 +375,11 @@ it("projects public introductions after hashing, from draft and sealed versions"
   const draft = await read(intro);
   expect(draft.hashes).toEqual(old.hashes);
   const fingerprint = (settings: typeof old) => contentFingerprint(settings, role({ roleId: "test", authorNumId: 1 }), { ratingAnswers: "{}", fandomKey: "" });
-  expect(await fingerprint(old)).toMatch(/^fp1:/);
-  expect(await fingerprint(draft)).toEqual(await fingerprint(old));
+  expect(await fingerprint(old)).toBe("fp1:10a29b30729237996e9d2605e713d937a717c64a1b4fd056c7428a21ea09a0c2");
+  expect(await fingerprint(empty)).toBe(await fingerprint(old));
+  expect(await fingerprint(draft)).not.toBe(await fingerprint(old));
+  const document = { ...(draft.document as object), readmeMedia: {} };
+  expect(await fingerprint({ ...draft, document })).toBe(await fingerprint(draft));
   expect(reviewRecord(draft)).toEqual(reviewRecord(old));
   provider({ "/open/v1/hosting/revisions/rev/review": { responses: {
     "/role/detail?roleId=rev": { ...own, ...intro, roleDetailDescEn: "private" },

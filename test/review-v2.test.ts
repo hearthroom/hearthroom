@@ -16,7 +16,7 @@ beforeEach(resetDb);
 afterEach(() => vi.restoreAllMocks());
 
 const LONG = '設定'.repeat(1600);
-interface Content { setting: string; welcome: string; entries?: string[] }
+interface Content { setting: string; welcome: string; entries?: string[]; introduction?: Record<string, string> }
 
 async function setup(opts: { account?: number; roleId?: string } = {}) {
   const account = opts.account ?? 10001, roleId = opts.roleId ?? 'draft';
@@ -28,7 +28,7 @@ async function setup(opts: { account?: number; roleId?: string } = {}) {
   vi.spyOn(hostGateway, 'read').mockImplementation(async (_env, _token, id) => ({ ...draft, roleId: id }));
   // 每次封存，世界書都換新編號（Harbor CloneHostedBook）：指紋不能因此變
   vi.spyOn(upstream, 'readForReview').mockImplementation(async () => ({
-    document: { roleName: 'Fixture', roleTag: ['Roleplay'], roleDetailDesc: content.setting, roleBackground: `https://cdn.test/versions/${crypto.randomUUID()}` },
+    document: { ...content.introduction, roleName: 'Fixture', roleTag: ['Roleplay'], roleDetailDesc: content.setting, roleBackground: `https://cdn.test/versions/${crypto.randomUUID()}` },
     greetings: { welcome: content.welcome, alternates: [], prologue: [] },
     worldbooks: [{ worldbookId: crypto.randomUUID(), name: 'book', description: '', format: '', entries: (content.entries ?? []).map((e, i) => ({ entryId: String(i), name: 'e', content: e, keywords: [], secondaryKeywords: [], category: '', isEnabled: true, isConstant: false, triggerRegion: '' })) }],
     authorAsset: { rules: [], mountTrigger: '', mountLayer: '', pageMode: 'classic', status: 'ok', version: seal },
@@ -256,8 +256,9 @@ describe('不受理', () => {
     expect(before.st?.status).toBe('pending');
   });
 
-  it('作者撤回後原樣重送：自動回到不受理、沿用同一個案件；改了再送就回待審並標記', async () => {
+  it.each(['welcome', 'roleReadme', 'roleReadmeJa', 'roleNameEn', 'roleDescKo', 'roleWelcomeEn'])('作者撤回後原樣重送：沿用原不受理案件，只改 %s 再送就回待審並標記', async (field) => {
     const f = await setup();
+    if (field !== 'welcome') f.content.introduction = { [field]: 'Before' };
     await f.submit();
     const first = await f.pending();
     const a = await reviewer(20001);
@@ -275,7 +276,8 @@ describe('不受理', () => {
     expect((await events(first.id)).map((e) => [e.action, e.source])).toContainEqual(['superseded', 'dropped']);
 
     await f.edit();
-    f.content.welcome = '列車進站，車門打開。站務員看著你：「要上車嗎？還是留在月台？」';
+    if (field === 'welcome') f.content.welcome = '列車進站，車門打開。站務員看著你：「要上車嗎？還是留在月台？」';
+    else f.content.introduction = { [field]: 'After' };
     await f.submit();
     const third = await f.pending();
     const queue = await listQueue(env.DB, a, Date.now(), 'zh');

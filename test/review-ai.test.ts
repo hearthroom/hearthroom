@@ -378,7 +378,7 @@ describe('寫建議', () => {
     expect(handoff.status).toBe(200);
   });
 
-  it('只接受明確的品質原因交給人工，並用固定說明保護交人工欄位', async () => {
+  it('只接受明確的原因交給人工，並用固定說明保護交人工欄位', async () => {
     const { id } = await submitCard();
     const detail = await json(await get(`/v1/review-ai/submissions/${id}`, 'key'));
     const badReasons = [[], ['unrelated'], ['opening.no_reply_hook'], ['quality_evidence', 'update_diff_unavailable']];
@@ -392,20 +392,22 @@ describe('寫建議', () => {
     }
     expect((await suggest(id, { verdict: 'handoff' })).status).toBe(400);
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM review_ai_suggestions WHERE submission_id=?').bind(id).first('n')).toBe(0);
-    expect(detail.allowed.handoffReasons).toEqual(['quality_evidence', 'suspected_template', 'update_diff_unavailable']);
+    expect(detail.allowed.handoffReasons).toEqual(['quality_evidence', 'suspected_template', 'update_diff_unavailable', 'introduction_content']);
     for (const reason of detail.allowed.handoffReasons) {
       const res = await suggest(id, { verdict: 'handoff', handoffCause: 'unsure', reasons: [reason], note: 'Unrelated assessment' });
       expect(res.status).toBe(200);
       const row = await env.DB.prepare('SELECT verdict, reasons, note FROM review_ai_suggestions WHERE submission_id=?').bind(id).first();
       expect(row).toMatchObject({ verdict: 'handoff', reasons: JSON.stringify([reason]), note: expect.any(String) });
       expect(row?.note).not.toBe('Unrelated assessment');
+      if (reason === 'introduction_content') expect(row?.note).toBe('卡片介紹或譯文的內容需要人工確認。');
     }
     expect(await status(id)).toBe('pending');
     expect((await suggest(id, { verdict: 'reject', reasons: ['quality_evidence'] })).status).toBe(400);
+    expect((await suggest(id, { verdict: 'reject', reasons: ['introduction_content'] })).status).toBe(400);
     expect((await suggest(id, { verdict: 'handoff', handoffCause: 'timeout' })).status).toBe(200);
     const metrics = await opsMetrics(env.DB);
     expect(metrics).toContain('hearthroom_review_ai_unsure_total{operation="suggest",outcome="invalid_reason"} 5');
-    expect(metrics).toContain('hearthroom_review_ai_unsure_total{operation="suggest",outcome="saved"} 3');
+    expect(metrics).toContain('hearthroom_review_ai_unsure_total{operation="suggest",outcome="saved"} 4');
   });
 });
 
