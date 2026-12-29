@@ -1,3 +1,4 @@
+import { introductionFields } from "../shared/review-introduction";
 import { reviewLength } from './review-length';
 import { cardQualityLength } from '../shared/card-quality-length';
 import type { CardQualityLength } from '../shared/card-quality';
@@ -323,6 +324,7 @@ async function projectForReview(call: TransferCall, roleId: string, includeQuali
   const promoImages = projectPromoImages(rawAsset.game?.promoImages);
   return {
     ...settings,
+    document: { ...document, ...introductionFields(r) },
     ...(promoImages.length ? { promoImages } : {}),
     reviewLength: reviewLength(settings),
     ...(includeQuality ? { qualityLength: cardQualityLength({ document, greetings, worldbooks: rawBooks, authorAsset: rawAsset }) } : {}),

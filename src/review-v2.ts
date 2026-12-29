@@ -1,3 +1,4 @@
+import { introductionKeys } from "../shared/review-introduction";
 import { effectiveCharacters, reviewLength } from './review-length';
 import { FLIP_HIDDEN, reviewCounts } from './review';
 import type { UpstreamRole } from './upstream';
@@ -39,7 +40,7 @@ async function sha256Hex(value: string): Promise<string> {
 // 封存時背景、橫式背景、分享圖會複製成新的版本路徑（Harbor SealHosted 的 frozenImages）、世界書會換新編號：
 // 這些欄位每次封存都不同，不能進指紋，改用作者草稿上的網址（同一張圖不重傳就不變，換了圖就變）。
 // 頭像不在複製之列，留在封存版的設定裡比：只換頭像也算改了（草稿的 avatarUrl 會被背景蓋過，不能拿來比）。
-const SEALED_MEDIA_FIELDS = ['roleBackground', 'roleBackgroundLandscape', 'roleShareImage'];
+const NON_FINGERPRINT_FIELDS = new Set(['roleBackground', 'roleBackgroundLandscape', 'roleShareImage', ...introductionKeys, 'readmeMedia']);
 
 /**
  * 內容指紋：判斷「不受理後原樣重送」。白名單＝封存版的設定、開場與序章、世界卡成員、世界書（含停用條目）、
@@ -54,7 +55,7 @@ export async function contentFingerprint(
   const document = record(settings.document);
   if (!('roleDetailDesc' in document)) return null;
   const doc: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(document)) if (!SEALED_MEDIA_FIELDS.includes(k)) doc[k] = v;
+  for (const [k, v] of Object.entries(document)) if (!NON_FINGERPRINT_FIELDS.has(k)) doc[k] = v;
   const books = (Array.isArray(settings.worldbooks) ? settings.worldbooks : settings.worldbook ? [settings.worldbook] : []).map((b) => {
     const { worldbookId: _id, ...rest } = record(b);
     return rest;

@@ -108,6 +108,9 @@ beforeEach(async () => {
   reviewUpstream((revision) => ({
     document: {
       roleName: "Example",
+      roleReadme: "![sun](https://img.test/sun) [map](https://map.test)",
+      roleReadmeKo: "시작",
+      roleDetailDescKo: "omit-private",
       roleDetailDesc: "private " + revision,
       roleTag: '["story"]',
       roleAvatar: "omit-image",
@@ -129,6 +132,9 @@ it("allows read-only access across assignment and closure, only for the reported
   expect(response.headers.get("cache-control")).toBe("private, no-store");
   const data = await response.text();
   expect(data).toContain("private sealed-old");
+  expect(JSON.parse(data).detail.document).toMatchObject({
+    roleReadmeKo: "시작", readmeMedia: { roleReadme: { imageCount: 1, externalLinks: ["https://map.test"] } },
+  });
   expect(data).toContain("private entry");
   expect(data).toContain("personaChars");
   expect(data).not.toMatch(/omit-|member-|sealed-current|hashes/);

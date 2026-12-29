@@ -982,7 +982,7 @@ export interface ReviewDetail {
     game?: { status: "pending" | "confirmed" | "denied"; tags: number[]; reason?: string };
     /** 已定案：私有設定已刪，只剩公開資料 */
     closed?: boolean;
-    document: {
+    document: import("../../../shared/review-introduction").Introduction & {
       roleName: string; userName: string; roleDesc: string; roleAvatar: string; roleBackground: string;
       roleDetailDesc: string; roleTag: string; roleType: string; roleSex: string; roleSpeech: string;
       language: string; customInstructions?: string; jailbreak?: string; talkExample: string; roleOutputContract: string;

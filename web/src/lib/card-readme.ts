@@ -14,6 +14,7 @@
  *   - 這些結構都是手拼的 HTML，README 是任何人都能寫的輸入，所以每一段字都要跳脫。
  */
 import MarkdownIt from "markdown-it";
+import { cardMarkdownOptions, cardImageSource } from "../../../shared/review-introduction";
 import type Token from "markdown-it/lib/token.mjs";
 import { codeLanguageName, escapeHtml, highlightCode } from "./code-highlight";
 
@@ -42,7 +43,7 @@ export interface ReadmeOptions {
 }
 type Env = { base?: ReadmeBase; options: ReadmeOptions };
 
-const card = new MarkdownIt({ html: false, linkify: true, breaks: true });
+const card = new MarkdownIt(cardMarkdownOptions);
 const docs = new MarkdownIt({ html: false, linkify: true, breaks: false });
 
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
@@ -85,7 +86,7 @@ function setup(md: MarkdownIt) {
     const src = fromRepo(token.attrGet("src") ?? "", env.base, "raw");
     token.attrSet("src", src);
     const media = env.base?.media;
-    if (!/^https:\/\//i.test(src) && !(media && src.startsWith(media))) return "";
+    if (!cardImageSource(src) && !(media && src.startsWith(media))) return "";
     token.attrSet("loading", "lazy");
     token.attrSet("decoding", "async");
     // Markdown 沒有寬高：載好之前由 ReadmeView 佔位，不然高 0 的圖全擠在首屏、延遲載入形同虛設

@@ -1,3 +1,4 @@
+import { introductionKeys } from "../shared/review-introduction";
 /**
  * 更新送審的差異：審核人看這一版跟基準版（上次過審的版本；重送時是上次被駁回的版本）差在哪。
  *
@@ -44,6 +45,7 @@ const LIST_JOIN = '\n\n---\n\n';
 const TEXT_FIELDS: readonly [string, (doc: Obj, greetings: Obj) => string][] = [
   ['name', (d) => str(d.roleName)],
   ['summary', (d) => str(d.roleDesc)],
+  ...introductionKeys.map((key): [string, (doc: Obj) => string] => [key, d => str(d[key])]),
   ['setting', (d) => str(d.roleDetailDesc)],
   ['userName', (d) => str(d.userName)],
   ['instructions', (d) => str(d.customInstructions)],

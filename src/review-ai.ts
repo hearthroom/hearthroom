@@ -1,3 +1,4 @@
+import { readmeMedia, suffixes, translations } from "../shared/review-introduction";
 import { MAX_OPENING_MARKUP, openingMarkup, openingPreviewDocument, openingRules, type OpeningRule } from "./review-opening";
 import { applyBatchMarks, authorProfiles, deviceSignals } from "./review-profile";
 import { weeklyLimitAt, weeklyUsageForMember } from "./quota";
@@ -90,8 +91,33 @@ export function aiOpeningText(settings: Record<string, unknown>, surface: string
     nextOffset: boundary < view.text.length ? boundary : null } as const;
 }
 
+function introductionInput(doc: Record<string, unknown>, offset: number) {
+  const readme = (source: string) => {
+    if (!source.trim()) return {};
+    const chars = Array.from(source);
+    const end = offset + LIMITS.setting;
+    const { images, externalLinks } = readmeMedia(source);
+    return { readme: {
+      text: chars.slice(offset, end).join(""), offset, clipped: end < chars.length,
+      nextOffset: end < chars.length ? end : null, imageCount: images.length, externalLinks,
+    } };
+  };
+  const localized: Record<string, unknown> = {};
+  for (const suffix of suffixes) {
+    const name = text(doc[`roleName${suffix}`]);
+    const summary = text(doc[`roleDesc${suffix}`]);
+    const welcome = text(doc[`roleWelcome${suffix}`]);
+    const fields = {
+      ...(name && { name }), ...(summary && { summary }), ...(welcome && { welcome }),
+      ...readme(text(doc[`roleReadme${suffix}`])),
+    };
+    if (Object.keys(fields).length) localized[translations[suffix]] = fields;
+  }
+  return { ...readme(text(doc.roleReadme)), ...(Object.keys(localized).length && { translations: localized }) };
+}
+
 /** 送給 AI 的卡片內容：長文截斷；統計數字用全文算。只有審卡員讀卡才套用顯示規則。 */
-export function aiCardInput(settings: Record<string, unknown>, meta: { tags: string[]; fandom: string }, opts: { applyRules?: boolean; includeObservations?: boolean } = {}) {
+export function aiCardInput(settings: Record<string, unknown>, meta: { tags: string[]; fandom: string }, opts: { applyRules?: boolean; includeObservations?: boolean; readmeOffset?: number } = {}) {
   const { doc, greetings, asset, pageHtml, mode, rules, activeRules, welcome, alternates, names } = openingContext(settings);
   const page = openingMarkup(pageHtml);
   const books = Array.isArray(settings.worldbooks) ? settings.worldbooks : settings.worldbook ? [settings.worldbook] : [];
@@ -127,6 +153,7 @@ export function aiCardInput(settings: Record<string, unknown>, meta: { tags: str
     card: {
       name: text(doc.roleName),
       summary: clip(text(doc.roleDesc), LIMITS.text),
+      ...introductionInput(doc, opts.readmeOffset ?? 0),
       ...(promoImages.length ? { promoImages } : {}),
       tags: meta.tags,
       originalWork: meta.fandom ? meta.fandom : null,

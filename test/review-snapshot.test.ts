@@ -355,3 +355,68 @@ it.each([
   expect(moderationSettings(selected).document.roleSpeech).toBe(expected);
   expect(selected.hashes).toEqual(ordinary.hashes);
 });
+
+import { contentFingerprint } from "../src/review-v2";
+import { diffSettings } from "../src/review-diff";
+import { aiCardInput } from "../src/review-ai";
+import { moderationSettings } from "../shared/moderation-settings";
+import { encodeSnapshot, reviewRecord } from "../src/review-snapshot";
+
+it("projects public introductions after hashing, from draft and sealed versions", async () => {
+  const bindings = { bindings: [] };
+  const read = async (extra: object) => {
+    provider({ "/open/v1/role/detail": { ...own, ...extra }, "/open/v1/worldbook/bindings": bindings });
+    return readForReview(env, "fixture", "draft", "arkolink");
+  };
+  const old = await read({});
+  const empty = await read({ roleReadme: " ", roleDescJa: "", roleDetailDescEn: "private" });
+  expect(JSON.stringify(empty)).toBe(JSON.stringify(old));
+  const intro = { roleReadme: "## Start", roleNameEn: "Name", roleDescJa: "要約", roleWelcomeKo: "시작", roleReadmeEn: "Start" };
+  const draft = await read(intro);
+  expect(draft.hashes).toEqual(old.hashes);
+  const fingerprint = (settings: typeof old) => contentFingerprint(settings, role({ roleId: "test", authorNumId: 1 }), { ratingAnswers: "{}", fandomKey: "" });
+  expect(await fingerprint(old)).toMatch(/^fp1:/);
+  expect(await fingerprint(draft)).toEqual(await fingerprint(old));
+  expect(reviewRecord(draft)).toEqual(reviewRecord(old));
+  provider({ "/open/v1/hosting/revisions/rev/review": { responses: {
+    "/role/detail?roleId=rev": { ...own, ...intro, roleDetailDescEn: "private" },
+    "/worldbook/bindings?roleId=rev": bindings,
+  } } });
+  const sealed = await readSealedForReview({ ...env, HOSTING_SERVICE_KEY: "fixture" }, "rev", "arkolink");
+  expect(sealed.document).toMatchObject(intro);
+  expect(sealed.document).not.toHaveProperty("roleDetailDescEn");
+  expect(sealed.document).toEqual(draft.document);
+  expect(sealed.hashes).toEqual(old.hashes);
+  expect(moderationSettings(sealed).document).toMatchObject(intro);
+  const diff = diffSettings(old, sealed);
+  expect(diff.summary.unchanged).toBe(false);
+  expect(diff.fields).toHaveLength(5);
+  expect(diffSettings(await read({ roleReadme: "old" }), await read({ roleReadme: "new" })).fields)
+    .toEqual([{ key: "roleReadme", before: "old", after: "new" }]);
+  expect(diffSettings(sealed, old).fields.some(f => f.before === "Start" && !f.after)).toBe(true);
+});
+
+it("reads all introduction media and continues Markdown at Unicode characters", () => {
+  const tail = "🌻 [visit](https://example.org) ![real][sun] ![](http://unused.test/x)\n\n[sun]: https://img.test/s\n\n`![](https://unused.test)`";
+  const source = "🌙".repeat(12000) + tail;
+  const settings = { document: { roleReadme: source, roleReadmeJa: "日本語", roleNameEn: "Title", roleWelcomeKo: "Hello" } };
+  const meta = { tags: [], fandom: "" };
+  const first = aiCardInput(settings, meta).card;
+  expect(first).toMatchObject({ readme: { clipped: true, nextOffset: 12000, imageCount: 1, externalLinks: ["https://example.org"] },
+    translations: { ja: { readme: { text: "日本語" } }, en: { name: "Title" }, ko: { welcome: "Hello" } } });
+  expect(aiCardInput(settings, meta, { readmeOffset: 12000 }).card).toMatchObject({ readme: { text: tail, clipped: false, nextOffset: null } });
+  expect(aiCardInput({}, meta).card).not.toHaveProperty("readme");
+  expect(aiCardInput({}, meta).card).not.toHaveProperty("translations");
+});
+
+it("measures four maximum length introductions with the existing snapshot limit", async () => {
+  let seed = 57;
+  const random = (n: number) => Array.from({ length: n }, () => String.fromCodePoint(0x20000 + ((seed = Math.imul(seed, 1664525) + 1013904223 | 0) >>> 16))).join("");
+  const fields = { roleReadme: random(20000), roleReadmeEn: random(40000), roleReadmeJa: random(20000), roleReadmeKo: random(20000) };
+  provider({ "/open/v1/role/detail": { ...own, ...fields }, "/open/v1/worldbook/bindings": { bindings: [] } });
+  const settings = await readForReview(env, "fixture", "draft", "arkolink");
+  expect(Object.keys(settings.document as object)).toEqual(expect.arrayContaining(Object.keys(fields)));
+  const bytes = (await encodeSnapshot(settings)).length;
+  expect((await encodeSnapshot(reviewRecord(settings))).length).toBeLessThan(bytes);
+  expect(bytes).toBeLessThan(SNAPSHOT_MAX_BYTES);
+});

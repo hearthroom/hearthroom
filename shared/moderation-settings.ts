@@ -1,5 +1,6 @@
+import { introductionFields } from "./review-introduction";
 // Narrow the sealed review projection to text displayed in a suspension case.
-// Never forward revision metadata, private resource identifiers or image URLs.
+// Never forward revision metadata, private resource identifiers or private asset URLs.
 const text = (v: unknown) => typeof v === "string" ? v : "";
 const record = (v: unknown): Record<string, unknown> =>
   v && typeof v === "object" && !Array.isArray(v) ? v as Record<string, unknown> : {};
@@ -32,6 +33,7 @@ export function moderationSettings(settings: Record<string, unknown>) {
     pathRules: Object.fromEntries(Object.entries(record(rules.paths)).map(([k,v]) => [k, text(v)])),
     responseDefaults: Object.fromEntries(keys.filter(k => text(defaults[k])).map(k => [k, text(defaults[k])])),
     document: {
+      ...introductionFields(doc),
       roleName: text(doc.roleName), userName: text(doc.userName), roleDesc: text(doc.roleDesc),
       roleDetailDesc: text(doc.roleDetailDesc), roleSpeech: text(doc.roleSpeech), language: text(doc.language),
       roleType: text(doc.roleType), roleSex: text(doc.roleSex), customInstructions: text(doc.customInstructions),

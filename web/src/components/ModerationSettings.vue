@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReviewIntroduction from "./ReviewIntroduction.vue";
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
 import type { ModerationSettings } from '../../../shared/moderation-settings';
@@ -47,6 +48,7 @@ const count = computed(() => props.settings.worldbooks.reduce((n, book) => n + b
 
 <template>
   <p class="notice" role="status">{{ t('moderation.settingsHint') }}</p>
+  <ReviewIntroduction :doc="settings.document" />
   <details v-for="[label, value] in fields" :key="label" open>
     <summary>{{ t(label) }}</summary>
     <p v-if="label==='editor.openingPage' && settings.openingPageTruncated" class="notice">{{ t('review.openingPage.tooLargeNoPlay') }}</p>

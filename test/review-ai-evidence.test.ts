@@ -193,7 +193,13 @@ describe('上架版內容', () => {
     await decide(live.id, 'approve');
     await env.DB.prepare("UPDATE cards SET status='approved', approved_version_id=(SELECT version_id FROM hosting_versions WHERE submission_id=?) WHERE id=?").bind(live.id, live.cardId).run();
     const pending = await submitCard('pend', prose('待審', 160));
+    Object.assign(live.settings.document, { roleReadme: '🌙'.repeat(12000) + 'end [map](https://map.test)' });
     sealedByRevision([{ roleId: 'live', settings: live.settings }]);
+    for (const path of [`/v1/review-ai/cards/${live.cardId}`, `/v1/review-ai/submissions/${live.id}`]) {
+      expect((await get(path + '?readmeOffset=-1')).status).toBe(400);
+      const page = await json(await get(path + '?readmeOffset=12000'));
+      expect(page.card.readme).toMatchObject({ text: 'end [map](https://map.test)', nextOffset: null, externalLinks: ['https://map.test'] });
+    }
     const res = await get(`/v1/review-ai/cards/${live.cardId}`);
     expect(res.status).toBe(200);
     const body = await json(res);

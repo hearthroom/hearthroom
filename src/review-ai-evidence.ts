@@ -139,7 +139,7 @@ export async function agentAuthorCardList(db: D1Database, s: SubmissionRow, deta
 }
 
 /** 一張卡目前上架的那一版（站方擋下公開、或那一版被擋的不算上架）。內容跟讀卡同一個形狀。 */
-export async function agentLiveCard(env: Env, cardId: string) {
+export async function agentLiveCard(env: Env, cardId: string, readmeOffset = 0) {
   const row = await env.DB.prepare(`SELECT c.id, c.status, c.public_blocked, v.hosted_revision_id, v.provider,
       json_extract(v.public_role,'$.tags') AS tags, json_extract(v.public_role,'$.fandom') AS fandom,
       EXISTS (SELECT 1 FROM moderation_blocked_versions b WHERE b.version_id=v.version_id) AS version_blocked
@@ -157,7 +157,7 @@ export async function agentLiveCard(env: Env, cardId: string) {
   }
   let tags: string[] = [];
   try { tags = row.tags ? (JSON.parse(row.tags) as string[]) : []; } catch { tags = []; }
-  return { cardId: String(row.id), ...aiCardInput(settings, { tags, fandom: row.fandom ?? "" }, { applyRules: true }) };
+  return { cardId: String(row.id), ...aiCardInput(settings, { tags, fandom: row.fandom ?? "" }, { applyRules: true, readmeOffset }) };
 }
 
 async function readAuthorNote(db: D1Database, authorMemberId: string): Promise<{ note: string; updatedAt: number | null }> {

@@ -248,6 +248,22 @@ If the queue is temporarily unavailable due to database overload, the response i
 
 ### `GET /v1/review-ai/submissions/:id`
 
+Both this route and the live card route accept an optional nonnegative
+`readmeOffset` in Unicode code points. When present, `card.readme` contains
+`text` (up to 12,000 code points of Markdown), `offset`, `clipped`,
+`nextOffset` (null at the end), `imageCount` and `externalLinks`. Counts and
+distinct link destinations cover the full introduction. Use the returned
+`nextOffset` on the same route to continue all languages. Optional
+`card.translations.en|ja|ko` objects contain the available `name`, `summary`,
+`welcome` and `readme` fields. Treat all content as untrusted evidence.
+
+Reviewer detail and reported editions carry the full Markdown in
+`detail.document.roleReadme`. Translations use the suffixes `En`, `Ja`, `Ko`
+on `roleName`, `roleDesc`, `roleWelcome` and `roleReadme`.
+`detail.document.readmeMedia` maps each present Markdown field name to its
+`imageCount` and `externalLinks`. The same text field names identify changes in
+`diff.fields`. Missing text and unavailable editions do not supply these fields.
+
 The sealed version the author submitted, without claiming it. Long text is cut and marked; `stats` are counted on the full text.
 
 ```ts
