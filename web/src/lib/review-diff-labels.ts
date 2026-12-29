@@ -1,3 +1,5 @@
+import { zoneLabel } from "./i18n";
+
 /**
  * 送審差異的欄位名稱（審核頁「更新內容」與 AI 分歧仲裁共用）。伺服器的欄位鍵見 src/review-diff.ts。
  */
@@ -39,8 +41,7 @@ export const reviewDiffFieldLabel = (key: string, t: (k: string) => string, te: 
   const translated = /^(role(?:Name|Desc|Welcome|Readme))(En|Ja|Ko)$/.exec(key);
   const label = FIELD_LABELS[translated?.[1] ?? key];
   if (!label || !te(label)) return key.replace(/^asset\./, "");
-  const language: Record<string, string> = { En: "English", Ja: "日本語", Ko: "한국어" };
-  return translated ? `${t(label)} · ${language[translated[2]]}` : t(label);
+  return translated ? `${t(label)} · ${zoneLabel(translated[2]!.toLowerCase())}` : t(label);
 };
 
 /** 裝置權限的值：伺服器給名稱清單，畫面寫「未開啟」或權限名稱。認不得的名稱照原樣列出，不藏起來。 */

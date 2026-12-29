@@ -413,7 +413,7 @@ export async function finalizeSealedSubmission(params:{
   : null;
  const fingerprint=await contentFingerprint(settings,draftRole,{ratingAnswers:answers,fandomKey:fandom.key,alternateCoverDigest:alternateCover?.digest});
  const features=submissionFeatures(settings,{hasFandom:!!fandom.key,lengthExempt:await reviewLengthExempt(db,provider,sourceRoleId)});
- const dropCase=await dropCaseForSubmission(db,{cardId:existing?String(existing.id):null,memberId,fingerprint});
+ const dropCase=await dropCaseForSubmission(env,settings,{cardId:existing?String(existing.id):null,memberId,fingerprint});
  // Validate size before any registry write. Snapshot creation joins the submission
  // transaction below, so reviewers never see an incomplete submitted revision.
  // 本站只留查重原文與統計；完整設定審核時向 Harbor 封存版讀，不在這裡抄一份（見 readSealedForReview）。

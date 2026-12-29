@@ -304,7 +304,7 @@ reviewAiRoutes.get("/v1/review-ai/cards/:cardId", (c) => counted(c, "card", asyn
   await requireAgent(c);
   const cardId = c.req.param("cardId");
   if (!/^\d{1,12}$/.test(cardId)) throw new HttpError(404, "card_not_found");
-  return c.json(await agentLiveCard(c.env, cardId, readmeOffset(c)), 200, NO_STORE);
+  return c.json(await agentLiveCard(c.env, cardId, readmeOffset(c), c.req.query("readmeVersion")), 200, NO_STORE);
 }));
 
 /** 審卡員自己的作者筆記（一位作者一份）。只在這組路由讀寫，作者看不到 */

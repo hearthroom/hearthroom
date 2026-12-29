@@ -1,7 +1,9 @@
 import { effectiveCharacters, reviewLength } from './review-length';
 import { FLIP_HIDDEN, reviewCounts } from './review';
-import type { UpstreamRole } from './upstream';
-import { HttpError } from './types';
+import { upstream, type UpstreamRole } from './upstream';
+import { introductionKeys } from '../shared/review-introduction';
+import type { ProviderId } from './providers';
+import { HttpError, type Env } from './types';
 import { isReviewReason, REVIEW_REASONS } from '../shared/review-reasons';
 
 /**
@@ -120,7 +122,7 @@ export function submissionRecordStatements(db: D1Database, input: {
        (SELECT p.status FROM review_submissions p WHERE p.card_id=?4 AND p.reopen_of IS NULL AND p.id<>?1 AND p.status IN ('approved','rejected') AND NOT ${FLIP_HIDDEN('p')} ORDER BY p.submitted_at DESC,p.rowid DESC LIMIT 1),
        EXISTS(SELECT 1 FROM cards c WHERE c.id=?4 AND c.approved_version_id IS NOT NULL),?5,?6,?7
       WHERE ${exists.replace('?', '?1')}`)
-      .bind(input.submissionId, REVIEW_SPEC_VERSION, input.memberId, input.cardId, input.closeCaseId ? 1 : 0, JSON.stringify(input.features), input.now),
+      .bind(input.submissionId, REVIEW_SPEC_VERSION, input.memberId, input.cardId, input.closeCaseId ? 1 : 0, JSON.stringify({ ...input.features, introductionCompared: true }), input.now),
     reviewEventStatement(db, { key: 'submit:' + input.submissionId, submissionId: input.submissionId, cardId: input.cardId, at: input.now, action: 'submit', to: 'pending', actorKind: 'author', actorMemberId: null, requireSubmission: true }),
   ];
   if (input.deviceHash) {
@@ -147,13 +149,36 @@ export function submissionRecordStatements(db: D1Database, input: {
   return out;
 }
 
+// The original submission determines which fields were compared. A later
+// drop or automatic resubmission can be on a different application version.
+async function sameIntroduction(env: Env, caseId: string, settings: Record<string, unknown>): Promise<boolean> {
+  const original = await env.DB.prepare(`SELECT json_extract(f.features,'$.introductionCompared') AS compared,
+      v.hosted_revision_id AS revision, v.provider
+    FROM review_drops d
+    LEFT JOIN review_submission_features f ON f.submission_id=d.submission_id
+    LEFT JOIN hosting_versions v ON v.submission_id=d.submission_id
+    WHERE d.case_id=? AND d.source<>'auto_same_content' LIMIT 1`)
+    .bind(caseId).first<{ compared: number | null; revision: string | null; provider: ProviderId | null }>();
+  if (original?.compared === 1) return true;
+  if (!original?.revision || !original.provider) return false;
+  try {
+    const prior = await upstream.readSealedForReview(env, original.revision, original.provider);
+    const before = record(prior.document), after = record(settings.document);
+    return 'roleDetailDesc' in before && introductionKeys.every(key => text(before[key]) === text(after[key]));
+  } catch {
+    // Do not remove a submission from the queue without a verified match.
+    return false;
+  }
+}
+
 /** 送審前要決定的事：原樣重送就沿用哪個不受理案件；改版重送就結束哪個案件。 */
-export async function dropCaseForSubmission(db: D1Database, input: { cardId: string | null; memberId: string; fingerprint: string | null }): Promise<{ autoDrop: { caseId: string } | null; closeCaseId: string | null }> {
+export async function dropCaseForSubmission(env: Env, settings: Record<string, unknown>, input: { cardId: string | null; memberId: string; fingerprint: string | null }): Promise<{ autoDrop: { caseId: string } | null; closeCaseId: string | null }> {
+  const db = env.DB;
   if (input.fingerprint) {
     // 同作者複製成另一張卡原樣送也算：看作者與卡號兩邊
     const same = await db.prepare(`SELECT id FROM review_drop_cases WHERE closed_at IS NULL AND fingerprint=? AND (card_id=? OR author_member_id=?) ORDER BY opened_at DESC LIMIT 1`)
       .bind(input.fingerprint, input.cardId === null ? -1 : Number(input.cardId), input.memberId).first<{ id: string }>();
-    if (same) return { autoDrop: { caseId: same.id }, closeCaseId: null };
+    if (same && await sameIntroduction(env, same.id, settings)) return { autoDrop: { caseId: same.id }, closeCaseId: null };
   }
   if (input.cardId === null) return { autoDrop: null, closeCaseId: null };
   const open = await db.prepare(`SELECT id FROM review_drop_cases WHERE closed_at IS NULL AND card_id=? ORDER BY opened_at DESC LIMIT 1`).bind(Number(input.cardId)).first<{ id: string }>();

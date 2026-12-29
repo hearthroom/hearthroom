@@ -441,3 +441,50 @@ describe('內容指紋', () => {
     expect(await fp({})).toBeNull();
   });
 });
+
+describe('介紹指紋切換期間重送', () => {
+  it.each([
+    ['舊案清空原文', { roleReadme: 'Before' }, true],
+    ['舊案清空日文', { roleReadmeJa: '以前' }, true],
+    ['舊案清空最後一份譯文', { roleNameKo: '이름' }, true],
+    ['舊案原本就空', {}, false],
+    ['舊封存版讀不到', null, true],
+  ] as const)('%s', async (_, oldFields, shouldQueue) => {
+    const f = await setup();
+    // The old submission projection omitted every introduction field, even when
+    // present on the sealed edition. Only the later drop uses current code.
+    await f.submit();
+    const first = await f.pending();
+    await env.DB.prepare("UPDATE review_submission_features SET features=json_remove(features,'$.introductionCompared') WHERE submission_id=?").bind(first.id).run();
+    const a = await reviewer(20001);
+    const { caseId } = await dropSubmission(env.DB, { submissionId: first.id, memberId: a, now: Date.now() });
+    await f.edit();
+    const read = vi.spyOn(upstream, 'readSealedForReview').mockImplementation(async () => {
+      if (!oldFields) throw new Error('Unavailable');
+      return { document: { roleDetailDesc: LONG, ...oldFields } } as never;
+    });
+    await f.submit();
+    const second = await f.pending();
+    const queue = await listQueue(env.DB, a, Date.now(), 'zh');
+    expect(queue.map(q => [q.id, q.afterDrop])).toEqual(shouldQueue ? [[second.id, true]] : []);
+    const drop = await env.DB.prepare('SELECT source FROM review_drops WHERE submission_id=?').bind(second.id).first('source');
+    expect(drop).toBe(shouldQueue ? null : 'auto_same_content');
+    const notice = await env.DB.prepare('SELECT 1 FROM review_deliveries WHERE id=?').bind('review:' + second.id).first();
+    expect(!!notice).toBe(shouldQueue);
+    expect(await env.DB.prepare('SELECT close_reason FROM review_drop_cases WHERE id=?').bind(caseId).first('close_reason'))
+      .toBe(shouldQueue ? 'resubmitted_changed' : null);
+    expect(read.mock.calls.map(call => call[1])).toEqual([first.source_role_id]);
+  });
+
+  it('新案原樣重送無須再讀舊封存版', async () => {
+    const f = await setup();
+    await f.submit();
+    const a = await reviewer(20001);
+    await dropSubmission(env.DB, { submissionId: (await f.pending()).id, memberId: a, now: Date.now() });
+    await f.edit();
+    const read = vi.spyOn(upstream, 'readSealedForReview').mockRejectedValue(new Error('Unavailable'));
+    await f.submit();
+    expect(await listQueue(env.DB, a, Date.now(), 'zh')).toEqual([]);
+    expect(read).not.toHaveBeenCalled();
+  });
+});

@@ -243,3 +243,30 @@ describe('觀測', () => {
     for (const op of ['originality', 'author', 'author_cards', 'card', 'author_note_read', 'author_note_write']) expect(text, op).toContain(`hearthroom_review_ai_operations_total{operation="${op}",outcome="${op === 'card' ? 'rejected' : 'success'}"}`);
   });
 });
+
+it('上架版續讀核對第一頁的版本，換版須從頭讀，舊客戶端仍可讀', async () => {
+  const live = await submitCard('first', prose('春天', 160));
+  await decide(live.id, 'approve');
+  const settings = (tail: string) => ({ ...live.settings, document: { ...live.settings.document, roleReadmeJa: '🌙'.repeat(12000) + tail } });
+  const read = sealedByRevision([{ roleId: 'first', settings: settings('one') }, { roleId: 'second', settings: settings('two') }]);
+  await env.DB.prepare("UPDATE cards SET status='approved',approved_version_id=(SELECT version_id FROM hosting_versions WHERE submission_id=?) WHERE id=?").bind(live.id, live.cardId).run();
+  const path = '/v1/review-ai/cards/' + live.cardId;
+  const first = await json(await get(path));
+  expect(first.readmeVersion).toMatch(/^[a-f0-9]{64}$/);
+  const offset = path + '?readmeOffset=' + first.card.translations.ja.readme.nextOffset;
+  const continuation = offset + '&readmeVersion=' + first.readmeVersion;
+  expect((await json(await get(continuation))).card.translations.ja.readme.text).toBe('one');
+  await env.DB.prepare(`INSERT INTO hosting_versions(version_id,work_id,member_id,operation_id,source_role_id,provider,hosted_revision_id,card_id,submission_id,public_role,state,created_at)
+    SELECT 'second',work_id,member_id,'new-op',source_role_id,provider,'sealed-second',card_id,'second',public_role,'approved',created_at+1 FROM hosting_versions WHERE submission_id=?`).bind(live.id).run();
+  await env.DB.prepare("UPDATE cards SET approved_version_id='second' WHERE id=?").bind(live.cardId).run();
+  read.mockClear();
+  const changed = await get(continuation);
+  expect(changed.status).toBe(409);
+  expect(await json(changed)).toMatchObject({ error: 'review_card_version_changed', restartFrom: 0 });
+  expect(read).not.toHaveBeenCalled();
+  expect(await opsMetrics(env.DB)).toContain('hearthroom_review_ai_operations_total{operation="card",outcome="rejected"} 1');
+  expect((await json(await get(offset))).card.translations.ja.readme.text).toBe('two');
+  const current = await json(await get(path));
+  expect(current.readmeVersion).not.toBe(first.readmeVersion);
+  expect((await json(await get(offset + '&readmeVersion=' + current.readmeVersion))).card.translations.ja.readme.text).toBe('two');
+});
