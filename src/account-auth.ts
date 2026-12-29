@@ -902,7 +902,7 @@ export async function accountAuthMaintenance(env:Env){
 }
 accountAuthRoutes.get('/internal/auth/metrics',async c=>{
   if(!c.env.AUTH_METRICS_SECRET||c.req.header('Authorization')!==`Bearer ${c.env.AUTH_METRICS_SECRET}`)throw new HttpError(401,'unauthorized');
-  await flushMetrics(c.env.DB, { force: true });
+  await flushMetrics(c.env.DB, { force: true, scrape: true });
   const rows=await c.env.DB.prepare('SELECT * FROM account_auth_metrics').all<{operation:string;provider:string;outcome:string;value:number}>();
   const metrics=['# TYPE hearthroom_auth_operations_total counter'];
   const refreshes=['# TYPE hearthroom_oauth_refresh_upstream_total counter'];

@@ -3,6 +3,7 @@ import { deliverCardReportAlerts } from "./card-report-alerts";
 import { evaluateRoomAnomalyAlerts, RoomTelemetryEntrypoint } from "./room-alerts";
 import { deliverNewRoomReportAlerts, deliverRoomReportDeadlineAlerts } from "./room-report-alerts";
 export { RoomTelemetryEntrypoint };
+export { MetricsCollector } from "./metrics-collector";
 import { moderationCaseViewRoutes } from "./moderation-case-view";
 import { moderationProposalRoutes, proposalById, proposalForCard, reconcileModerationProposals } from "./moderation-proposals";
 import { reviewerNames } from "./reviewer-name";
@@ -65,7 +66,7 @@ import { syncCardQualityPlay } from './card-quality-play-sync';
 import { edgeRequest } from './client-ip';
 import { type PinSaveStep, invalidPinOrder, parsePinOrder, pinAction, profilePins, readPins, savePins } from "./author-card-pins";
 import { bumpOp, bumpApiProxy, failureRoute, refreshRewardBacklog } from './ops-metrics';
-import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
+import { bindMetricsDb, collectorFor, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { apiProxyRequestPath, proxyApi } from './api-proxy';
 import { roomAiReady } from './room-ai-open';
 import { createRoomEntryRoutes, newRoomCode } from './room-entry';
@@ -793,7 +794,7 @@ function retryAggregateRevision<T>(c: AggregateContext, read: (minimumRevision?:
     const raw = original.proofShadowDb ?? original.DB;
     const fresh = withD1Session(c.req.raw, { ...original, DB: raw }).env;
     const flushMs = parseMetricsFlushMs(original.METRICS_FLUSH_MS);
-    c.env = flushMs > 0 ? { ...fresh, DB: bindMetricsDb(fresh.DB, raw, c.executionCtx, flushMs) } : fresh;
+    c.env = flushMs > 0 ? { ...fresh, DB: bindMetricsDb(fresh.DB, raw, c.executionCtx, flushMs, { collector: collectorFor(original) }) } : fresh;
     for (const key of Object.keys(event) as (keyof Pending)[]) delete event[key];
     Object.assign(event, initialEvent);
     try {
@@ -4489,7 +4490,7 @@ async function serve(input: Request, env: Env, ctx: ExecutionContext): Promise<R
   const { request, peer, verified } = await edgeRequest(input, env);
   const metricsFlushMs = parseMetricsFlushMs(env.METRICS_FLUSH_MS);
   const scopedEnv = env.DB && metricsFlushMs > 0
-    ? { ...env, DB: bindMetricsDb(env.DB, env.DB, ctx, metricsFlushMs) }
+    ? { ...env, DB: bindMetricsDb(env.DB, env.DB, ctx, metricsFlushMs, { collector: collectorFor(env) }) }
     : env;
   const controls = { publicProjection: false, cardQualityUi: false, indexedCatalog: false };
   const maintenance = await maintenanceResponse(request, scopedEnv, ctx, controls, env.DB);
@@ -4516,7 +4517,7 @@ async function serve(input: Request, env: Env, ctx: ExecutionContext): Promise<R
     INDEXED_CATALOG_ACTIVE: controls.indexedCatalog,
   });
   const requestEnv = d1.env.DB && metricsFlushMs > 0
-    ? { ...d1.env, DB: bindMetricsDb(d1.env.DB, env.DB, ctx, metricsFlushMs) }
+    ? { ...d1.env, DB: bindMetricsDb(d1.env.DB, env.DB, ctx, metricsFlushMs, { collector: collectorFor(env) }) }
     : d1.env;
   const response = d1.finish(await app.fetch(request, requestEnv, ctx));
   if (response.ok && aggregateProofPeriod(env) && isPublicCatalogMutation(request)) {
@@ -4538,7 +4539,7 @@ export default {
   async scheduled(event: ScheduledController, env: Env, ctx: ExecutionContext) {
     const metricsFlushMs = parseMetricsFlushMs(env.METRICS_FLUSH_MS);
     const cronEnv = env.DB && metricsFlushMs > 0
-      ? { ...env, DB: bindMetricsDb(env.DB, env.DB, ctx, metricsFlushMs, { deferToExplicitFlush: true }) }
+      ? { ...env, DB: bindMetricsDb(env.DB, env.DB, ctx, metricsFlushMs, { deferToExplicitFlush: true, collector: collectorFor(env) }) }
       : env;
     const tasks: Promise<unknown>[] = [];
     const run = (p: Promise<unknown>) => { tasks.push(p); };
@@ -4546,14 +4547,14 @@ export default {
       if (!tasks.length) return;
       ctx.waitUntil(
         Promise.allSettled(tasks)
-          .then(() => (metricsFlushMs > 0 && env.DB ? flushMetricsWithRetry(env.DB) : undefined))
+          .then(() => (metricsFlushMs > 0 && env.DB ? flushMetricsWithRetry(cronEnv.DB) : undefined))
           .catch(() => {}),
       );
     };
     if (event.cron === WORK_RECONCILE_CRON) {
       // Keep this invocation alive through the last projection and the metrics flush.
       if (!await runWorkReconciliation(cronEnv)) return;
-      if (metricsFlushMs > 0 && env.DB) await flushMetricsWithRetry(env.DB);
+      if (metricsFlushMs > 0 && env.DB) await flushMetricsWithRetry(cronEnv.DB);
       return;
     }
     try { if ((await readMaintenance(cronEnv.DB)).enabled) return; }

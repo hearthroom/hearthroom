@@ -16,13 +16,16 @@
  *   so existing unit tests and emergency rollback behave identically.
  * - When METRICS_FLUSH_MS > 0 (production default: 10000 ms), deltas aggregate
  *   by exact label tuple and flush in a single D1 batch on timer expiry, event
- *   threshold (error storms), cron completion, or metrics scrape.
+ *   threshold (error storms), cron completion, or metrics scrape. With the
+ *   collector enabled, scrapes only read D1. Time-sensitive keys stay local
+ *   and the other deltas are forwarded once per isolate batch.
  * - Transient D1 batch failures re-queue only uncommitted chunks up to
  *   MAX_RETRIES times with backoff. If D1 commits before a response transport
  *   interruption, retry is at-least-once for that batch; counters stay
  *   monotonic across isolate restarts.
  */
 
+import type { Env } from "./types";
 import { d1ReadFailure } from "./work-read-failures";
 
 export type OpsMetricEntry = { table: "ops"; metric: string; operation: string; outcome: string; delta: number };
@@ -31,7 +34,45 @@ export type LibraryMetricEntry = { table: "library"; operation: string; outcome:
 export type AuthMetricEntry = { table: "auth"; operation: string; provider: string; outcome: string; delta: number };
 export type MetricEntry = OpsMetricEntry | CommunityMetricEntry | LibraryMetricEntry | AuthMetricEntry;
 
+type Collector = (entries: MetricEntry[]) => Promise<void>;
+
+export function collectorFor(env: Pick<Env, "METRICS_COLLECTOR_ENABLED" | "METRICS_COLLECTOR">): Collector | undefined {
+  const namespace = env.METRICS_COLLECTOR;
+  if (env.METRICS_COLLECTOR_ENABLED !== "true" || !namespace) return undefined;
+  return async entries => { await namespace.getByName("site").collect(entries); };
+}
+
+function needsLocalWrite(entry: MetricEntry): boolean {
+  // These counters drive minute buckets and the credential move stop condition.
+  if (entry.table === "auth") return entry.operation === "refresh" && entry.outcome === "denied";
+  return entry.table === "ops" && ["room_entry", "room_runtime", "room_review"].includes(entry.metric);
+}
+
+async function forward(collect: Collector, entries: MetricEntry[]): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    const deadline = new Promise<void>(resolve => {
+      timer = setTimeout(() => {
+        console.warn("Telemetry delivery timed out; skipping ambiguous batch");
+        resolve();
+      }, 1000);
+    });
+    await Promise.race([collect(entries), deadline]);
+    return true;
+  } catch (error) {
+    if (error instanceof Error && (error.name === "TimeoutError" || /timed? ?out/i.test(error.message))) {
+      console.warn("Telemetry delivery timed out; skipping ambiguous batch");
+      return true;
+    }
+    console.warn("Telemetry collector unavailable; writing locally");
+    return false;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export interface MetricsBinding {
+  collector?: Collector;
   rootDb: D1Database;
   ctx?: Pick<ExecutionContext, "waitUntil">;
   flushMs: number;
@@ -53,7 +94,7 @@ type PendingRecord = {
 const MAX_FLUSH_MS = 15_000;
 const MAX_PENDING_EVENTS = 500;
 const MAX_PENDING_KEYS = 200;
-const MAX_BATCH_STATEMENTS = 80;
+export const MAX_BATCH_STATEMENTS = 80;
 const MAX_RETRIES = 2;
 const OVERLOAD_COOLDOWN_MS = 10_000;
 const STALE_SCHEDULE_BUFFER_MS = 15_000;
@@ -95,11 +136,11 @@ export function bindMetricsDb(
   rootDb: D1Database,
   ctx: Pick<ExecutionContext, "waitUntil"> | undefined,
   flushMs: number,
-  opts: { deferToExplicitFlush?: boolean } = {},
+  opts: Pick<MetricsBinding, "deferToExplicitFlush" | "collector"> = {},
 ): D1Database {
   if (flushMs <= 0) return db;
   const handle = db === rootDb ? createScopedDbHandle(db) : db;
-  bindings.set(handle, { rootDb, ctx, flushMs, deferToExplicitFlush: opts.deferToExplicitFlush });
+  bindings.set(handle, { rootDb, ctx, flushMs, ...opts });
   return handle;
 }
 
@@ -117,7 +158,7 @@ function createScopedDbHandle(db: D1Database): D1Database {
   });
 }
 
-function keyOf(entry: MetricEntry): string {
+export function keyOf(entry: MetricEntry): string {
   switch (entry.table) {
     case "ops":
       return `ops\0${entry.metric}\0${entry.operation}\0${entry.outcome}`;
@@ -130,7 +171,7 @@ function keyOf(entry: MetricEntry): string {
   }
 }
 
-function prepareEntry(db: D1Database, entry: MetricEntry): D1PreparedStatement {
+export function prepareEntry(db: D1Database, entry: MetricEntry): D1PreparedStatement {
   switch (entry.table) {
     case "ops":
       return db
@@ -176,7 +217,7 @@ function retryBackoffMs(delayMs: number, failureCount: number): number {
   return delayMs > 0 && delayMs <= 100 ? Math.min(delayMs, base) : base;
 }
 
-async function flushWithRetryLoop(rootDb: D1Database, delayMs: number, epoch: number): Promise<void> {
+async function flushWithRetryLoop(rootDb: D1Database, delayMs: number, epoch: number, collector?: Collector): Promise<void> {
   if (state.epoch !== epoch || !state.pending.size) return;
   if (state.nextRetryAt > Date.now()) {
     const waitMs = Math.min(delayMs > 0 && delayMs <= 100 ? delayMs : 2_000, state.nextRetryAt - Date.now());
@@ -184,15 +225,15 @@ async function flushWithRetryLoop(rootDb: D1Database, delayMs: number, epoch: nu
     if (state.epoch !== epoch || !state.pending.size) return;
   }
 
-  let result = await flushMetrics(rootDb, { force: true });
+  let result = await flushMetrics(rootDb, { force: true, collector });
   while (result.failed && state.epoch === epoch && state.pending.size > 0 && state.consecutiveFailures > 0 && state.consecutiveFailures <= MAX_RETRIES) {
     await sleep(retryBackoffMs(delayMs, state.consecutiveFailures));
     if (state.epoch !== epoch || !state.pending.size) return;
-    result = await flushMetrics(rootDb, { force: true });
+    result = await flushMetrics(rootDb, { force: true, collector });
   }
 }
 
-async function delayedFlush(rootDb: D1Database, delayMs: number, epoch: number, token: number): Promise<void> {
+async function delayedFlush(binding: MetricsBinding, delayMs: number, epoch: number, token: number): Promise<void> {
   if (delayMs > 0) await sleep(delayMs);
   if (state.epoch !== epoch) return;
   // Only the active schedule token may clear the scheduled flag so a stale
@@ -203,7 +244,7 @@ async function delayedFlush(rootDb: D1Database, delayMs: number, epoch: number, 
     return;
   }
   if (!state.pending.size) return;
-  await flushWithRetryLoop(rootDb, delayMs, epoch);
+  await flushWithRetryLoop(binding.rootDb, delayMs, epoch, binding.collector);
 }
 
 /** Flush pending deltas with bounded retry inside the caller's waitUntil budget (used by cron finish & background loops). */
@@ -217,7 +258,9 @@ export async function flushMetricsWithRetry(db: D1Database, delayMs = 1_000): Pr
  * GET /metrics with a "first-primary" session) advance their own session
  * bookmark before reading back the tables. Background flushes pass rootDb.
  */
-export async function flushMetrics(db: D1Database, opts: { force?: boolean } = {}): Promise<MetricBatchStats> {
+export async function flushMetrics(db: D1Database, opts: { force?: boolean; collector?: Collector; scrape?: boolean } = {}): Promise<MetricBatchStats> {
+  const collector = opts.collector ?? bindings.get(db)?.collector;
+  if (opts.scrape && collector) return { statements: 0, events: 0, failed: false };
   const epoch = state.epoch;
   // Wait briefly (using this request's own timer, never awaiting another
   // request's I/O Promise) when another flush is already mid-batch so a
@@ -242,7 +285,7 @@ export async function flushMetrics(db: D1Database, opts: { force?: boolean } = {
     return { statements: 0, events: 0, failed: false };
   }
 
-  const records = [...state.pending.values()];
+  let records = [...state.pending.values()];
   const totalEvents = records.reduce((sum, r) => sum + r.events, 0);
   state.pending.clear();
   state.pendingEvents = 0;
@@ -250,50 +293,61 @@ export async function flushMetrics(db: D1Database, opts: { force?: boolean } = {
 
   let writtenStatements = 0;
   try {
-    for (let i = 0; i < records.length; i += MAX_BATCH_STATEMENTS) {
-      const chunk = records.slice(i, i + MAX_BATCH_STATEMENTS);
-      try {
-        await db.batch(chunk.map((rec) => prepareEntry(db, rec.entry)));
+    // Commit guard counters before contacting the collector. Keep uncommitted
+    // records in write order so a local failure requeues exactly the suffix.
+    const remote = collector ? records.filter(rec => !needsLocalWrite(rec.entry)) : [];
+    const local = remote.length ? records.filter(rec => needsLocalWrite(rec.entry)) : records;
+    if (remote.length) records = [...local, ...remote];
+    const write = async (batch: PendingRecord[]) => {
+      for (let i = 0; i < batch.length; i += MAX_BATCH_STATEMENTS) {
+        const chunk = batch.slice(i, i + MAX_BATCH_STATEMENTS);
+        await db.batch(chunk.map(rec => prepareEntry(db, rec.entry)));
         writtenStatements += chunk.length;
-      } catch (error) {
-        if (state.epoch !== epoch) return { statements: writtenStatements, events: totalEvents, failed: true };
-        const remaining = records.slice(i);
-        // Never retry or re-queue telemetry writes when D1 itself is overloaded (7429):
-        // retrying amplifies D1 write pressure during an overload window.
-        if (d1ReadFailure(error, true) === "d1_overloaded") {
-          const droppedEvents = remaining.reduce((sum, rec) => sum + rec.events, 0) + state.pendingEvents;
-          state.droppedOnOverload += droppedEvents;
-          state.pending.clear();
-          state.pendingEvents = 0;
-          state.consecutiveFailures = 0;
-          state.nextRetryAt = 0;
-          state.overloadCooldownUntil = Date.now() + OVERLOAD_COOLDOWN_MS;
-          console.warn("Telemetry metrics batch dropped on D1 overload");
-          return { statements: writtenStatements, events: totalEvents, failed: true };
-        }
-        state.consecutiveFailures += 1;
-        if (state.consecutiveFailures <= MAX_RETRIES) {
-          for (const rec of remaining) addToPending(rec.entry, rec.events);
-          state.nextRetryAt = Date.now() + Math.min(30_000, 1_000 * 2 ** (state.consecutiveFailures - 1));
-          // If a scrape or direct flush failed with no timer scheduled, ensure
-          // a retry timer is armed on the caller's own ExecutionContext when available.
-          const binding = bindings.get(db);
-          if (binding?.ctx && !binding.deferToExplicitFlush && binding.flushMs > 0 && !state.scheduled) {
-            try {
-              const waitMs = Math.max(100, Math.min(binding.flushMs, state.nextRetryAt - Date.now()));
-              scheduleTimer(binding, binding.ctx, waitMs);
-            } catch {
-              console.warn("Telemetry metrics retry scheduling unavailable");
-            }
-          }
-        } else {
-          // Drop after exceeding retry cap so sustained D1 failure cannot grow memory unbounded.
-          state.consecutiveFailures = 0;
-          state.nextRetryAt = 0;
-          console.warn("Telemetry metrics batch dropped after retries");
-        }
+      }
+    };
+    try {
+      await write(local);
+      if (collector && remote.length && !await forward(collector, remote.map(rec => rec.entry))) {
+        await write(remote);
+      }
+    } catch (error) {
+      if (state.epoch !== epoch) return { statements: writtenStatements, events: totalEvents, failed: true };
+      const remaining = records.slice(writtenStatements);
+      // Never retry or re-queue telemetry writes when D1 itself is overloaded (7429):
+      // retrying amplifies D1 write pressure during an overload window.
+      if (d1ReadFailure(error, true) === "d1_overloaded") {
+        const droppedEvents = remaining.reduce((sum, rec) => sum + rec.events, 0) + state.pendingEvents;
+        state.droppedOnOverload += droppedEvents;
+        state.pending.clear();
+        state.pendingEvents = 0;
+        state.consecutiveFailures = 0;
+        state.nextRetryAt = 0;
+        state.overloadCooldownUntil = Date.now() + OVERLOAD_COOLDOWN_MS;
+        console.warn("Telemetry metrics batch dropped on D1 overload");
         return { statements: writtenStatements, events: totalEvents, failed: true };
       }
+      state.consecutiveFailures += 1;
+      if (state.consecutiveFailures <= MAX_RETRIES) {
+        for (const rec of remaining) addToPending(rec.entry, rec.events);
+        state.nextRetryAt = Date.now() + Math.min(30_000, 1_000 * 2 ** (state.consecutiveFailures - 1));
+        // If a scrape or direct flush failed with no timer scheduled, ensure
+        // a retry timer is armed on the caller's own ExecutionContext when available.
+        const binding = bindings.get(db);
+        if (binding?.ctx && !binding.deferToExplicitFlush && binding.flushMs > 0 && !state.scheduled) {
+          try {
+            const waitMs = Math.max(100, Math.min(binding.flushMs, state.nextRetryAt - Date.now()));
+            scheduleTimer(binding, binding.ctx, waitMs);
+          } catch {
+            console.warn("Telemetry metrics retry scheduling unavailable");
+          }
+        }
+      } else {
+        // Drop after exceeding retry cap so sustained D1 failure cannot grow memory unbounded.
+        state.consecutiveFailures = 0;
+        state.nextRetryAt = 0;
+        console.warn("Telemetry metrics batch dropped after retries");
+      }
+      return { statements: writtenStatements, events: totalEvents, failed: true };
     }
 
     if (state.epoch === epoch && state.activeFlushes === 1) {
@@ -310,7 +364,7 @@ function scheduleTimer(binding: MetricsBinding, ctx: Pick<ExecutionContext, "wai
   const token = ++state.scheduleToken;
   state.scheduled = true;
   state.scheduledAt = Date.now();
-  ctx.waitUntil(delayedFlush(binding.rootDb, delayMs, state.epoch, token));
+  ctx.waitUntil(delayedFlush(binding, delayMs, state.epoch, token));
 }
 
 function scheduleOrFlush(binding: MetricsBinding, fallbackCtx?: Pick<ExecutionContext, "waitUntil">): Promise<void> | void {
@@ -334,7 +388,7 @@ function scheduleOrFlush(binding: MetricsBinding, fallbackCtx?: Pick<ExecutionCo
         }
         return;
       }
-      ctx.waitUntil(flushWithRetryLoop(binding.rootDb, binding.flushMs, state.epoch));
+      ctx.waitUntil(flushWithRetryLoop(binding.rootDb, binding.flushMs, state.epoch, binding.collector));
       return;
     }
 

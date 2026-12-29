@@ -10,6 +10,7 @@ import {
   metricsBufferStatsForTest,
   parseMetricsFlushMs,
   recordCommunityMetric,
+  recordAuthMetric, recordOpsMetric, type MetricEntry,
   recordLibraryMetric,
   registerMetricsContext,
   resetMetricsBufferForTest,
@@ -96,6 +97,99 @@ describe("telemetry metrics batching", () => {
   beforeEach(async () => {
     await resetDb();
     resetMetricsBufferForTest();
+  });
+
+  it("keeps a committed-only scrape and combines normal keys without delaying room and refresh guards", async () => {
+    const batches: MetricEntry[][] = [];
+    const collector = async (entries: MetricEntry[]) => { batches.push(entries); };
+    const namespace = { getByName: () => ({ collect: collector }) } as unknown as Env["METRICS_COLLECTOR"];
+    const ctx = makeCtx();
+    const enabled = { ...env, METRICS_FLUSH_MS: "1000", METRICS_COLLECTOR_ENABLED: "true", METRICS_COLLECTOR: namespace, AUTH_METRICS_SECRET: "auth-test" };
+    const db = bindMetricsDb(env.DB, env.DB, ctx.ctx, 1000, { collector });
+    await env.DB.prepare("INSERT INTO library_metrics VALUES ('favorites_get','denied',7)").run();
+    await recordOpsMetric(db, "visibility_read", "list", "allow", 100);
+    await recordOpsMetric(db, "visibility_read", "list", "allow", 3);
+    for (const key of ["room_entry", "room_runtime", "room_review"]) await recordOpsMetric(db, key, "enter", "error");
+    await recordAuthMetric(db, "refresh", "arkolink", "denied");
+    await recordAuthMetric(db, "refresh", "arkolink", "ok");
+    await recordCommunityMetric(db, "member", "success");
+    await worker.fetch(new Request("https://sukisuki.ai/v1/me/favorites"), enabled, ctx.ctx);
+    const pub = await worker.fetch(new Request("https://sukisuki.ai/metrics"), enabled, ctx.ctx);
+    expect(pub.status).toBe(200);
+    expect(await pub.text()).toContain('hearthroom_library_requests_total{operation="favorites_get",outcome="denied"} 7');
+    const auth = await worker.fetch(new Request("https://sukisuki.ai/internal/auth/metrics", { headers: { Authorization: "Bearer auth-test" } }), enabled, ctx.ctx);
+    expect(auth.status).toBe(200);
+    expect(await auth.text()).not.toContain('outcome="ok"} 1');
+    expect(batches).toHaveLength(0);
+    await ctx.drain();
+    expect(batches).toHaveLength(1);
+    expect(batches[0]).toEqual(expect.arrayContaining([
+      { table: "ops", metric: "visibility_read", operation: "list", outcome: "allow", delta: 103 },
+      { table: "community", operation: "member", outcome: "success", delta: 1 },
+      { table: "library", operation: "favorites_get", outcome: "denied", delta: 1 },
+      { table: "auth", operation: "refresh", provider: "arkolink", outcome: "ok", delta: 1 },
+    ]));
+    const totals = await readTotals(env.DB);
+    expect(totals.ops.map(row => row.metric).sort()).toEqual(["room_entry", "room_review", "room_runtime"]);
+    expect(totals.auth).toEqual([{operation:"refresh",provider:"arkolink",outcome:"denied",value:1}]);
+    expect(totals.library).toEqual([{ operation: "favorites_get", outcome: "denied", value: 7 }]);
+    expect(totals.community).toEqual([]);
+  });
+
+  it("uses the configured singleton from the Worker timer, and falls back only on delivery failure", async () => {
+    for (const mode of ["success", "unavailable", "off", "missing"] as const) {
+      await resetDb();
+      resetMetricsBufferForTest();
+      const { ctx, drain } = makeCtx();
+      const collect = vi.fn(async (_entries: MetricEntry[]) => {
+        if (mode === "unavailable") throw new Error("unavailable");
+      });
+      const getByName = vi.fn(() => ({ collect }));
+      const response = await worker.fetch(new Request("https://sukisuki.ai/v1/me/favorites"), {
+        ...env, METRICS_FLUSH_MS: "10", METRICS_COLLECTOR_ENABLED: mode === "off" ? "false" : "true",
+        METRICS_COLLECTOR: mode === "missing" ? undefined : { getByName } as unknown as Env["METRICS_COLLECTOR"],
+      }, ctx);
+      expect(response.status).toBe(401);
+      await drain();
+      expect(collect).toHaveBeenCalledTimes(mode === "off" || mode === "missing" ? 0 : 1);
+      if (collect.mock.calls.length) expect(getByName).toHaveBeenCalledWith("site");
+      expect((await readTotals(env.DB)).library).toHaveLength(mode === "success" ? 0 : 1);
+    }
+  });
+
+  it("keeps the local guard independent of a hung collector and never replays the uncertain batch", async () => {
+    const { ctx, drain } = makeCtx();
+    let guardCount = -1;
+    const collector = vi.fn(async () => {
+      guardCount = (await readTotals(env.DB)).auth.length;
+      await new Promise<void>(() => {});
+    });
+    const db = bindMetricsDb(env.DB, env.DB, ctx, 10, { collector });
+    await recordAuthMetric(db, "refresh", "arkolink", "denied");
+    await recordLibraryMetric(db, "favorites_get", "success");
+    await drain();
+    expect(guardCount).toBe(1);
+    expect(collector).toHaveBeenCalledOnce();
+    expect((await readTotals(env.DB)).library).toEqual([]);
+  });
+
+  it("forwards scheduled telemetry at cron completion without waiting for the HTTP timer", async () => {
+    const { ctx, drain } = makeCtx();
+    const collect = vi.fn(async (_entries: MetricEntry[]) => {});
+    await worker.scheduled(
+      { cron: "17 * * * *", scheduledTime: Date.now(), noRetry() {} } as ScheduledController,
+      {
+        ...env, METRICS_FLUSH_MS: "10000", METRICS_COLLECTOR_ENABLED: "true",
+        METRICS_COLLECTOR: { getByName: () => ({ collect }) } as unknown as Env["METRICS_COLLECTOR"],
+        AUTH_KEYRING: JSON.stringify({ active: "k1", keys: { k1: btoa("0123456789abcdef0123456789abcdef") } }),
+      },
+      ctx,
+    );
+    await drain();
+    expect(collect.mock.calls.flatMap(([entries]) => entries)).toContainEqual({
+      table: "auth", operation: "cleanup", provider: "site", outcome: "ok", delta: 1,
+    });
+    expect((await readTotals(env.DB)).auth).toEqual([]);
   });
 
   it("parses METRICS_FLUSH_MS safely with 0 default and 15s cap", () => {

@@ -152,6 +152,16 @@ name = "ROOMS"
 class_name = "Room"
 script_name = "hearthroom-rooms"
 
+# Private, memory-only counter aggregation. The namespace requires a storage
+# type even though the class never uses storage or alarms.
+[[durable_objects.bindings]]
+name = "METRICS_COLLECTOR"
+class_name = "MetricsCollector"
+
+[exports.MetricsCollector]
+type = "durable-object"
+storage = "sqlite"
+
 [vars]
 # 頁面連房間的位址；{site} 換成玩家正在用的站台網域（rooms/wrangler.toml 的六條路由）。
 ROOMS_ORIGIN = "wss://rooms.{site}"
@@ -215,6 +225,8 @@ RANK_OUTAGE_EXPOSURE_ENABLED = "true"
 # 遙測計數器（ops/community/library/account_auth_metrics）isolate 內合批落庫間隔（毫秒）。
 # "0"＝逐筆直寫（緊急回退）；正式預設 "10000"（10 秒，scrape 前會先刷本執行個體緩衝）。
 METRICS_FLUSH_MS = "10000"
+# When enabled, scrapes read committed values and normal batches go to one DO.
+METRICS_COLLECTOR_ENABLED = "false"
 # D1 事故：用已驗證的公開首屏與標籤統計減少即時查詢；任一設為 "0" 立即在下一版停用。
 PUBLIC_LIST_RESPONSE_CACHE_TTL_SECONDS = "300"
 PUBLIC_TAG_COUNTS_RESPONSE_CACHE_TTL_SECONDS = "1800"

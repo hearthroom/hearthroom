@@ -440,7 +440,7 @@ export async function rewardBacklogSample(db:D1Database,now=Date.now()) {
 }
 
 export async function opsMetrics(db: D1Database, proxyMetricKey = DEFAULT_PROXY_METRIC_KEY, now = Date.now()): Promise<string> {
-  await flushMetrics(db, { force: true });
+  await flushMetrics(db, { force: true, scrape: true });
   const rows = await db.prepare("SELECT metric, operation, outcome, value FROM ops_metrics ORDER BY metric, operation, outcome").all<{ metric: string; operation: string; outcome: string; value: number }>();
   const out: string[] = [];
   for (const [key, m] of Object.entries(METRICS)) {
