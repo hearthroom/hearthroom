@@ -42,6 +42,9 @@ let puts: { expectedIds: string[]; cardIds: string[] }[] = [];
 let lists: URLSearchParams[] = [];
 let writeReply: ((body: { cardIds: string[] }) => Response | null) | null = null;
 let cursorBroken = false;
+/** 有多語卡名：沒帶 lang 時伺服端照瀏覽器語言挑 */
+let multilingual = false;
+const localized = (id: string, params: URLSearchParams) => `${params.get('lang') ?? 'browser'} ${id}`;
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const page = (params: URLSearchParams) => {
   const second = Number(params.get('offset') ?? 0) > 0;
@@ -51,11 +54,11 @@ const page = (params: URLSearchParams) => {
 };
 
 beforeEach(() => {
-  pins = []; shown = ['100001', '100002', '100003', '100004', '100005']; hasNext = false; puts = []; lists = []; writeReply = null; cursorBroken = false;
+  pins = []; shown = ['100001', '100002', '100003', '100004', '100005']; hasNext = false; puts = []; lists = []; writeReply = null; cursorBroken = false; multilingual = false;
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input), 'https://site.test');
     if (url.pathname.endsWith('/me/card-pins')) {
-      if (init?.method !== 'PUT') return json({ pins: pins.map(pinned), limit: 3 });
+      if (init?.method !== 'PUT') return json({ pins: pins.map((id) => (multilingual ? { ...pinned(id), name: localized(id, url.searchParams) } : pinned(id))), limit: 3 });
       const body = JSON.parse(String(init.body));
       puts.push(body);
       const refused = writeReply?.(body);
@@ -66,7 +69,8 @@ beforeEach(() => {
     if (url.pathname.endsWith('/cards') && url.searchParams.has('author')) {
       lists.push(url.searchParams);
       if (cursorBroken && url.searchParams.has('cursor')) return json({ error: 'invalid_cursor' }, 400);
-      return json(page(url.searchParams));
+      const reply = page(url.searchParams);
+      return json(multilingual ? { ...reply, items: reply.items.map((c) => ({ ...c, name: localized(c.id, url.searchParams) })) } : reply);
     }
     if (url.pathname.includes('/authors/')) return json({ handle: 'author01', name: 'Author', avatar: null, joinedAt: 0, cardCount: 5, talkTotal: 0, followers: 0, following: 0 });
     return json({ error: 'not_found' }, 404);
@@ -76,7 +80,7 @@ beforeEach(() => {
 let app: App | null = null, el: HTMLDivElement | null = null, router: Router;
 const settle = async () => { for (let i = 0; i < 12; i++) { await nextTick(); await new Promise((r) => setTimeout(r, 0)); } };
 async function mount(at = '/me') {
-  router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/me', component: MePage }, { path: '/authors/:handle', component: AuthorPage }, { path: '/:p(.*)*', component: { template: '<div/>' } }] });
+  router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/me', component: MePage }, { path: '/:locale/me', component: MePage }, { path: '/authors/:handle', component: AuthorPage }, { path: '/:p(.*)*', component: { template: '<div/>' } }] });
   await router.push(at); await router.isReady();
   el = document.createElement('div'); document.body.append(el);
   app = createApp(RouterView).use(createPinia()).use(router).use(i18n);
@@ -280,6 +284,25 @@ describe('我的主頁作品分區', () => {
     el!.querySelectorAll<HTMLButtonElement>('.pager button')[0]!.click(); await settle();
     expect(lists.at(-1)!.get('cursor')).toBe('prev-1');
     expect(lists.at(-1)!.get('offset')).toBe('23');
+  });
+
+  it('作品清單照站內語言，框裡的卡名和清單上是同一個名字', async () => {
+    const before = i18n.global.locale.value;
+    i18n.global.locale.value = 'en';
+    try {
+      multilingual = true;
+      pins = ['100001', '100002', '100003'];
+      await mount('/en/me');
+      const onList = (id: string) => trigger(id).closest('.card')!.querySelector('.card__name')!.textContent!.trim();
+      expect(lists.at(-1)!.get('lang')).toBe('en');
+      expect(onList('100001')).toBe('en 100001');
+      await choose('100004', t('pins.pin'));
+      const box = dialog()!;
+      expect([...box.querySelectorAll('.pins__name')].map((n) => n.textContent!.trim())).toEqual(pins.map(onList));
+      expect(box.textContent).toContain(t('pins.fullHint', { limit: 3, name: onList('100004') }));
+    } finally {
+      i18n.global.locale.value = before;
+    }
   });
 
   it('置頂清單的讀與寫都帶本人身分和語系；看得到成人內容時帶 nsfw=1', async () => {

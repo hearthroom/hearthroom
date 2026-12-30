@@ -99,7 +99,7 @@ async function load(forceFresh = false) {
     if (tab.value === 'works') {
       if (!handle) return;
       try {
-        const result = await fetchBoard({ author: handle, profile: 1, sort: sort.value, limit: WORKS_PAGE, offset: (page.value - 1) * WORKS_PAGE, ...(cursor.value ? { cursor: cursor.value } : {}) });
+        const result = await fetchBoard({ author: handle, profile: 1, sort: sort.value, limit: WORKS_PAGE, offset: (page.value - 1) * WORKS_PAGE, ...(cursor.value ? { cursor: cursor.value } : {}), lang: contentLang(locale.value) });
         if (seq === sequence) { cards.value = result.items; hasNext.value = result.hasNext; total.value = result.total; cursors.value = { next: result.nextCursor, previous: result.previousCursor }; }
       } catch (error) {
         // 置頂順序變了、或是舊書籤：游標作廢，回第 1 頁重讀
