@@ -7058,6 +7058,7 @@
   "pass.chatStars.next": "再聊 {n} 輪多 1 顆",
   "pass.chatStars.max": "再聊 {n} 輪滿級",
   "pass.chatStars.how": "聊天也能拿星，不受每天 4 顆限制",
+  "pass.chatStars.howEvery": "聊天也能拿星，每 {n} 輪 1 顆，不受每天 4 顆限制",
   "pass.doubleToday": "今天星星 ×2",
   "pass.doubleDays": "{dates} 星星 ×2",
   "pass.deadline": "{time}（台北時間）之後不再累積星星，已達到的等級獎勵會自動送到。",

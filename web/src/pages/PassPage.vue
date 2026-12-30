@@ -23,7 +23,7 @@ import type { RewardTask } from "@/lib/rewards";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
 import {
-  chatCatchUp, cosmeticName, eventClock, loadPass, packCompare, passCheckout, passViewFor, projectedTooLate, reachableLevel, rowCredits, eventOpenAt, EVENT_END, EVENT_LAST_DAY, SALE_END, SALE_START,
+  chatCatchUp, cosmeticName, eventClock, loadPass, packCompare, passCheckout, passViewFor, projectedTooLate, reachableLevel, rowCredits, starsEnd, SALE_END, SALE_START,
   TASKS, TIERS, upgradeCredits, type PassView, type Product, type TaskState, type Tier,
 } from "@/lib/pass";
 import { useSession } from "@/lib/session";
@@ -51,7 +51,6 @@ const wall = ref<Wall | null>(null);
 const recent = computed(() => (wall.value?.recent ?? []).filter((r, i, all) => all.findIndex((o) => o.handle === r.handle && o.item.replace(/_a$/, "") === r.item.replace(/_a$/, "")) === i));
 const failed = ref(false);
 const now = Date.now();
-const inWindow = eventOpenAt(now);
 /** 頁首：站台設定說開著才先畫；讀開關失敗時守衛放行，等這頁自己的通行證回應（沒開就 404 回首頁）再畫 */
 /** 主視覺讀不到就整張拿掉，只留深色底，不露出破圖示 */
 const heroArtFailed = ref(false);
@@ -86,9 +85,12 @@ const pass = computed(() => (view.value?.state === "ok" ? view.value.pass : null
 const owned = computed(() => (view.value?.state === "ok" || view.value?.state === "unavailable" ? view.value.owned : [])
   .filter((k) => cosmetic(k)?.series === "xmas2026"));
 
+/** 星星停止累積的時刻；面板還沒讀到時是站上的活動結束 */
+const end = computed(() => starsEnd(pass.value));
+const inWindow = computed(() => now >= SALE_START && now < end.value);
 const day = (ms: number) => new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", timeZone: "Asia/Taipei" }).format(ms);
-const dates = computed(() => t("pass.dates", { start: day(SALE_START), end: day(EVENT_LAST_DAY) }));
-const daysLeft = Math.ceil((EVENT_END - now) / 86_400_000);
+const dates = computed(() => t("pass.dates", { start: day(SALE_START), end: day(end.value - 86_400_000) }));
+const daysLeft = computed(() => Math.ceil((end.value - now) / 86_400_000));
 const doubleDays = computed(() => {
   const d = XMAS_2026.doubleDays.map((s) => Date.parse(`${s}T12:00:00+08:00`));
   return t("pass.dates", { start: day(d[0]), end: day(d[d.length - 1]) });
@@ -96,11 +98,11 @@ const doubleDays = computed(() => {
 const clock = (ms: number) => eventClock(ms, locale.value);
 /** 最後一個雙倍日的 04:00 再過一天＝雙倍日過完；活動比雙倍日晚結束，過完就不再寫 */
 const doubleOver = now >= Math.max(...XMAS_2026.doubleDays.map((s) => Date.parse(`${s}T04:00:00+08:00`))) + 86_400_000;
-const deadline = computed(() => clock(EVENT_END));
+const deadline = computed(() => clock(end.value));
 /** 開賣前寫幾點開賣；停止販售後不再列購買卡；活動結束後停止累積那行換成活動已結束 */
 const FESTIVE_END = Date.parse(XMAS_2026.festiveEnd);
 const beforeSale = now < SALE_START;
-const ended = now >= EVENT_END;
+const ended = computed(() => now >= end.value);
 /** 停止購買和升級比活動結束早一天：這段期間不列購買區，星星照收 */
 const saleEnded = now >= SALE_END;
 const blockedText = (r: string) => (r === "not_on_sale" && beforeSale ? t("pass.blocked.opensAt", { time: clock(SALE_START) }) : t(`pass.blocked.${r}`));
@@ -222,11 +224,11 @@ const upgrade = computed(() => (pass.value ? upgradeCredits(pass.value) : 0));
 const itemList = (keys: string[]) => new Intl.ListFormat(locale.value, { type: "conjunction" }).format(keys.map((k) => cosmeticName(t, k)));
 const chat = computed(() => (pass.value ? chatCatchUp(pass.value, Date.now()) : null));
 /** 每天做滿任務最多升到幾級：活動後期才開始的人升不滿，卡片只算到這一級。活動窗外、或還能靠聊天拿星時照整排 */
-const cap = computed(() => (pass.value && inWindow && !chat.value ? reachableLevel(pass.value, now) : Infinity));
+const cap = computed(() => (pass.value && inWindow.value && !chat.value ? reachableLevel(pass.value, now) : Infinity));
 const capped = computed(() => cap.value < (pass.value?.thresholds.length ?? 0));
 const projected = computed(() => {
   const p = pass.value;
-  if (!p || !inWindow) return "";
+  if (!p || !inWindow.value) return "";
   if (capped.value) return t("pass.projectedCap", { level: whole(cap.value) });
   if (!p.projectedMaxOn || projectedTooLate(p)) return "";
   return t("pass.projected", { date: planDate(p.projectedMaxOn, locale.value) });
@@ -327,7 +329,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
             </template>
             <p class="pass-me__how">
               <span>{{ $t("pass.how") }}</span>
-              <span v-if="chat">{{ $t("pass.chatStars.how") }}</span>
+              <span v-if="chat">{{ chat.per ? $t("pass.chatStars.howEvery", { n: whole(chat.per) }, chat.per) : $t("pass.chatStars.how") }}</span>
               <span v-if="inWindow && pass.doubleToday" class="pass-me__double">{{ $t("pass.doubleToday") }}</span>
               <span v-else-if="inWindow && !doubleOver">{{ $t("pass.doubleDays", { dates: doubleDays }) }}</span>
             </p>

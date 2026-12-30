@@ -7058,6 +7058,7 @@
   "pass.chatStars.next": "{n}턴 더 대화하면 별 +1",
   "pass.chatStars.max": "{n}턴 더 대화하면 최대 레벨",
   "pass.chatStars.how": "대화로도 별을 받아요 (하루 4개 한도와 별개)",
+  "pass.chatStars.howEvery": "대화로도 {n}턴마다 별 1개를 받아요 (하루 4개 한도와 별개)",
   "pass.doubleToday": "오늘은 별 ×2",
   "pass.doubleDays": "{dates} 별 ×2",
   "pass.deadline": "{time}(한국 시간) 이후에는 별이 쌓이지 않아요. 달성한 레벨 보상은 자동으로 지급돼요.",

@@ -7058,6 +7058,7 @@
   "pass.chatStars.next": "再聊 {n} 轮多 1 颗",
   "pass.chatStars.max": "再聊 {n} 轮满级",
   "pass.chatStars.how": "聊天也能拿星，不受每天 4 颗限制",
+  "pass.chatStars.howEvery": "聊天也能拿星，每 {n} 轮 1 颗，不受每天 4 颗限制",
   "pass.doubleToday": "今天星星 ×2",
   "pass.doubleDays": "{dates} 星星 ×2",
   "pass.deadline": "{time}（北京时间）之后不再累积星星，已达到的等级奖励会自动送到。",

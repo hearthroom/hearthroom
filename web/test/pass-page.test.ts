@@ -503,6 +503,47 @@ describe("通行證頁", () => {
       expect(await show(over)).toBe("");
       expect(text()).not.toContain(i18n.global.t("pass.chatStars.how"));
     });
+
+    const unmount = () => { app?.unmount(); app = null; el.remove(); };
+
+    it("伺服器給每幾輪一顆就寫出來；沒給或亂值寫不帶數字的句子", async () => {
+      at("2026-12-30T12:00:00+08:00");
+      await show({ ...chat, chatTurnsPerStar: 5 });
+      expect(text()).toContain(i18n.global.t("pass.chatStars.howEvery", { n: "5" }, 5));
+      for (const bad of [undefined, 0, -5, 2.5, "5"]) {
+        unmount();
+        await show({ ...chat, chatTurnsPerStar: bad });
+        expect(text()).toContain(i18n.global.t("pass.chatStars.how"));
+      }
+    });
+
+    it("星數或輪數是負數、小數就整塊不顯示", async () => {
+      at("2026-12-30T12:00:00+08:00");
+      for (const bad of [{ chatStars: -1 }, { chatStars: 1.5 }, { chatTurnsToNextStar: -4 }, { chatTurnsToMax: 0.5 }]) {
+        expect(await show({ ...chat, ...bad })).toBe("");
+        unmount();
+      }
+    });
+
+    it("伺服器把星星截止延到停售之後就照它；等於停售時刻仍用站上的 1/1", async () => {
+      at("2026-12-31T10:00:00+08:00");
+      const deadline = () => el.querySelector("[data-deadline]")?.textContent ?? "";
+      await show({ ...chat, saleOpen: false, starsEndAt: "2026-12-31T04:00:00+08:00" });
+      expect(deadline()).toContain("1/1");
+      unmount();
+      await show({ ...chat, saleOpen: false, starsEndAt: "2027-01-02T04:00:00+08:00" });
+      expect(deadline()).toContain("1/2");
+      expect(el.querySelector("[data-buy]")).toBeNull();
+    });
+
+    it("停售後聊完一輪回來，聊天的數字跟著更新", async () => {
+      at("2026-12-31T10:00:00+08:00");
+      await show({ ...chat, saleOpen: false });
+      reply = () => json({ pass: passOf("free", 6, { ...chat, saleOpen: false, chatTurnsToNextStar: 3 }), owned: [] });
+      refreshPassProgress({ me: session.me, accessToken: async () => session.token }, 7);
+      await flush();
+      expect(el.querySelector("[data-chat-stars]")?.textContent).toContain("3 more turns");
+    });
   });
 
   it("活動窗外只顯示日期", async () => {

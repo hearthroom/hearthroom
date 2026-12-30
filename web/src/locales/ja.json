@@ -7058,6 +7058,7 @@
   "pass.chatStars.next": "あと {n} ターンでスター +1",
   "pass.chatStars.max": "あと {n} ターンで最大レベル",
   "pass.chatStars.how": "会話でもスターがもらえます（1 日 4 個の上限とは別）",
+  "pass.chatStars.howEvery": "会話でも {n} ターンごとにスター 1 個がもらえます（1 日 4 個の上限とは別）",
   "pass.doubleToday": "今日はスター ×2",
   "pass.doubleDays": "{dates} はスター ×2",
   "pass.deadline": "{time}（日本時間）以降はスターがたまりません。到達したレベルの報酬は自動で届きます。",

@@ -44,6 +44,9 @@ export interface Pass {
   chatStars?: number;
   chatTurnsToNextStar?: number;
   chatTurnsToMax?: number;
+  chatTurnsPerStar?: number;
+  /** 星星停止累積的時刻；讀法見 starsEnd() */
+  starsEndAt?: string;
 }
 export type PassView =
   | { state: "ok"; pass: Pass; owned: string[] }
@@ -182,7 +185,7 @@ const DAY = 86_400_000;
  */
 export function reachableLevel(p: Pass, now: number): number {
   let stars = p.stars;
-  for (let d = SALE_START; d < EVENT_END; d += DAY) {
+  for (let d = SALE_START; d < starsEnd(p); d += DAY) {
     if (d + DAY <= now) continue;
     // 營業日從 04:00（台北）開始，d 本身就是那天 04:00
     const per = (XMAS_2026.doubleDays as readonly string[]).includes(new Date(d + 8 * 3_600_000).toISOString().slice(0, 10)) ? 2 : 1;
@@ -196,7 +199,16 @@ export const upgradeCredits = (p: Pass): number => rowCredits(p.rows.plus, p.lev
 export function projectedTooLate(p: Pass): boolean {
   if (!p.projectedMaxOn) return false;
   // 營業日從當天 04:00（台北）開始，見 shared/xmas-2026.ts
-  return Date.parse(`${p.projectedMaxOn}T04:00:00+08:00`) >= EVENT_END;
+  return Date.parse(`${p.projectedMaxOn}T04:00:00+08:00`) >= starsEnd(p);
+}
+
+/**
+ * 星星停止累積的時刻。saleEndsAt 只代表停售，伺服器沒另外延後時 starsEndAt 不給或等於它，
+ * 所以只採用比停售晚的值，其餘照站上的活動結束。
+ */
+export function starsEnd(p: Pass | null): number {
+  const stars = Date.parse(p?.starsEndAt ?? ""), sale = Date.parse(p?.saleEndsAt ?? XMAS_2026.sale.end);
+  return stars > sale ? stars : EVENT_END;
 }
 
 /**
@@ -204,10 +216,11 @@ export function projectedTooLate(p: Pass): boolean {
  * 截止跟聖誕星同一刻（活動結束），不看伺服器的截止欄位。
  * next 為 null＝下一顆就是滿級那顆（或沒有下一顆要講），只寫滿級那句。
  */
-export function chatCatchUp(p: Pass, now: number): { stars: number; next: number | null; max: number } | null {
-  const { chatStars: stars, chatTurnsToNextStar: next, chatTurnsToMax: max } = p;
-  if (typeof stars !== "number" || typeof next !== "number" || typeof max !== "number" || !(max > 0) || now >= EVENT_END) return null;
-  return { stars, next: next > 0 && next < max ? next : null, max };
+export function chatCatchUp(p: Pass, now: number): { stars: number; next: number | null; max: number; per: number | null } | null {
+  const { chatStars: stars, chatTurnsToNextStar: next, chatTurnsToMax: max, chatTurnsPerStar: per } = p;
+  const count = (n: number | undefined): n is number => Number.isSafeInteger(n) && n! >= 0;
+  if (!count(stars) || !count(next) || !count(max) || max === 0 || now >= starsEnd(p)) return null;
+  return { stars, next: next > 0 && next < max ? next : null, max, per: count(per) && per > 0 ? per : null };
 }
 
 /** 讀開關最多等這麼久；逾時當作讀不到 */
@@ -234,8 +247,6 @@ export const eventClock = (ms: number, locale: string): string => new Intl.DateT
   month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   timeZone: ({ ja: "Asia/Tokyo", ko: "Asia/Seoul" } as Record<string, string>)[locale] ?? "Asia/Taipei",
 }).format(ms);
-/** 活動最後一個營業日（結束時刻往前一天，落在 04:00 換日之後） */
-export const EVENT_LAST_DAY = EVENT_END - 86_400_000;
 
 /** 付款沿用月卡的付款頁：商品代號 pass_xmas2026_basic|plus|upgrade */
 export const passCheckout = (product: Product, back?: string): string => planUrl(`pass_${XMAS_2026.pass}_${product}`, back);

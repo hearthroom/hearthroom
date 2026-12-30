@@ -7058,6 +7058,7 @@
   "pass.chatStars.next": "{n} more turn for 1 more star | {n} more turns for 1 more star",
   "pass.chatStars.max": "{n} more turn to max level | {n} more turns to max level",
   "pass.chatStars.how": "Chatting earns stars too, on top of the daily 4",
+  "pass.chatStars.howEvery": "Chatting earns stars too: 1 per {n} turn, on top of the daily 4 | Chatting earns stars too: 1 per {n} turns, on top of the daily 4",
   "pass.doubleToday": "Double stars today",
   "pass.doubleDays": "Double stars on {dates}",
   "pass.deadline": "Stars stop counting at {time} (UTC+8). Rewards for levels you've reached are sent automatically.",
