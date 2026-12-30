@@ -18,7 +18,7 @@ function failQuery(fragment: string, error: Error) {
   });
 }
 
-it('classifies unhandled D1 errors without logging their message or cause', async () => {
+it('retains D1 diagnostics even without a code and hides inputs and causes', async () => {
   await resetDb();
   const error = new Error('D1 DB is overloaded: fixture card content and account details', {
     cause: new Error('fixture token and email'),
@@ -30,19 +30,19 @@ it('classifies unhandled D1 errors without logging their message or cause', asyn
     const response = await worker.fetch(new Request('https://c.test/v1/tags'), { ...env, DB: db }, ctx);
     await waitOnExecutionContext(ctx);
     expect(response.status).toBe(503);
-    expect(log.mock.calls).toEqual([['unhandled_error', { category: 'public_d1_overloaded' }]]);
+    expect(log.mock.calls).toEqual([['unhandled_error', { category: 'public_d1_overloaded', d1Message: 'is overloaded ?' }]]);
   } finally {
     log.mockRestore();
   }
 });
 
-it('logs a fixed D1 code beside the category, never the message, SQL or data', async () => {
+it('keeps diagnostic wording beside the D1 code without SQL or data', async () => {
   await resetDb();
   const log = vi.spyOn(console, 'error').mockImplementation(() => {});
   try {
     for (const [message, entry] of [
-      ['D1_ERROR: UNIQUE constraint failed: members.fixture_handle: SQLITE_CONSTRAINT', { category: 'public_d1_other', d1Code: 'SQLITE_CONSTRAINT' }],
-      ['D1_ERROR: fixture_reason: SQLITE_FIXTURE (7999)', { category: 'public_d1_other', d1Code: 'D1_ERROR' }],
+      ['D1_ERROR: UNIQUE constraint failed: members.fixture_handle: SQLITE_CONSTRAINT', { category: 'public_d1_other', d1Code: 'SQLITE_CONSTRAINT', d1Message: 'UNIQUE constraint failed ?' }],
+      ['D1_ERROR: fixture_reason: SQLITE_FIXTURE (7999)', { category: 'public_d1_other', d1Code: 'D1_ERROR', d1Message: '?' }],
       ['fixture_app_bug SQLITE_ERROR (7429)', { category: 'public_other' }],
     ] as const) {
       log.mockClear();

@@ -7,6 +7,7 @@ import { filterPublicRows, type PublicVisibilityRow } from "./work-read";
 
 const LIMIT = 3;
 type PinRow = PublicVisibilityRow & CoverFlags & { names:string; background_url:string|null };
+export type PinSaveStep = "candidates" | "visibility" | "write" | "readback";
 type Order = { expectedIds:string[]; cardIds:string[] };
 
 const messages = {
@@ -64,7 +65,8 @@ const covers = "LEFT JOIN card_numbers cn ON cn.provider=c.provider AND cn.sourc
 // Read the old slots and all proposed cards in one D1 snapshot, then
 // prove the union (at most six rows) in one visibility batch. Explicit
 // denials leave the effective order; an inconclusive proof cannot drop a pin.
-async function pinState(env:Env,memberId:string,desired:string[] = []) {
+async function pinState(env:Env,memberId:string,desired:string[] = [],step?:(phase:PinSaveStep)=>void) {
+  step?.("candidates");
   const candidates=env.DB.prepare(`WITH wanted(id) AS (
     SELECT card_id FROM author_card_pins WHERE member_id=?1
     UNION SELECT CAST(value AS INTEGER) FROM json_each(?2)
@@ -72,6 +74,7 @@ async function pinState(env:Env,memberId:string,desired:string[] = []) {
     ${covers} WHERE ${eligible}`).bind(memberId,JSON.stringify(desired));
   const [stored,possible]=await env.DB.batch<{card_id:number} | PinRow>([slots(env.DB,memberId),candidates]);
   const raw=(stored.results as {card_id:number}[]).map(r=>String(r.card_id));
+  step?.("visibility");
   const proof=possible.results.length ? await filterPublicRows(env,possible.results as PinRow[]) : {rows:[],denied:[]};
   const visible=new Map(proof.rows.map(r=>[String(r.id),r]));
   const current:PinRow[]=[];
@@ -94,10 +97,10 @@ export async function readPins(env:Env,memberId:string,lang:string,adult:boolean
   return present((await pinState(env,memberId)).current,lang,adult);
 }
 
-export async function savePins(env:Env,memberId:string,lang:string,adult:boolean,order:Order) {
+export async function savePins(env:Env,memberId:string,lang:string,adult:boolean,order:Order,step?:(phase:PinSaveStep)=>void) {
   const {cardIds,expectedIds}=order;
   const desired=JSON.stringify(cardIds);
-  const {raw,visible,current}=await pinState(env,memberId,cardIds);
+  const {raw,visible,current}=await pinState(env,memberId,cardIds,step);
   const effective=JSON.stringify(current.map(r=>String(r.id)));
   const conflict=(state:ReturnType<typeof present>) =>
     failure(state.pins.length===LIMIT && pinAction(order)==="pin" ? "pins_full" : "pins_changed",lang,state);
@@ -111,12 +114,34 @@ export async function savePins(env:Env,memberId:string,lang:string,adult:boolean
     if (!row || (!adult && row.rating==="R" && !raw.includes(id))) throw failure("pin_unavailable",lang);
     return row;
   });
-  const replace=env.DB.prepare(`INSERT INTO author_pin_orders(member_id,ids)
-    SELECT ?1,?2 WHERE COALESCE((SELECT ids FROM author_pin_orders WHERE member_id=?1),'[]')=?3
-    AND (SELECT count(*) FROM json_each(?2) j CROSS JOIN cards c ON c.id=j.value WHERE ${eligible}
-      AND (?4=1 OR c.rating IS NOT 'R' OR c.id IN (SELECT value FROM json_each(?3))))=json_array_length(?2)`)
-    .bind(memberId,desired,JSON.stringify(raw),Number(adult));
-  const [,snapshot]=await env.DB.batch<{card_id:number}>([replace,slots(env.DB,memberId)]);
+  step?.("write");
+  // D1 batch is one transaction. Check the entire new set before deleting
+  // any slot. A stale writer must not refill an order just cleared elsewhere.
+  const admissible=`(SELECT count(*) FROM json_each(?2) j CROSS JOIN cards c ON c.id=j.value WHERE ${eligible}
+    AND (?4=1 OR c.rating IS NOT 'R' OR c.id IN (SELECT value FROM json_each(?3))))=json_array_length(?2)`;
+  const args=[memberId,desired,JSON.stringify(raw),Number(adult)];
+  const insert=`INSERT INTO author_card_pins(member_id,position,card_id)
+    SELECT ?1,j.key,j.value FROM json_each(?2) j WHERE`;
+  const writes:D1PreparedStatement[]=[];
+  if (raw.length===0) {
+    writes.push(env.DB.prepare(`${insert} NOT EXISTS (SELECT 1 FROM author_card_pins WHERE member_id=?1)
+      AND ${admissible}`).bind(...args));
+  } else {
+    writes.push(env.DB.prepare(`DELETE FROM author_card_pins WHERE member_id=?1
+      AND (SELECT json_group_array(id) FROM (
+        SELECT CAST(card_id AS TEXT) id FROM author_card_pins WHERE member_id=?1 ORDER BY position
+      ))=?3 AND ${admissible}`).bind(...args));
+    // changes() is the immediately preceding DELETE on this batch's connection.
+    // Do not insert after a failed comparison, even if no pins remain.
+    if (cardIds.length) writes.push(env.DB.prepare(`${insert} changes()=?3`).bind(memberId,desired,raw.length));
+  }
+  step?.("readback");
+  const snapshotQuery=slots(env.DB,memberId);
+  // D1 rejects the atomic batch as a whole. Do not split it for diagnostics.
+  step?.("write");
+  const results=await env.DB.batch<{card_id:number}>([...writes,snapshotQuery]);
+  step?.("readback");
+  const snapshot=results[results.length-1];
   const saved=JSON.stringify(snapshot.results.map(row=>String(row.card_id)));
   if (saved===desired) return present(selected,lang,adult);
   if (saved===JSON.stringify(raw)) throw failure("pin_unavailable",lang);

@@ -63,7 +63,7 @@ import { HEAT_CRON, syncHeat } from "./heat";
 import { transferGateRoutes, isTransferHeld } from './draft-transfer-gate';
 import { syncCardQualityPlay } from './card-quality-play-sync';
 import { edgeRequest } from './client-ip';
-import { invalidPinOrder, parsePinOrder, pinAction, profilePins, readPins, savePins } from "./author-card-pins";
+import { type PinSaveStep, invalidPinOrder, parsePinOrder, pinAction, profilePins, readPins, savePins } from "./author-card-pins";
 import { bumpOp, bumpApiProxy, failureRoute, refreshRewardBacklog } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { apiProxyRequestPath, proxyApi } from './api-proxy';
@@ -165,7 +165,7 @@ import {scheduledFailureKind} from './scheduled-failure';
 import {reconcileUnfencedPublications,releaseEventCards,runWorkReconciliation,WORK_RECONCILE_CRON} from './work-reconcile';
 import {workPolicyGateway} from "./work-policy";
 import {AGGREGATE_RESPONSE_TTL_SECONDS,filterPublicRows,currentCardAccess,unlistedCardRow,proveCachedPublicAggregates,proveScheduledPublicCatalog,type VisibilityReadSurface} from './work-read';
-import { d1FailureCode, d1ReadFailure, d1TransientFailure, d1RejectedInQueue, aggregateProofFailure, AggregateProofExpired, AggregateProofRevisionChanged, publicReadFailureDetail, VisibilityProviderUnavailable } from './work-read-failures';
+import { d1DiagnosticMessage, d1FailureCode, d1ReadFailure, d1TransientFailure, d1RejectedInQueue, aggregateProofFailure, AggregateProofExpired, AggregateProofRevisionChanged, publicReadFailureDetail, VisibilityProviderUnavailable } from './work-read-failures';
 import { cardAuthorMemberSql, providerOf, requestIdentity, reviewerRole, isHumanReviewer, isReviewAgent, memberByHandle, memberNsfw, memberProfile, missingMemberStatements, requireMember, requireReviewer, resolveMember, updateMemberNsfw, viewerAllowsNsfw, memberHiddenTags, updateMemberHiddenTags } from "./members";
 import { followList, ownFollowVisibility, parseFollowVisibility, publicFollowStats, updateFollowVisibility } from "./follow-visibility";
 import { configuredProviders, hasChat, parseProvider, requireConfigured, DEFAULT_PROVIDER, PROVIDER_NAMES, type ProviderId, reviewEnabled, responseProvider } from "./providers";
@@ -241,7 +241,7 @@ function failureReason(...errors: unknown[]) {
   return reasons.find(reason => reason !== "d1_other") ?? reasons.at(0) ?? "other";
 }
 
-const app = new Hono<{ Bindings: Env; Variables: { ev: Pending; summaryFailure?: ReturnType<typeof failureReason> } }>();
+const app = new Hono<{ Bindings: Env; Variables: { ev: Pending; pinStep?: PinSaveStep; summaryFailure?: ReturnType<typeof failureReason> } }>();
 
 // The session exclusion check can itself fail before analytics is safe.
 // Count only an allowlisted template and reason, never a URL or identity.
@@ -514,7 +514,14 @@ app.onError(async (err, c) => {
   }
   if (ev) ev.outcome = "internal";
   const d1Code = d1FailureCode(err);
-  console.error("unhandled_error", { category: publicReadFailureDetail(err), ...(d1Code ? { d1Code } : {}) });
+  const d1Message = d1DiagnosticMessage(err);
+  const pinStep = c.get("pinStep");
+  console.error("unhandled_error", {
+    category: publicReadFailureDetail(err),
+    ...(d1Code ? { d1Code } : {}),
+    ...(d1Message ? { d1Message } : {}),
+    ...(pinStep ? { pinStep } : {}),
+  });
   const shell = await siteErrorShell(c.req.raw, c.req.path, c.env);
   if (shell) {
     if (ev) {
@@ -2185,7 +2192,8 @@ app.put("/v1/me/card-pins", bodyLimit({maxSize:4096, onError:async c=>{
     const member = await requireMember(c);
     const order = parsePinOrder(await c.req.json().catch(()=>null), lang(c));
     action = pinAction(order);
-    const result = await savePins(c.env, member.id, lang(c), await viewerAllowsNsfw(c), order);
+    const result = await savePins(c.env, member.id, lang(c), await viewerAllowsNsfw(c), order, step => c.set("pinStep", step));
+    c.set("pinStep", undefined);
     await bumpOp(c.env.DB, "author_card_pin", action, "ok");
     return c.json(result);
   } catch (error) {

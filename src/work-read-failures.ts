@@ -98,6 +98,38 @@ export function d1FailureCode(error: unknown): string | undefined {
   return D1_CODES.find(([code, pattern]) => causes.some(cause => pattern.test(cause.message) || ('code' in cause && String(cause.code) === code)))?.[0];
 }
 
+// D1 messages may echo SQL, bindings or user-defined trigger text. Only emit
+// fixed diagnostic words, including when an identifier is short or unquoted.
+const DIAGNOSTIC_WORDS = new Set(`
+  malformed JSON path error invalid escape string blob or too big large small
+  no such table column index view function trigger module database schema main
+  near at offset syntax incomplete input ambiguous name has named duplicate
+  foreign key mismatch references PRIMARY KEY UNIQUE NOT NULL CHECK constraint failed
+  datatype type value integer overflow number of arguments wrong to unrecognized token
+  many SQL variables terms in compound expression tree is maximum depth parser stack
+  recursion recursive limit exceeded query long pattern LIKE GLOB complex out memory
+  cannot modify because it a view readonly read-only write attempt locked busy transaction
+  within commit rollback statements progress interrupted aborted authorized not allowed
+  misuse aggregate window functions use virtual missing required disk image full
+  internal logic I/O bind parameter range values for columns rows returned
+  overloaded timeout timed reset network connection lost operation storage
+`.trim().split(/\s+/));
+
+export function d1DiagnosticMessage(error: unknown): string | undefined {
+  const source = d1Causes(error, false).find(cause => D1_ERROR.test(cause.message));
+  if (!source) return;
+  const input = source.message.slice(0, 1024).replace(D1_ERROR, '').replace(/:\s*SQLITE_[A-Z_]+\s*$/, '');
+  // Consume whole quoted spans, including doubled quotes and unterminated tails.
+  const words = input.replace(/'(?:''|\\.|[^'\\])*'?|"(?:""|\\.|[^"\\])*"?|`[^`]*`?|\[[^\]]*\]?/gs, ' ? ')
+    .split(/[\s:]+/).filter(Boolean);
+  const safe: string[] = [];
+  for (const word of words) {
+    if (DIAGNOSTIC_WORDS.has(word)) safe.push(word);
+    else if (safe.at(-1) !== '?') safe.push('?');
+  }
+  return safe.join(' ').slice(0, 160) || '?';
+}
+
 /** A write may be retried after an explicit queue rejection, before SQL ran. Other 7429 messages leave the write's outcome unknown. */
 export function d1RejectedInQueue(error: unknown): boolean {
   if (d1ReadFailure(error) !== 'd1_overloaded') return false;

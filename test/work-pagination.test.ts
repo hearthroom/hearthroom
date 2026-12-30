@@ -7,7 +7,7 @@ import {publicCandidates,publicCandidatePage,publicPosition} from '../src/work-p
 import {getCard,upsertCard} from '../src/cards';
 import {DEFAULT_PROVIDER} from '../src/providers';
 import {buildSearchBody,buildSearchName,buildSearchText} from '../src/upstream';
-import {identities,makeMember,resetDb,restoreUpstream,role} from './helpers';
+import {bearer,identities,makeMember,resetDb,restoreUpstream,role} from './helpers';
 beforeEach(resetDb);afterEach(()=>{vi.restoreAllMocks();restoreUpstream();});
 async function fixture(count=5, sourceIds: readonly string[] = []){
  const member=await makeMember(11),ids:string[]=[],denied=new Set<string>();
@@ -377,4 +377,75 @@ it("rejects an obsolete profile cursor when the author changes the pinned order"
  const stale=await page(query+'&offset=2&cursor='+encodeURIComponent(first.body.nextCursor));
  expect(stale.response.status).toBe(400);
  expect(stale.body.error).toBe('invalid_cursor');
+});
+
+it("pins public managed cards with work, identity and connection ownership through the real PUT",async()=>{
+ const {ids,batches}=await fixture(4);
+ identities({"author-token":11});
+ const member=await makeMember(11);
+ const second=await makeMember(22);
+ await env.DB.prepare("INSERT INTO member_connections(provider,external_id,owner_member_id,linked_at) VALUES('arkolink','11',?,1)").bind(member).run();
+ const cards=(await env.DB.prepare('SELECT CAST(id AS TEXT) id FROM cards ORDER BY registered_at DESC').all<{id:string}>()).results.map(row=>row.id);
+ const put=async(expectedIds:string[],cardIds:string[])=>{
+  const ctx=createExecutionContext();
+  const res=await worker.fetch(new Request("https://c.test/v1/me/card-pins?lang=zh-Hant",{
+   method:"PUT",headers:{...bearer(),"Content-Type":"application/json"},body:JSON.stringify({expectedIds,cardIds}),
+  }),testEnv(),ctx);
+  await waitOnExecutionContext(ctx);
+  return {status:res.status,body:await res.json<{error?:string;pins:{id:string}[]}>()};
+ };
+ const first=await put([],cards.slice(0,1));
+ expect(first.status).toBe(200);
+ expect(first.body.pins.map(p=>p.id)).toEqual(cards.slice(0,1));
+ expect(batches).toEqual([1]);
+ const full=await put(cards.slice(0,1),cards.slice(0,3));
+ expect(full.status).toBe(200);
+ await env.DB.prepare("UPDATE works SET member_id=? WHERE source_role_id=?").bind(second,ids[3]).run();
+ const mismatch=await put(cards.slice(0,3),cards.slice(1));
+ expect(mismatch).toMatchObject({status:403,body:{error:"pin_unavailable"}});
+ expect((await put(cards.slice(0,3),[])).status).toBe(200);
+});
+
+it("saves pins without a writable view, keeping the previous order on a failed replacement",async()=>{
+ await fixture(4);
+ const {savePins,profilePins}=await import('../src/author-card-pins');
+ const member=await makeMember(11);
+ const cards=(await env.DB.prepare('SELECT CAST(id AS TEXT) id FROM cards ORDER BY registered_at DESC').all<{id:string}>()).results.map(row=>row.id);
+ const db=new Proxy(env.DB,{get(target,key){
+  if(key==="prepare")return (sql:string)=>{
+   if(/\bauthor_pin_orders\b/i.test(sql)) throw new Error("Pin order view unavailable");
+   return target.prepare(sql);
+  };
+  const value=Reflect.get(target,key);
+  return typeof value==="function"?value.bind(target):value;
+ }});
+ const save=(expectedIds:string[],cardIds:string[])=>savePins({...testEnv(),DB:db},member,"en",false,{expectedIds,cardIds});
+ const original=cards.slice(0,3);
+ await save([],original);
+ const swapped=[cards[1],cards[0],cards[2]];
+ await save(original,swapped);
+ expect(await profilePins(db,member)).toEqual(swapped);
+ // A conflicting unique slot makes the second statement fail after deletion.
+ const other=await makeMember(22);
+ await env.DB.prepare("INSERT INTO author_card_pins VALUES(?,0,?)").bind(other,cards[3]).run();
+ await expect(save(swapped,cards.slice(1))).rejects.toThrow(/UNIQUE/);
+ expect(await profilePins(db,member)).toEqual(swapped);
+ await save(swapped,[]);
+ expect(await profilePins(db,member)).toEqual([]);
+});
+
+it("does not resurrect pins when another device clears them during visibility proof",async()=>{
+ await fixture(4);
+ const {savePins,profilePins}=await import('../src/author-card-pins');
+ const member=await makeMember(11);
+ const cards=(await env.DB.prepare('SELECT CAST(id AS TEXT) id FROM cards ORDER BY registered_at DESC').all<{id:string}>()).results.map(row=>row.id);
+ const before=cards.slice(0,2);
+ await savePins(testEnv(),member,"en",false,{expectedIds:[],cardIds:before});
+ const proof=vi.mocked(globalThis.fetch).getMockImplementation()!;
+ vi.mocked(globalThis.fetch).mockImplementationOnce(async(input,init)=>{
+  await env.DB.prepare("DELETE FROM author_card_pins WHERE member_id=?").bind(member).run();
+  return proof(input,init);
+ });
+ await expect(savePins(testEnv(),member,"en",false,{expectedIds:before,cardIds:cards.slice(1,3)})).rejects.toMatchObject({status:409});
+ expect(await profilePins(env.DB,member)).toEqual([]);
 });

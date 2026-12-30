@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import { expect, it } from 'vitest';
-import { AggregateProofD1ScanError, d1FailureCode, d1ReadFailure, d1TransientFailure, publicReadFailureDetail } from '../src/work-read-failures';
+import { d1DiagnosticMessage, AggregateProofD1ScanError, d1FailureCode, d1ReadFailure, d1TransientFailure, publicReadFailureDetail } from '../src/work-read-failures';
 import { scheduledFailureKind } from '../src/scheduled-failure';
 
 const scan = (message: string) => new AggregateProofD1ScanError('scan', { cause: new Error(message) });
@@ -77,4 +77,18 @@ it("recognises D1's own report of a missing result column", async () => {
   expect(d1ReadFailure(error)).toBe('d1_other');
   expect(d1FailureCode(error)).toBe('D1_COLUMN_NOTFOUND');
   expect(scheduledFailureKind(error)).toBe('d1_other');
+});
+
+it('retains only bounded diagnostic words from D1, even for wrapped errors with embedded inputs', () => {
+  const detail = (text:string) => d1DiagnosticMessage(new Error('app', {cause:new Error('D1_ERROR: '+text)}));
+  expect(detail('cannot modify author_pin_orders because it is a view: SQLITE_ERROR')).toBe('cannot modify ? because it is a view');
+  expect(detail('malformed JSON: SQLITE_ERROR')).toBe('malformed JSON');
+  expect(detail("no such column: 'database error' at offset 12345: SQLITE_ERROR")).toBe('no such column ? at offset ?');
+  expect(detail('near "syntax error": syntax error')).toBe('near ? syntax error');
+  expect(detail("near 'secret''database': syntax error")).toBe('near ? syntax error');
+  expect(detail("no such table: [database error]")).toBe('no such table ?');
+  expect(detail('constraint failed: abc@example.test 98765 127.0.0.1 short 短字串 SELECT * FROM members '+ 'x'.repeat(200))).toBe('constraint failed ?');
+  expect(detail('database error: "unclosed database error')).toBe('database error ?');
+  expect(detail('too many SQL variables '.repeat(60))!.length).toBeLessThanOrEqual(160);
+  expect(d1DiagnosticMessage(new Error('application error SQLITE_ERROR'))).toBeUndefined();
 });

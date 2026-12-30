@@ -1,5 +1,6 @@
-import { env, SELF } from "cloudflare:test";
-import { afterEach, beforeEach, expect, it } from "vitest";
+import worker from "../src/index";
+import { createExecutionContext, waitOnExecutionContext, env, SELF } from "cloudflare:test";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { bearer, identities, makeDiscoveryReader, makeMember, resetDb, restoreUpstream, testHandle } from "./helpers";
 import { opsMetrics } from "../src/ops-metrics";
 
@@ -125,4 +126,72 @@ it("counts oversized saves and returns the same localized refusal as an invalid 
   expect(tooLarge.status).toBe(400);
   expect(await body(tooLarge)).toEqual(await body(invalid));
   expect(await opsMetrics(env.DB)).toContain('hearthroom_author_card_pins_total{action="save",outcome="denied"} 2');
+});
+
+it.each(["candidates","visibility","write","readback"])("marks a PUT D1 failure at %s without exposing the request",async step=>{
+  const error=new Error("D1_ERROR: malformed JSON: 'private fixture 100001': SQLITE_ERROR");
+  let batches=0;
+  const db=new Proxy(env.DB,{get(target,key){
+    if(key==="withSession") return undefined;
+    if(key==="prepare") return (sql:string)=>{
+      if(step==="visibility" && sql.includes("CROSS JOIN managed_work_access")) throw error;
+      return target.prepare(sql);
+    };
+    if(key==="batch") return async (queries:D1PreparedStatement[])=>{
+      batches++;
+      if(step==="readback" && batches===2) return [{},{results:[{card_id:Number(b)}]}];
+      if((step==="candidates" && batches===1)||(step==="write" && batches===2)||(step==="readback" && batches===3)) throw error;
+      return target.batch(queries);
+    };
+    const value=Reflect.get(target,key);
+    return typeof value==="function"?value.bind(target):value;
+  }});
+  const log=vi.spyOn(console,"error").mockImplementation(()=>{});
+  try {
+    const ctx=createExecutionContext();
+    const response=await worker.fetch(new Request(endpoint,{
+      method:"PUT",headers:{...bearer("author-token"),"Content-Type":"application/json"},
+      body:JSON.stringify({expectedIds:[],cardIds:[a]}),
+    }),{...env,DB:db},ctx);
+    await waitOnExecutionContext(ctx);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({error:"internal error"});
+    expect(log.mock.calls).toEqual([["unhandled_error",{category:"public_d1_other",d1Code:"SQLITE_ERROR",d1Message:"malformed JSON ?",pinStep:step}]]);
+  } finally { log.mockRestore(); }
+});
+
+it("returns 409 and the winning order when another PUT wins just before the write batch", async () => {
+  const original=[a,b], winner=[b,a];
+  expect((await save([],original)).status).toBe(200);
+  let replacing=false, removed:number|undefined;
+  const db=new Proxy(env.DB,{get(target,key){
+    if(key==="withSession") return undefined;
+    if(key==="prepare") return (sql:string)=>{
+      if(sql.startsWith("DELETE FROM author_card_pins")) replacing=true;
+      return target.prepare(sql);
+    };
+    if(key==="batch") return async (queries:D1PreparedStatement[])=>{
+      if(!replacing) return target.batch(queries);
+      replacing=false;
+      // Both requests saw the same nonempty order. Commit the other one first.
+      expect((await save(original,winner)).status).toBe(200);
+      const results=await target.batch(queries);
+      removed=results[0].meta.changes;
+      return results;
+    };
+    const value=Reflect.get(target,key);
+    return typeof value==="function"?value.bind(target):value;
+  }});
+  const ctx=createExecutionContext();
+  const response=await worker.fetch(new Request(endpoint,{
+    method:"PUT",headers:{...bearer("author-token"),"Content-Type":"application/json"},
+    body:JSON.stringify({expectedIds:original,cardIds:[a,c]}),
+  }),{...env,DB:db},ctx);
+  await waitOnExecutionContext(ctx);
+  expect(removed).toBe(0);
+  expect(response.status).toBe(409);
+  const result=await body(response);
+  expect(result.error).toBe("pins_changed");
+  expect(result.pins.map(pin=>pin.id)).toEqual(winner);
+  expect(await current()).toEqual(winner);
 });
