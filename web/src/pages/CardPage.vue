@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vBottomBar } from "@/lib/bottom-bar";
 import { BOARD_PATH } from "@/lib/board-path";
 import { stageAvailable } from "@stage-site";
 /**
@@ -654,7 +655,7 @@ watch(
 
           <!-- 主行動：桌機在這一列；手機固定在畫面最底部（見樣式），不會落到第一屏外 -->
           <div class="role__actions">
-            <div class="role__cta">
+            <div class="role__cta" v-bottom-bar>
               <CardPlatforms v-if="stageAvailable" class="role__platforms" :card-id="card.id" :provider="card.provider" :card-number="card.num" :pending="platformsRequest" :intro="playIntro" :before-play="beforePlay" @platforms="onPlatforms" />
               <LibraryToggle v-if="listed" kind="favorites" :target="card.id" @count="card.favoriteCount = $event" />
               <ShareMenu data-tour="card-share" :url="shareUrl" :short-copy-key="shortCopyKey"

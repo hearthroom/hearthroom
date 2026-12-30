@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "手機上的安裝提示不會再蓋住畫面底部的按鈕。",
+    "zh-Hans": "手机上的安装提示不会再挡住屏幕底部的按钮。",
+    "en": "On phones, the install prompt no longer covers the buttons at the bottom of the screen.",
+    "ja": "スマートフォンで、インストールの案内が画面下部のボタンに重ならなくなりました。",
+    "ko": "휴대폰에서 설치 안내가 더 이상 화면 아래 버튼을 가리지 않아요."
+  }
+}

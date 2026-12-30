@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { vBottomBar } from "@/lib/bottom-bar";
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { confirmDialog, confirmForm } from "@/lib/confirm";
@@ -225,7 +226,7 @@ async function submit(command:Command) {
       <p v-if="current.decidedAt">{{ display(current.decidedBy) }} · {{ dateTime(current.decidedAt) }}</p>
       <p v-if="current.decisionNote" class="description">{{ current.decisionNote }}</p>
       <p v-if="current.readOnlyReason && !current.canApprove && pending" class="notice">{{ t(['version_changed','stale','moderation_version_changed'].includes(current.readOnlyReason)?'moderationV2.stale':'moderationV2.readOnly') }}</p>
-      <div v-if="decisions && (current.canApprove || current.canReject)" class="decisions">
+      <div v-if="decisions && (current.canApprove || current.canReject)" class="decisions" v-bottom-bar>
         <button class="btn btn--lg" data-decision="reject" :disabled="!allowed || !current.canReject" @click="submit('reject')">{{ t('moderationV2.reject') }}</button>
         <button class="btn btn--lg btn--primary" data-decision="approve" :disabled="!allowed || !approve" @click="submit('approve')">{{ t('moderationV2.approve') }}</button>
       </div>

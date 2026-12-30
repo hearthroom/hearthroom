@@ -203,8 +203,9 @@ describe("作者寫的介紹", () => {
  */
 describe("開始對話搆得到", () => {
   it("遊玩區在身分列裡、分級標示緊跟在後；右欄的高度寫進 --side-h", async () => {
-    let resize: (() => void) | null = null;
-    vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { resize = cb; } observe() {} disconnect() {} });
+    // 頁面上不只一個觀察器（底部操作列也量自己的高度），全部記下來一起觸發
+    const resizes: (() => void)[] = [];
+    vi.stubGlobal("ResizeObserver", class { constructor(cb: () => void) { resizes.push(cb); } observe() {} unobserve() {} disconnect() {} });
     await fetchBoard();
     const root = await mountCard("/cards/role-abc");
     const hero = root.querySelector<HTMLElement>(".role__hero")!;
@@ -212,8 +213,8 @@ describe("開始對話搆得到", () => {
     expect(root.querySelector(".role__body .role__platforms")).toBeNull();
     const side = root.querySelector<HTMLElement>(".role__side")!;
     Object.defineProperty(side, "offsetHeight", { configurable: true, get: () => 1240 });
-    expect(resize, "右欄要被量高度").not.toBeNull();
-    resize!();
+    expect(resizes.length, "右欄要被量高度").toBeGreaterThan(0);
+    for (const resize of resizes) resize();
     expect(side.style.getPropertyValue("--side-h")).toBe("1240px");
   });
 });

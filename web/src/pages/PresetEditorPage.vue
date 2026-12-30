@@ -9,6 +9,7 @@
  * 哪條要調整、哪條不支援，以服務端 analyze 為準；編輯中停手半秒就重判一次。
  * 每次儲存是一個新版本：已經在用舊版本的對話不會跟著變，要用新版得在畫布裡自己換。
  */
+import { vBottomBar } from "@/lib/bottom-bar";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, toRaw, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
@@ -555,7 +556,7 @@ onBeforeUnmount(() => { window.removeEventListener("beforeunload", guard); clear
 
       </div>
 
-      <footer class="preset-editor__foot">
+      <footer class="preset-editor__foot" v-bottom-bar>
         <div class="preset-editor__state" role="status">
           <template v-if="unconfirmed"><strong>{{ $t("preset.editor.saveUnconfirmed") }}</strong> <span class="subtle">{{ $t("preset.editor.saveUnconfirmed.hint") }}</span></template>
           <template v-else-if="dirty && nativeBlocked.length"><span data-testid="preset-native-blocked">{{ $t("preset.error.native") }} {{ nativeBlocked.join($t("preset.setting.separator")) }}</span></template>

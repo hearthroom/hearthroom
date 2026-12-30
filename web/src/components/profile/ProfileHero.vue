@@ -7,6 +7,7 @@
  * 頂部那組捲出視窗而且有修改時，視窗底部才浮出同一組（玩家回報 2026-11-01：大螢幕上只有底部那組，離表單太遠看不到）。
  * 封面往下淡出成封面同色系的淺色（白天）或深色（深色模式），不往白底淡——那樣中段會是髒灰色。
  */
+import { vBottomBar } from '@/lib/bottom-bar';
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { RouterLink, onBeforeRouteLeave, onBeforeRouteUpdate } from 'vue-router';
@@ -293,7 +294,7 @@ defineExpose({ begin });
 
     <Teleport to="body">
       <Transition name="savebar">
-        <div v-if="showBar" class="savebar" :inert="(headerOverlays?.size ?? 0) > 0" role="region" :aria-label="$t('profile.editing')">
+        <div v-if="showBar" class="savebar" v-bottom-bar :inert="(headerOverlays?.size ?? 0) > 0" role="region" :aria-label="$t('profile.editing')">
           <span class="savebar__state"><span class="savebar__dot" aria-hidden="true" />{{ $t('profile.unsaved') }}</span>
           <button type="button" class="btn savebar__discard" :disabled="busy" @click="cancel">{{ $t('dialog.cancel') }}</button>
           <button type="button" class="btn btn--primary" :disabled="!canSave" @click="save">{{ busy ? $t('community.saving') : $t('profile.save') }}</button>

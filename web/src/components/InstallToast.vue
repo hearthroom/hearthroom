@@ -76,16 +76,19 @@ function onLater() { track("pwa_install_later"); dismissInstall(); }
 </template>
 
 <style scoped>
-/* 手機：貼底、左右留邊；寬螢幕：右下角一張卡。壓在一般提示（.toast，90）之上、確認框（110）之下 */
+/* 手機：貼底、左右留邊；寬螢幕：右下角一張卡。壓在一般提示（.toast，90）之上、確認框（110）之下。
+   頁面有貼底操作列時停在它上面（lib/bottom-bar.ts） */
 .install {
   position: fixed; z-index: 95;
-  left: var(--s-3); right: var(--s-3); bottom: calc(var(--s-3) + env(safe-area-inset-bottom));
+  left: var(--s-3); right: var(--s-3); bottom: calc(var(--s-3) + max(env(safe-area-inset-bottom, 0px), var(--bottom-bar, 0px)));
   padding: var(--s-4); border-radius: var(--r-lg);
   background: var(--surface); color: var(--text);
   box-shadow: 0 0 0 1px var(--line), var(--shadow-md);
+  /* 底部操作列出現或收起時跟著滑過去，不要跳 */
+  transition: bottom var(--dur) var(--ease);
 }
 @media (min-width: 720px) {
-  .install { left: auto; width: 380px; right: var(--s-5); bottom: calc(var(--s-5) + env(safe-area-inset-bottom)); }
+  .install { left: auto; width: 380px; right: var(--s-5); bottom: calc(var(--s-5) + max(env(safe-area-inset-bottom, 0px), var(--bottom-bar, 0px))); }
 }
 .install--over-stage { z-index: 2147483000; }
 /* 頂層（popover）：把瀏覽器給 popover 的預設外觀還原成提示卡自己的樣式。

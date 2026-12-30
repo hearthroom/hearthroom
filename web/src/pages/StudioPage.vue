@@ -8,6 +8,7 @@
  * 一次可以送好幾個：每個生成各自輪詢，互不擋。同一次送出沿用同一把 Idempotency-Key，連線斷掉重送不多扣。
  * 描述只記在這台裝置（studio.ts）；紀錄讀 Harbor，換頁、重新整理、在 CLI 生的都看得到。
  */
+import { vBottomBar } from "@/lib/bottom-bar";
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
 import { useRoute } from "vue-router";
@@ -562,7 +563,7 @@ const nameFor = (entry: Entry, index: number) => defaultName(entry.recipe?.promp
         />
       </section>
 
-      <div class="dock">
+      <div class="dock" v-bottom-bar>
         <p v-if="planError" class="notice notice--error dock__notice" role="alert">{{ planError }}</p>
         <p v-else-if="notice" class="notice dock__notice" role="status">{{ notice }}</p>
         <StudioComposer ref="composer" :models="imageGen.models" :uploading="uploading" :agent="planEstimate" :planning="planning" @submit="submit" @plan="plan" @pick-library="picking = true" @upload="uploadReference" />

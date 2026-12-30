@@ -7,6 +7,7 @@
  * 整頁固定「晴空」淺色（[data-tone=sky] 的一組變數只在這裡），不跟系統深色；站台其他頁照舊。
  * 封面牆、文章、更新紀錄各自請求，失敗或為空時只有那一區不輸出。
  */
+import { vBottomBar } from "@/lib/bottom-bar";
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { RouterLink, useRoute } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -249,7 +250,7 @@ onBeforeUnmount(() => {
     </div>
 
     <!-- 手機固定動作列 -->
-    <div class="dock" :class="{ 'dock--on': dock }" :aria-hidden="!dock">
+    <div class="dock" v-bottom-bar="dock" :class="{ 'dock--on': dock }" :aria-hidden="!dock">
       <RouterLink :to="startTo" class="btn btn--lg lp-primary" :tabindex="dock ? undefined : -1" @click="tap('dock')">{{ t("landing.hero.playCta") }}</RouterLink>
     </div>
   </div>

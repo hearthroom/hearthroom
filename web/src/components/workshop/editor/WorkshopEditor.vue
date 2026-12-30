@@ -15,6 +15,7 @@
  *
  * 寫卡頁的元件原樣沿用（世界書、正規表示式、開局、橫式背景圖），不 fork。
  */
+import { vBottomBar } from "@/lib/bottom-bar";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
@@ -766,7 +767,7 @@ watch(error, async (text) => {
         </div>
       </div>
 
-      <div class="ws-ed__bar">
+      <div class="ws-ed__bar" v-bottom-bar>
         <span v-if="dirty" class="subtle ws-ed__unsaved">{{ $t("editor.unsaved") }}</span>
         <button type="button" class="btn" data-trial-open @click="trialOpen = true">
           <svg viewBox="0 0 16 16" width="14" height="14" fill="currentColor" aria-hidden="true"><path d="M5 3.5v9l7-4.5-7-4.5Z" /></svg>
