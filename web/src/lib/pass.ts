@@ -76,7 +76,7 @@ type PassSession = {
 
 /** 完成任務後重讀星級。若已有讀取在路上，等該請求結束，再讀提交完成之後的資料。 */
 export function refreshPassProgress(session: PassSession, id: number | undefined): void {
-  if (!id || session.me?.accountNumId !== id || !saleOpenAt(Date.now()) || !festiveOn()) return;
+  if (!id || session.me?.accountNumId !== id || !eventOpenAt(Date.now()) || !festiveOn()) return;
   const member = String(id);
   const previous = inflight?.member === member ? inflight : null;
   if (previous?.queued) return;
@@ -173,12 +173,12 @@ export function packCompare(usdMicro: number, total: number): { regular: number;
 }
 const DAY = 86_400_000;
 /**
- * 從現在起每天把星星任務做滿，到停止累積（saleEndsAt）最多升到幾級：今天沒領的任務各 1 顆，之後每天 4 顆，
+ * 從現在起每天把星星任務做滿，到停止累積（活動結束）最多升到幾級：今天沒領的任務各 1 顆，之後每天 4 顆，
  * 加倍日 ×2（同 Harbor seasonpass/stars.go）。活動後期才開始的人升不滿，購買卡照這個寫，不說升滿。
  */
 export function reachableLevel(p: Pass, now: number): number {
   let stars = p.stars;
-  for (let d = SALE_START; d < Date.parse(p.saleEndsAt ?? XMAS_2026.sale.end); d += DAY) {
+  for (let d = SALE_START; d < EVENT_END; d += DAY) {
     if (d + DAY <= now) continue;
     // 營業日從 04:00（台北）開始，d 本身就是那天 04:00
     const per = (XMAS_2026.doubleDays as readonly string[]).includes(new Date(d + 8 * 3_600_000).toISOString().slice(0, 10)) ? 2 : 1;
@@ -192,7 +192,7 @@ export const upgradeCredits = (p: Pass): number => rowCredits(p.rows.plus, p.lev
 export function projectedTooLate(p: Pass): boolean {
   if (!p.projectedMaxOn) return false;
   // 營業日從當天 04:00（台北）開始，見 shared/xmas-2026.ts
-  return Date.parse(`${p.projectedMaxOn}T04:00:00+08:00`) >= Date.parse(p.saleEndsAt ?? XMAS_2026.sale.end);
+  return Date.parse(`${p.projectedMaxOn}T04:00:00+08:00`) >= EVENT_END;
 }
 
 /** 讀開關最多等這麼久；逾時當作讀不到 */
@@ -211,14 +211,16 @@ export function xmasSwitch(): Promise<Xmas2026Mode> {
 
 export const SALE_START = Date.parse(XMAS_2026.sale.start);
 export const SALE_END = Date.parse(XMAS_2026.sale.end);
-export const saleOpenAt = (now: number): boolean => now >= SALE_START && now < SALE_END;
+/** 聖誕星與等級累積到這一刻，比停止販售晚一天 */
+export const EVENT_END = Date.parse(XMAS_2026.eventEnd);
+export const eventOpenAt = (now: number): boolean => now >= SALE_START && now < EVENT_END;
 /** 活動的時刻：台北時間（簡中寫北京时间、英文寫 UTC+8，時區名在字串裡）；日文、韓文換成當地時間 */
 export const eventClock = (ms: number, locale: string): string => new Intl.DateTimeFormat(locale, {
   month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
   timeZone: ({ ja: "Asia/Tokyo", ko: "Asia/Seoul" } as Record<string, string>)[locale] ?? "Asia/Taipei",
 }).format(ms);
 /** 活動最後一個營業日（結束時刻往前一天，落在 04:00 換日之後） */
-export const SALE_LAST_DAY = SALE_END - 86_400_000;
+export const EVENT_LAST_DAY = EVENT_END - 86_400_000;
 
 /** 付款沿用月卡的付款頁：商品代號 pass_xmas2026_basic|plus|upgrade */
 export const passCheckout = (product: Product, back?: string): string => planUrl(`pass_${XMAS_2026.pass}_${product}`, back);

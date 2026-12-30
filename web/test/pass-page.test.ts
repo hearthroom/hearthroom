@@ -206,18 +206,18 @@ describe("通行證頁", () => {
   });
 
   it("活動後期星星不夠升滿：卡片寫每天做滿任務最多升到幾級、共得多少，不再說升滿", async () => {
-    // 12/30（加倍日）中午、0 顆星、今天四項都還沒領：最多 8 顆，到 Lv3
+    // 12/30（加倍日）中午、0 顆星、今天四項都還沒領：加上 12/31 的 4 顆最多 12 顆，到 Lv5
     at("2026-12-30T12:00:00+08:00");
     const none = { progress: 0, target: 1, claimed: false };
     reply = () => json({ pass: passOf("free", 0, { stars: 0, doubleToday: true, projectedMaxOn: null, today: { checkin: none, chat5: none, chat15: none, rotation: none } }), owned: [] });
     await mount();
     const card = (x: string) => el.querySelector(`[data-card="${x}"]`)!;
-    expect(card("basic").textContent).toContain("Lv.3");
-    expect(card("basic").querySelector("[data-total]")?.textContent).toBe("24,000 credits");
-    // 比同價點數包少：不寫倍數，只寫平常儲值拿多少
+    expect(card("basic").textContent).toContain("Lv.5");
+    expect(card("basic").querySelector("[data-total]")?.textContent).toBe("30,000 credits");
+    // 不比同價點數包多：不寫倍數，只寫平常儲值拿多少
     expect(card("basic").querySelector("[data-vs]")?.textContent).toBe("The same $5 top-up gets 30,000 credits");
-    expect(card("plus").querySelector("[data-total]")?.textContent).toBe("96,000 credits");
-    expect(card("free").querySelector("[data-total]")?.textContent).toBe("700 credits");
+    expect(card("plus").querySelector("[data-total]")?.textContent).toBe("120,000 credits");
+    expect(card("free").querySelector("[data-total]")?.textContent).toBe("1,400 credits");
     expect(el.querySelector('[data-buy="basic"]')).not.toBeNull();
   });
 
@@ -225,16 +225,18 @@ describe("通行證頁", () => {
     const none = { progress: 0, target: 1, claimed: false };
     const zero = { stars: 0, projectedMaxOn: null, today: { checkin: none, chat5: none, chat15: none, rotation: none } };
     const base = passOf("free", 0, zero) as unknown as Pass;
-    // 12/26：4＋4＋4＋8＋8＝28，到 Lv9
-    expect(reachableLevel(base, Date.parse("2026-12-26T12:00:00+08:00"))).toBe(9);
+    // 12/27：4＋4＋8＋8＋4＝28，到 Lv9（聖誕星收到 1/1 04:00）
+    expect(reachableLevel(base, Date.parse("2026-12-27T12:00:00+08:00"))).toBe(9);
     // 12/25：32，滿級
     expect(reachableLevel(base, Date.parse("2026-12-25T12:00:00+08:00"))).toBe(10);
     // 12/26 凌晨 03:00 還算 12/25 那個業務日
     expect(reachableLevel(base, Date.parse("2026-12-26T03:00:00+08:00"))).toBe(10);
     // 已有的星星與已達的等級不會被算低
-    expect(reachableLevel(passOf("free", 5, { ...zero, stars: 12 }) as unknown as Pass, Date.parse("2026-12-30T12:00:00+08:00"))).toBe(7);
+    expect(reachableLevel(passOf("free", 5, { ...zero, stars: 12 }) as unknown as Pass, Date.parse("2026-12-30T12:00:00+08:00"))).toBe(8);
+    // 停止販售後的 12/31 還能收集星星
+    expect(reachableLevel(passOf("free", 4, { ...zero, stars: 9 }) as unknown as Pass, Date.parse("2026-12-31T05:00:00+08:00"))).toBe(5);
     // 活動結束後：就是現在的等級
-    expect(reachableLevel(passOf("free", 4, { ...zero, stars: 9 }) as unknown as Pass, Date.parse("2026-12-31T05:00:00+08:00"))).toBe(4);
+    expect(reachableLevel(passOf("free", 4, { ...zero, stars: 9 }) as unknown as Pass, Date.parse("2027-01-01T05:00:00+08:00"))).toBe(4);
   });
 
   it("付費卡列出隨方案永久附贈的名稱顏色，不列期限；滿級徽章三種稀有度", async () => {
@@ -322,7 +324,7 @@ describe("通行證頁", () => {
     at(now);
     const none = { progress: 0, target: 1, claimed: false };
     reply = () => json({ pass: passOf("free", level, {
-      stars, projectedMaxOn: "2026-12-31", today: { checkin: none, chat5: none, chat15: none, rotation: none },
+      stars, projectedMaxOn: "2027-01-01", today: { checkin: none, chat5: none, chat15: none, rotation: none },
     }), owned: [] });
     await mount();
     expect(el.querySelector(".pass-me__lv")).not.toBeNull();
@@ -339,7 +341,7 @@ describe("通行證頁", () => {
       stars: 0, doubleToday: true, projectedMaxOn, today: { checkin: none, chat5: none, chat15: none, rotation: none },
     }), owned: [] });
     await mount();
-    expect(el.querySelector("[data-projected]")?.textContent).toBe("Doing every task daily, you can reach up to Lv.3");
+    expect(el.querySelector("[data-projected]")?.textContent).toBe("Doing every task daily, you can reach up to Lv.5");
   });
 
   it("玩家仍能滿級且推算早於截止時保留日期", async () => {
@@ -405,7 +407,7 @@ describe("通行證頁", () => {
     await mount();
     expect(text()).toContain("Each task you complete adds 1 star");
     // 台北時間 12/31 04:00，跟讀者電腦的時區無關
-    expect(el.querySelector("[data-deadline]")?.textContent).toContain("Stars stop counting at 12/31, 04:00 (UTC+8).");
+    expect(el.querySelector("[data-deadline]")?.textContent).toContain("Stars stop counting at 1/1, 04:00 (UTC+8).");
     // 完成的任務不只靠打勾的符號
     expect([...el.querySelectorAll("[data-today] li.is-done .sr-only")].map((n) => n.textContent)).toEqual(["Done", "Done"]);
     // 沒領的寫進度
@@ -434,11 +436,37 @@ describe("通行證頁", () => {
     expect(owned).toEqual(["theme_xmas_red", "avatar_xmas_chuchu"]);
   });
 
-  it("活動窗外只顯示日期", async () => {
+  it.each([["free", true], ["plus", false]] as const)("停售前：還有東西可買才寫購買截止（%s）", async (tier, shown) => {
+    at("2026-12-30T12:00:00+08:00");
+    reply = () => json({ pass: passOf(tier, 3), owned: [] });
+    await mount();
+    const line = el.querySelector("[data-sale-until]")?.textContent ?? "";
+    expect(line.includes("Buying and upgrading close at 12/31, 04:00 (UTC+8).")).toBe(shown);
+    expect(el.querySelector("[data-deadline]")?.textContent).toContain("1/1, 04:00");
+  });
+
+  it("停止販售後到活動結束前：不能買，聖誕星照樣收集", async () => {
     at("2026-12-31T10:00:00+08:00");
+    reply = () => json({ pass: passOf("free", 3, { stars: 7, saleOpen: false, saleEndsAt: "2027-01-01T04:00:00+08:00", offers: offersOf("free", false) }), owned: [] });
+    await mount();
+    expect(el.querySelector("[data-dates]")?.textContent).toMatch(/12\/20.+12\/31/);
+    expect(text()).toContain("1 day left");
+    expect(el.querySelector("[data-today]")).not.toBeNull();
+    // 雙倍日已經過完，不再寫
+    expect(el.querySelector(".pass-me__how")?.textContent).not.toContain("×2");
+    expect(el.querySelector("[data-buy]")).toBeNull();
+    expect(text()).not.toContain(i18n.global.t("pass.cards"));
+    expect(el.querySelector("[data-sale-ended]")?.textContent).toBe(i18n.global.t("pass.saleEnded"));
+    expect(el.querySelector("[data-sale-until]")).toBeNull();
+    expect(el.querySelector("[data-deadline]")?.textContent).toContain("Stars stop counting at 1/1, 04:00 (UTC+8).");
+    expect(text()).not.toContain(i18n.global.t("pass.ended"));
+  });
+
+  it("活動窗外只顯示日期", async () => {
+    at("2027-01-01T10:00:00+08:00");
     reply = () => json({ pass: passOf("basic", 6, { saleOpen: false }), owned: [] });
     await mount();
-    expect(el.querySelector("[data-dates]")?.textContent).toMatch(/12\/20.+12\/30/);
+    expect(el.querySelector("[data-dates]")?.textContent).toMatch(/12\/20.+12\/31/);
     expect(text()).not.toMatch(/days? left/);
     expect(el.querySelector("[data-today]")).toBeNull();
     expect(el.querySelector("[data-buy]")).toBeNull();
@@ -455,7 +483,7 @@ describe("通行證頁", () => {
   });
 
   it("活動結束後：寫活動已結束，不再列購買卡（高級玩家也不會看到不在販售期間）", async () => {
-    at("2026-12-31T10:00:00+08:00");
+    at("2027-01-01T10:00:00+08:00");
     reply = () => json({ pass: passOf("plus", 10, { saleOpen: false, offers: offersOf("plus", false) }), owned: [] });
     await mount();
     expect(text()).toContain(i18n.global.t("pass.ended"));

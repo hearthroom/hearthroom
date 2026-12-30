@@ -4,8 +4,10 @@
  */
 export const XMAS_2026 = {
   pass: 'xmas2026',
-  /** Pass sale and star accrual: [start, end). */
+  /** Buying and upgrading the pass: [start, end). */
   sale: { start: '2026-12-20T04:00:00+08:00', end: '2026-12-31T04:00:00+08:00' },
+  /** The pass event itself (stars and levels) runs from sale.start until this instant, one day past the sale. */
+  eventEnd: '2027-01-01T04:00:00+08:00',
   /**
    * Christmas chest day: Harbor's plan b is active for exactly this business day and turns the daily, day 3 and day 7
    * chests into the Christmas chest. The plan only changes amounts, so the name follows this window.

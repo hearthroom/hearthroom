@@ -91,13 +91,13 @@ const postPath = ref("");
 /** 限時公告：和活動同一個開關（看板以外的列表不放），活動讀不到也照樣出現 */
 const notices = computed(() => props.campaigns ? activeAnnouncements(HOME_ANNOUNCEMENTS, Date.now(), locale.value) : []);
 const { skin } = useAppearance();
-const SALE = { start: Date.parse(XMAS_2026.sale.start), end: Date.parse(XMAS_2026.sale.end) };
+const XMAS = { start: Date.parse(XMAS_2026.sale.start), end: Date.parse(XMAS_2026.eventEnd) };
 /** 聖誕季：期間只到月日，台北時間；一天從 04:00 算起，結束時刻往前推一天才是最後一個營業日 */
 const xmasSlide = computed(() => {
   if (!props.campaigns || !festiveOn()) return [];
   const now = Date.now(), title = t("xmas.banner.title");
-  const period = new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", timeZone: "Asia/Taipei" }).formatRange(SALE.start, SALE.end - 86_400_000);
-  return [{ slug: "xmas2026", to: "/pass", phase: now < SALE.start ? "upcoming" as const : now < SALE.end ? "open" as const : "ended" as const, bannerUrl: `/skins/xmas/${skin.value ?? "red"}/kv.webp`, poster: undefined, title, parts: [title], period }];
+  const period = new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", timeZone: "Asia/Taipei" }).formatRange(XMAS.start, XMAS.end - 86_400_000);
+  return [{ slug: "xmas2026", to: "/pass", phase: now < XMAS.start ? "upcoming" as const : now < XMAS.end ? "open" as const : "ended" as const, bannerUrl: `/skins/xmas/${skin.value ?? "red"}/kv.webp`, poster: undefined, title, parts: [title], period }];
 });
 /**
  * 2026 年報：年報窗內、開關開著時排在最前面。跟聖誕季那張分得開：底色取另一套（平常是雪夜藍，

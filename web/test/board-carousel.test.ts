@@ -105,6 +105,8 @@ describe("首頁輪播", () => {
         await mount("campaigns");
         const [year, xmas] = slides();
         expect(year!.querySelector(".carousel__art")?.getAttribute("src")).toBe("/skins/xmas/gift.webp");
+        // 停止販售後的 12/31 活動還在進行
+        expect(xmas!.textContent).toMatch(/12\/31|Dec(ember)? 31|12月31日/);
         expect(xmas!.querySelector(".carousel__art")).toBeNull();
         if (skin) expect(xmas!.querySelector(".carousel__img")?.getAttribute("src")).toBe("/skins/xmas/night/kv.webp");
         const bg = (s: Element) => s.querySelector(".carousel__img")!.getAttribute("src")!.split("/")[3];
