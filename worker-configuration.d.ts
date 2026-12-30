@@ -27,7 +27,7 @@ interface __BaseEnv_Env {
 	GAME_OFFICIAL_SOURCE: "github:hearthroom/components";
 	GAME_COMMUNITY_SOURCE: "github:hearthroom/components-community";
 	SHARE_CONTEXT_ENABLED: "true";
-	CARD_SAVE_VERSIONS: "off";
+	CARD_SAVE_VERSIONS: "on";
 	CARD_SAVE_REPLAY: "off";
 	PRESET_SCOPES_ENABLED: "true";
 	ASYNC_SEAL_ENABLED: "true";
