@@ -12,6 +12,7 @@ vi.mock('../src/lib/campaign',async original=>({...await original<object>(),fetc
 vi.mock('../src/lib/session',()=>({useSession:()=>({me:{},displayName:'Fixture',avatarUrl:'',profile:{handle:'fixture',memberSince:0},ensureProfile:async()=>{},accessToken:async()=>'fixture'})}));
 vi.mock('../src/lib/review',()=>({useReviewer:()=>({reviewer:false})}));
 vi.mock('../src/components/ConnectedAccounts.vue',()=>({default:{template:'<div />'}}));
+vi.mock('../src/lib/card-pins', async (o) => ({ ...(await o<object>()), fetchPins: async () => ({ pins: [], limit: 3 }) }));
 import MePage from '../src/pages/MePage.vue';
 import CommunityPage from '../src/pages/CommunityPage.vue';
 let app:App,el:HTMLDivElement,router:Router;

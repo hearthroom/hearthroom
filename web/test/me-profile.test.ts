@@ -25,6 +25,7 @@ vi.mock('../src/lib/community', async (o) => ({ ...(await o<object>()), communit
 vi.mock('../src/lib/api', async (o) => ({ ...(await o<object>()), fetchAuthor: async () => ({ cardCount: 5, talkTotal: 3700 }), fetchBoard: async () => ({ items: [], total: 0, hasNext: false, limit: 23, offset: 0, sort: 'new' }) }));
 vi.mock('../src/lib/campaign', async (o) => ({ ...(await o<object>()), fetchPublicCampaigns: async () => ({ items: [] }) }));
 vi.mock('../src/lib/connections', () => ({ accountToken: async () => null, connectAccount: vi.fn() }));
+vi.mock('../src/lib/card-pins', async (o) => ({ ...(await o<object>()), fetchPins: async () => ({ pins: [], limit: 3 }) }));
 import MePage from '../src/pages/MePage.vue';
 import { statCount } from '../src/lib/format';
 

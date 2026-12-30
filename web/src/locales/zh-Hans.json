@@ -8049,5 +8049,18 @@
   "importChat.status.cancelled": "这笔导入已取消，暂存文件已删除。",
   "importChat.status.expired": "导入暂存已超过保留期限并自动清除，需重新选择文件上传。",
   "importChat.error.reselectFile": "重新选择文件",
-  "importChat.chip.importFailed": "导入未完成"
+  "importChat.chip.importFailed": "导入未完成",
+  "pins.mark": "置顶",
+  "pins.pin": "置顶",
+  "pins.unpin": "取消置顶",
+  "pins.earlier": "往前移",
+  "pins.later": "往后移",
+  "pins.more": "“{name}”的更多操作",
+  "pins.pinned": "已置顶",
+  "pins.unpinned": "已取消置顶",
+  "pins.fullTitle": "置顶已满，要换掉哪一张？",
+  "pins.fullHint": "最多置顶 {limit} 张，这次要换上“{name}”。",
+  "pins.replace": "换掉",
+  "pins.replaceName": "换掉“{name}”",
+  "pins.moved": "“{name}”现在排在第 {n} 张"
 }

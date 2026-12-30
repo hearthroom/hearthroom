@@ -8049,5 +8049,18 @@
   "importChat.status.cancelled": "このインポートはキャンセルされ、一時ファイルは削除されました。",
   "importChat.status.expired": "保持期限を過ぎたため一時ファイルが自動削除されました。ファイルを選び直してください。",
   "importChat.error.reselectFile": "ファイルを再選択",
-  "importChat.chip.importFailed": "取込失敗"
+  "importChat.chip.importFailed": "取込失敗",
+  "pins.mark": "固定",
+  "pins.pin": "固定する",
+  "pins.unpin": "固定を解除",
+  "pins.earlier": "前へ移動",
+  "pins.later": "後ろへ移動",
+  "pins.more": "「{name}」のその他の操作",
+  "pins.pinned": "固定しました",
+  "pins.unpinned": "固定を解除しました",
+  "pins.fullTitle": "固定がいっぱいです。どれと入れ替えますか？",
+  "pins.fullHint": "固定は{limit}枚までです。選んだカードを「{name}」と入れ替えます。",
+  "pins.replace": "入れ替える",
+  "pins.replaceName": "「{name}」を入れ替える",
+  "pins.moved": "「{name}」は{n}番目になりました"
 }

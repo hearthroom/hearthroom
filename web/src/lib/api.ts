@@ -393,7 +393,7 @@ export async function viewerAccess(): Promise<{ param: string; headers: Record<s
 
 // ---- 社群 API（同源）------------------------------------------------------
 
-export interface BoardQuery { /** 只列遊戲卡（遊戲榜） */ game?: 1; /** 遊戲類型標籤編號，AND */ gtag?: string[]; zone?: Zone | "all"; q?: string; tag?: string | string[]; /** 原作（寫法不拘，繁簡與別名都算同一個） */ fandom?: string; period?: string; sort?: Sort; /** 作者的本站公開 ID */ author?: string; limit?: number; offset?: number; cursor?:string; lang?: string }
+export interface BoardQuery { /** 只列遊戲卡（遊戲榜） */ game?: 1; /** 遊戲類型標籤編號，AND */ gtag?: string[]; zone?: Zone | "all"; q?: string; tag?: string | string[]; /** 原作（寫法不拘，繁簡與別名都算同一個） */ fandom?: string; period?: string; sort?: Sort; /** 作者的本站公開 ID */ author?: string; /** 作者自己排的置頂順序，只有作者頁與主頁「作品」分區要 */ profile?: 1; limit?: number; offset?: number; cursor?:string; lang?: string }
 
 /** 介紹頁卡牆：今天的展示卡（只有卡號、卡名、封面）。訪客都看同一批，不帶任何身分。 */
 export interface LandingCard { id: string; name: string; cover: string }

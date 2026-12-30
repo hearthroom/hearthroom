@@ -77,7 +77,9 @@ const EAGER = 6;
       :discovery="discovery"
       :game-zone="gameZone"
       :eager="i < EAGER"
-    />
+    >
+      <template v-if="$slots['card-menu']" #menu><slot name="card-menu" :card="card" /></template>
+    </CardTile>
   </div>
 </template>
 

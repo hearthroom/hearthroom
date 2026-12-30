@@ -93,6 +93,8 @@ export interface CommunityCard {
   gameVote?: GameVoteState;
   /** 單卡讀取才有（遊戲卡）：對得上官方源或社群源上架版本的組件 */
   usedComponents?: UsedComponent[];
+  /** 作者置頂的卡；只有帶 profile=1 的作者清單會回 */
+  pinned?: boolean;
 }
 
 export interface GameTagVote { id: number; votes: number; author: boolean; mine: boolean }

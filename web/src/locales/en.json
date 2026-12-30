@@ -8049,5 +8049,18 @@
   "importChat.status.cancelled": "This import was cancelled and temporary files were deleted.",
   "importChat.status.expired": "The temporary import expired and was cleared automatically. Reselect the file to start over.",
   "importChat.error.reselectFile": "Choose another file",
-  "importChat.chip.importFailed": "Import failed"
+  "importChat.chip.importFailed": "Import failed",
+  "pins.mark": "Pinned",
+  "pins.pin": "Pin",
+  "pins.unpin": "Unpin",
+  "pins.earlier": "Move earlier",
+  "pins.later": "Move later",
+  "pins.more": "More actions for {name}",
+  "pins.pinned": "Card pinned",
+  "pins.unpinned": "Card unpinned",
+  "pins.fullTitle": "Pins are full. Replace which one?",
+  "pins.fullHint": "You can pin up to {limit}. “{name}” will take the spot you pick.",
+  "pins.replace": "Replace",
+  "pins.replaceName": "Replace {name}",
+  "pins.moved": "{name} is now number {n}"
 }

@@ -51,13 +51,15 @@ async function load() {
   try {
     const [profile, board] = await Promise.all([
       fetchAuthor(handle),
-      fetchBoard({ author: handle, sort: "new", limit: LIMIT, offset: offset.value,...(typeof route.query.cursor==='string'?{cursor:route.query.cursor}:{}), lang: contentLang(locale.value) }),
+      fetchBoard({ author: handle, profile: 1, sort: "new", limit: LIMIT, offset: offset.value,...(typeof route.query.cursor==='string'?{cursor:route.query.cursor}:{}), lang: contentLang(locale.value) }),
     ]);
     author.value = profile;
     page.value = board;
     document.title = pageTitle(profile.name);
   } catch (err) {
-    if (err instanceof ApiError && err.status === 404) missing.value = true;
+    // 置頂順序變了、或是舊書籤：游標作廢，取代掉這一筆回第 1 頁（按返回才不會再撞一次）
+    if (err instanceof ApiError && err.code === "invalid_cursor") void router.replace({ query: { ...route.query, offset: undefined, cursor: undefined } });
+    else if (err instanceof ApiError && err.status === 404) missing.value = true;
     else error.value = err instanceof Error ? err.message : t("state.loadFailed");
   } finally {
     loading.value = false;

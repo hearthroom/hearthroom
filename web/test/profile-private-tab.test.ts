@@ -32,6 +32,7 @@ vi.mock('../src/lib/api', async (o) => ({
 vi.mock('../src/lib/campaign', async (o) => ({ ...(await o<object>()), fetchPublicCampaigns: async () => ({ items: [] }) }));
 vi.mock('../src/lib/connections', () => ({ accountToken: async () => 'harbor-tok', connectAccount: vi.fn() }));
 vi.mock('../src/lib/work-visibility-capability', () => ({ useWorkVisibilityCapability: () => ref(fixture.sharing), useWorkVisibilityKnown: () => (fixture.known ??= ref(true)) }));
+vi.mock('../src/lib/card-pins', async (o) => ({ ...(await o<object>()), fetchPins: async () => ({ pins: [], limit: 3 }) }));
 import MePage from '../src/pages/MePage.vue';
 
 const t = i18n.global.t;

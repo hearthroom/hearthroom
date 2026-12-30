@@ -183,11 +183,11 @@ function fitMarks() {
   if (!row || !mirror) return;
   if (getComputedStyle(mirror).display === 'none') { fit.value = { shown: 3, firstWidth: 1000, lastWidth: 1000 }; return; }
   const widths = [...mirror.querySelectorAll<HTMLElement>('.card__honor-mark')].map(el => el.getBoundingClientRect().width);
-  const prefix = row.querySelector<HTMLElement>('.card__rank, .card__kind');
-  const prefixWidth = prefix ? prefix.getBoundingClientRect().width + parseFloat(getComputedStyle(prefix).marginRight || '0') : 0;
+  const prefixWidth = [...row.querySelectorAll<HTMLElement>('.card__pin, .card__rank, .card__kind')]
+    .reduce((sum, el) => sum + el.getBoundingClientRect().width + parseFloat(getComputedStyle(el).marginRight || '0'), 0);
   const plus = mirror.querySelector<HTMLElement>('.card__honor-more')!.getBoundingClientRect().width;
   // clientWidth rounds fractional cover space up (128.5 → 129), pushing +1 onto a third row.
-  fit.value = fitCoverHonors(widths, row.getBoundingClientRect().width, parseFloat(getComputedStyle(row).gap) || 0, prefixWidth, plus);
+  fit.value = fitCoverHonors(widths, row.getBoundingClientRect().width, parseFloat(getComputedStyle(row).gap) || 0, prefixWidth, plus, !!props.card.pinned);
 }
 let marksObserver: ResizeObserver | undefined;
 onMounted(() => {
@@ -200,7 +200,7 @@ onMounted(() => {
 });
 onBeforeUnmount(() => { marksObserver?.disconnect(); window.removeEventListener('resize', fitMarks); });
 watch(marks, (el, before) => { if (before) marksObserver?.unobserve(before); if (el) marksObserver?.observe(el); });
-watch([honors, locale, () => props.rank, () => props.card.rating], async () => { await nextTick(); fitMarks(); });
+watch([honors, locale, () => props.rank, () => props.card.rating, () => props.card.pinned], async () => { await nextTick(); fitMarks(); });
 
 /*
  * 卡片品質信號（任務 2026-11-28-card-quality-signals）：伺服器打開旗標後，封面右下角多一顆預覽鈕，時間改短寫。
@@ -271,7 +271,12 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
         左上先放目前名次或關注動態的事件類別，再按日、週、月排列榜單榮譽。
         手機用單列圖示，寬版封面的級距標籤可另起一列。
       -->
-      <div v-if="rank || (event && !rank) || honors.length" ref="marks" class="card__marks">
+      <div v-if="card.pinned || rank || (event && !rank) || honors.length" ref="marks" class="card__marks">
+        <!-- 作者置頂：固定暗色小標，和精選、事件類別同一家族，不跟主題換色 -->
+        <span v-if="card.pinned" class="card__pin">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 3 6 6-3 1-4 4v4l-2 2-3-5-5-3 2-2h4l4-4 1-3Z" /><path d="m8 16-5 5" /></svg>
+          <span class="card__pin-text">{{ $t("pins.mark") }}</span>
+        </span>
         <!-- 關注動態不排名，放事件類別。強調色只給新卡：更新比較常出現，是預設態 -->
         <span v-if="event && !rank" class="card__kind" :class="event.kind === 'new' && 'card__kind--new'">{{ $t(event.kind === "new" ? "library.feedKindNew" : "library.feedKindUpdate") }}</span>
         <span v-if="rank" class="medal card__rank" :class="!gameZone && rank <= 3 && `medal--${rank}`" role="img" :aria-label="$t('board.rank', { n: rank })">{{ rank }}</span>
@@ -291,10 +296,12 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
     </div>
 
     <span class="sr-only" role="status">{{ announced ? $t("coverSensitive.revealed") : "" }}</span>
-    <div class="card__body" :inert="selectOnly || undefined">
+    <div class="card__body" :class="{ 'card__body--menu': $slots.menu }" :inert="selectOnly || undefined">
       <h2 class="card__name" :class="{ 'card__name--designed': title.designed }" :style="title.designed ? { '--title-em': title.widestEm } : undefined">
         <RouterLink :to="href" class="card__link">{{ title.text }}</RouterLink>
       </h2>
+      <!-- 作者自己的主頁在卡名右側放「⋯」；排在卡名之後，Tab 順序是卡名、⋯、標籤 -->
+      <div v-if="$slots.menu" class="card__menu-slot"><slot name="menu" /></div>
       <p v-if="note" class="card__hook card__hook--note"><b>{{ $t("cardUpdate.card.updateNote") }}</b>{{ displayName(note, locale) }}</p>
       <p v-else class="card__hook">{{ displayName(card.summary, locale) || $t("card.noSummary") }}</p>
 
@@ -381,6 +388,18 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
 }
 /* 目前名次在封面上是和徽章同高的圓（兩位數以上撐成膠囊），和第一枚徽章之間多留一點，兩者長相不同 */
 .card__rank { flex: none; box-sizing: border-box; min-width: var(--mark-h); height: var(--mark-h); padding: 0 4px; margin-right: 2.5px; font-size: 11px; }
+.card__pin {
+  display: inline-flex; flex: none; align-items: center; justify-content: center; gap: 4px; box-sizing: border-box;
+  height: var(--mark-h); padding: 0 9px 0 7px; margin-right: 2.5px; border-radius: var(--r-pill);
+  background: rgba(16, 16, 19, 0.62); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22);
+  color: #fff; font-size: 11px; font-weight: 700; line-height: 1; white-space: nowrap;
+}
+.card__pin svg { width: 12px; height: 12px; flex: none; }
+/* 有榜單徽章的窄封面放不下字，只留圖釘（字仍給讀屏）；沒有徽章的卡永遠帶字 */
+@container (max-width: 190px) {
+  .card__marks:has(.card__honor-mark) .card__pin { width: var(--mark-h); padding: 0; }
+  .card__marks:has(.card__honor-mark) .card__pin-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 /* 榜單徽章是固定彩色圖示（不隨主題），輕陰影讓它在任何封面圖上都看得見 */
 .card__honor { --rank-badge-h: var(--mark-h); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.4)); }
 .card__honor-mark { display: flex; align-items: center; flex: none; }
@@ -394,6 +413,9 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
     .card__flag ~ .card__marks:has(.card__honor-mark) {
       right: calc(2 * var(--mark-in) + var(--mark-h));
     }
+    /* 寬版封面的徽章是帶字膠囊、會換行：置頂也帶字，排第一個 */
+    .card__marks:has(.card__honor-mark) .card__pin { width: auto; padding: 0 9px 0 7px; }
+    .card__marks:has(.card__honor-mark) .card__pin-text { position: static; width: auto; height: auto; clip-path: none; }
     .card__honor-mark, .card__honor-more {
       box-sizing: border-box; min-width: 0; max-width: 100%; height: var(--mark-h); gap: var(--s-1); padding-inline: var(--s-1) var(--s-2);
       border-radius: var(--r-pill); background: var(--surface-2); color: var(--text);
@@ -412,6 +434,12 @@ const adultLabel = computed(() => ratingName("R", String(locale.value)));
   }
 }
 
+/* 「⋯」在卡名右側、整張卡的連結之上；選單往上開到封面，要蓋得過遮住的敏感封面 */
+.card__body--menu { position: relative; }
+.card__body--menu:has([role="menu"]) { z-index: 3; }
+.card__body--menu .card__name { padding-right: 28px; }
+.card__menu-slot { position: absolute; top: 5px; right: 6px; z-index: 2; }
+@media (pointer: coarse) { .card__body--menu .card__name { padding-right: 36px; } .card__menu-slot { top: -2px; right: 0; } }
 .card--previewing { box-shadow: 0 0 0 2px var(--accent), var(--shadow-sm); }
 .card__body { display: grid; gap: 5px; padding: 10px 12px 11px; container-type: inline-size; }
 .card__corner {

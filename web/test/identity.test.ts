@@ -31,6 +31,7 @@ vi.mock("../src/lib/review", () => ({ useReviewer: () => ({ reviewer: false }) }
 vi.mock("../src/lib/track", () => ({ track: () => {}, currentSurface: () => "me", setSurface: () => {} }));
 // 主頁其他區塊的資料：給空的，別真的連網
 vi.mock("../src/lib/api", async (original) => ({ ...(await original<object>()), fetchAuthor: async () => ({ cardCount: 0, talkTotal: 0 }), fetchBoard: async () => ({ items: [], total: 0, hasNext: false, limit: 23, offset: 0, sort: "new" }), fetchPlayerPersona: async () => ({ nickName: "", userName: "", userSex: "", userDefine: "" }) }));
+vi.mock("../src/lib/card-pins", async (original) => ({ ...(await original<object>()), fetchPins: async () => ({ pins: [], limit: 3 }) }));
 vi.mock("../src/lib/campaign", async (original) => ({ ...(await original<object>()), fetchPublicCampaigns: async () => ({ items: [] }) }));
 vi.mock("../src/lib/community", async (original) => ({ ...(await original<object>()), communityRequest: async () => { throw new Error("offline"); } }));
 

@@ -6,13 +6,17 @@ import { stageAvailable } from "@stage-site";
  * 「私密」唯讀列出還沒公開的卡（僅自己＋有連結）；關注名單改由上方統計列開彈窗（任務 2026-11-29-profile-private-tab）。
  * 分區、頁碼與篩選記在網址上（?tab=&page=&access=），重新整理或分享連結都回到同一個位置。
  */
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import AccountIcon from '@/components/AccountIcon.vue';
+import ActionToast from '@/components/ActionToast.vue';
 import CardGrid from '@/components/CardGrid.vue';
 import CoverImg from '@/components/CoverImg.vue';
+import PinMenu from '@/components/profile/PinMenu.vue';
+import PinReplaceDialog from '@/components/profile/PinReplaceDialog.vue';
 import PrivateCardTile from '@/components/profile/PrivateCardTile.vue';
+import { useCardPins } from '@/components/profile/use-card-pins';
 import { useSession } from '@/lib/session';
 import { useLocalePath } from '@/lib/use-locale';
 import { DEFAULT_PROVIDER, can } from '@/lib/provider';
@@ -53,18 +57,23 @@ type Access = (typeof ACCESS)[number];
 const access = computed<Access>(() => (ACCESS.includes(route.query.access as Access) ? (route.query.access as Access) : 'nonpublic'));
 /** 作品頁第一格放「建立新卡」，一頁 23 張卡＋它＝24 格，欄數 2／3／4／6 都排得滿 */
 const WORKS_PAGE = 23, LIST_PAGE = 24;
-function go(next: Partial<{ tab: Tab; page: number; sort: 'new' | 'hot'; access: Access }>) {
+function go(next: Partial<{ tab: Tab; page: number; sort: 'new' | 'hot'; access: Access; cursor: string }>) {
   const nextTab = next.tab ?? tab.value;
   const changedTab = !!next.tab && next.tab !== tab.value;
   // 換分區就回第一頁、排序與篩選回預設；排序只記在作品分區，篩選只記在私密分區
   const nextSort = nextTab === 'works' ? next.sort ?? (changedTab ? 'new' : sort.value) : 'new';
   const nextAccess = nextTab === 'private' ? next.access ?? (changedTab ? 'nonpublic' : access.value) : 'nonpublic';
   const nextPage = next.page ?? 1;
-  void router.replace({ query: { ...route.query, tab: nextTab === 'works' ? undefined : nextTab, page: nextPage > 1 ? String(nextPage) : undefined, sort: nextSort === 'hot' ? 'hot' : undefined, access: nextAccess === 'nonpublic' ? undefined : nextAccess } });
+  // 作品頁的游標只跟著翻頁走；換分區、排序、篩選都丟掉
+  const keptCursor = nextTab === 'works' && nextPage > 1 ? next.cursor : undefined;
+  const moved = router.replace({ query: { ...route.query, cursor: keptCursor, tab: nextTab === 'works' ? undefined : nextTab, page: nextPage > 1 ? String(nextPage) : undefined, sort: nextSort === 'hot' ? 'hot' : undefined, access: nextAccess === 'nonpublic' ? undefined : nextAccess } });
   // 切分區不動捲動位置（路由 keepScrollOnQuery）；翻頁時分頁鈕在底下，捲回分區列的頂端，但已經看得到就不動
   if (next.page && area.value && area.value.getBoundingClientRect().top < 0) area.value.scrollIntoView({ block: 'start' });
+  return moved;
 }
 const area = ref<HTMLElement | null>(null);
+const cursor = computed(() => (typeof route.query.cursor === 'string' ? route.query.cursor : undefined));
+const cursors = ref<{ next?: string; previous?: string }>({});
 
 const cards = ref<CommunityCard[]>([]), chats = ref<ConversationSummary[]>([]), mine = ref<MyCard[]>([]);
 const loading = ref(true), failed = ref(false), hasNext = ref(false), total = ref<number | null>(null);
@@ -89,8 +98,14 @@ async function load(forceFresh = false) {
     const handle = session.profile?.handle;
     if (tab.value === 'works') {
       if (!handle) return;
-      const result = await fetchBoard({ author: handle, sort: sort.value, limit: WORKS_PAGE, offset: (page.value - 1) * WORKS_PAGE });
-      if (seq === sequence) { cards.value = result.items; hasNext.value = result.hasNext; total.value = result.total; }
+      try {
+        const result = await fetchBoard({ author: handle, profile: 1, sort: sort.value, limit: WORKS_PAGE, offset: (page.value - 1) * WORKS_PAGE, ...(cursor.value ? { cursor: cursor.value } : {}) });
+        if (seq === sequence) { cards.value = result.items; hasNext.value = result.hasNext; total.value = result.total; cursors.value = { next: result.nextCursor, previous: result.previousCursor }; }
+      } catch (error) {
+        // 置頂順序變了、或是舊書籤：游標作廢，回第 1 頁重讀
+        if (seq !== sequence || !(error instanceof ApiError) || error.code !== 'invalid_cursor') throw error;
+        go({ page: 1 });
+      }
       return;
     }
     if (account !== undefined) {
@@ -123,7 +138,29 @@ async function load(forceFresh = false) {
   } catch { if (seq === sequence) failed.value = true; }
   finally { if (seq === sequence) { loading.value = false; showSkeleton.value = false; clearTimeout(skeletonTimer); } }
 }
-watch([tab, page, sort, access, locale, () => session.profile?.handle, privateAccount], () => void load(), { immediate: true });
+let loaded = Promise.resolve();
+watch([tab, page, sort, access, cursor, locale, () => session.profile?.handle, privateAccount], () => { loaded = load(); }, { immediate: true });
+
+const pins = useCardPins({
+  cards,
+  token: () => session.accessToken(),
+  async reload(firstPage) {
+    if (firstPage && area.value && area.value.getBoundingClientRect().top < 0) area.value.scrollIntoView({ block: 'start' });
+    if (firstPage && (page.value > 1 || cursor.value)) {
+      // 換頁由上面的 watch 重讀；等它讀完，焦點才有卡可以跟
+      await go({ page: 1 });
+      await nextTick();
+      await loaded;
+    } else await load();
+    await nextTick();
+  },
+});
+// 只有看作品時讀置頂清單；換帳號時丟掉前一個人的清單與游標
+watch([() => session.profile?.handle, () => tab.value === 'works', locale], ([handle, works], [before] = [undefined, false, '']) => {
+  if (before && handle !== before) { pins.reset(); if (cursor.value || page.value > 1) go({ page: 1 }); }
+  if (handle && works) void pins.load();
+}, { immediate: true });
+const { state: pinState, readFailed: pinsFailed, message: pinMessage, announcement: pinAnnouncement, replacing } = pins;
 onBeforeUnmount(() => {
   sequence++;
   clearTimeout(skeletonTimer);
@@ -159,8 +196,12 @@ const createTo = computed(() => lp(can('editor') ? '/create' : '/mine'));
         <RouterLink :to="lp('/mine')" class="btn btn--sm toolbar__manage">{{ $t('profile.manageCards') }}<AccountIcon name="arrow" /></RouterLink>
       </div>
       <p v-if="failed" class="notice notice--error" role="alert">{{ $t('library.loadFailed') }} <button class="btn btn--sm" @click="load()">{{ $t('library.retry') }}</button></p>
-      <div v-else class="works">
+      <p v-else-if="pinsFailed" class="notice notice--error" role="alert">{{ $t('library.loadFailed') }} <button class="btn btn--sm" @click="pins.load()">{{ $t('library.retry') }}</button></p>
+      <div v-if="!failed" class="works">
         <CardGrid :cards="cards" :loading="loading && !cards.length" :busy="loading" :empty-title="$t('profile.worksEmpty')" :empty-hint="$t('profile.worksEmptyHint')">
+          <template v-if="pinState" #card-menu="{ card }">
+            <PinMenu :card-id="card.id" :name="displayName(card.name, locale)" :actions="pins.actions(card)" @select="(action) => pins.act(card, action)" />
+          </template>
           <template #lead>
             <RouterLink :to="createTo" class="create"><span class="create__plus"><AccountIcon name="plus" /></span><strong>{{ $t('profile.createCard') }}</strong><span>{{ $t('profile.createHint') }}</span></RouterLink>
           </template>
@@ -211,10 +252,14 @@ const createTo = computed(() => lp(can('editor') ? '/create' : '/mine'));
       </div>
     </template>
 
+    <p class="sr-only" aria-live="polite">{{ pinAnnouncement }}</p>
+    <PinReplaceDialog v-if="replacing && pinState" :pins="pinState.pins" :limit="pinState.limit" :name="displayName(replacing.name, locale)" @replace="pins.replace" @cancel="pins.cancel" />
+    <ActionToast v-if="pinMessage" :message="pinMessage" @dismiss="pinMessage = ''" />
+
     <nav v-if="!loading && !failed && (page > 1 || hasNext)" class="pager" :aria-label="$t('profile.tabs.' + tab)">
-      <button class="btn btn--sm" :disabled="page === 1" @click="go({ page: page - 1 })">← {{ $t('pager.prev') }}</button>
+      <button class="btn btn--sm" :disabled="page === 1" @click="go({ page: page - 1, cursor: cursors.previous })">← {{ $t('pager.prev') }}</button>
       <span class="subtle">{{ range }}</span>
-      <button class="btn btn--sm" :disabled="!hasNext" @click="go({ page: page + 1 })">{{ $t('pager.next') }} →</button>
+      <button class="btn btn--sm" :disabled="!hasNext" @click="go({ page: page + 1, cursor: cursors.next })">{{ $t('pager.next') }} →</button>
     </nav>
   </section>
 </template>
