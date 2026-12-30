@@ -40,7 +40,7 @@ export interface Pass {
   offers: Record<Product, Offer>;
   /** 照近 3 天的速度推算的滿級營業日（YYYY-MM-DD），可能落在活動結束之後；推不出來時沒有 */
   projectedMaxOn?: string | null;
-  /** 聊天拿星：Harbor 沒開時下面三欄都不回。聊天拿到的星數、再幾輪多一顆、再幾輪滿級 */
+  /** 聊天拿星：伺服器沒開時下面三欄都不回。聊天拿到的星數、再幾輪多一顆、再幾輪滿級 */
   chatStars?: number;
   chatTurnsToNextStar?: number;
   chatTurnsToMax?: number;
@@ -200,7 +200,7 @@ export function projectedTooLate(p: Pass): boolean {
 }
 
 /**
- * 聊天拿星要顯示的數字；欄位不齊、滿級或活動結束回 null。每幾輪一顆由 Harbor 算好，這裡不推算。
+ * 聊天拿星要顯示的數字；欄位不齊、滿級或活動結束回 null。每幾輪一顆由伺服器算好，這裡不推算。
  * 截止跟聖誕星同一刻（活動結束），不看伺服器的截止欄位。
  * next 為 null＝下一顆就是滿級那顆（或沒有下一顆要講），只寫滿級那句。
  */
