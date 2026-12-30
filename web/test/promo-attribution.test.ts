@@ -12,6 +12,7 @@ const MALIANG_CODES = [
   'bh-hut-fanren', 'vc-fanren', 'bh-fanren-indie', 'dcard-fanren',
   'bh-jinyong', 'bh-jinyong-f2', 'cn-player-jinyong-20261127', 'bh-60603-jinyong-20261130',
   'bh-hut-jinyong-20261201', 'vc-jinyong-20261201', 'bh-hut-fanren-20261201', 'vc-fanren-20261201',
+  'bh-hut-infinite-20270102', 'blog-infinite-20270102',
 ];
 
 // 巴哈 AI 應用 85831 版不帶推薦碼：只驗 GA 歸因，不寫入推薦。
@@ -46,6 +47,7 @@ it('every configured landing sends the original campaign and saves the referral'
       : ['bh-60603-evolution-20261208', 'bh-18673-craft-20261228', 'blog-craft-20261228'].includes(code) ? 'RFPEFEJN'
       : ['bh-7506-wh40k-20261229', 'blog-wh40k-20261229'].includes(code) ? 'J626GC8S'
       : ['vc-streamer-20261229', 'blog-streamer-20261229'].includes(code) ? 'SSY9F7ND'
+      : ['bh-74860-chinatsu-20270101', 'blog-chinatsu-20270101'].includes(code) ? '3D5DHBHW'
       : ['bh-72822-feixiao-20261202', 'bh-72822-firefly-20261210'].includes(code) ? 'R8P7JNNH'
       : code === 'bh-74604-endfield-20261203' ? 'PD9GXFUC'
       : ['bh-78342-delta-20261203', 'bh-78342-delta-20261211', 'blog-card-delta-20261218'].includes(code) ? 'C3HWHRFQ'
@@ -129,6 +131,10 @@ it.each([
   ['blog-kafka-20261223', 'R8P7JNNH', 'blog-kafka-20261223', 'blog', 'blog', '/cards/_'],
   ['vc-howto-textgame-20261226', '94A9H94Z', 'vc-howto-textgame-20261226', 'vocus', 'blog', '/'],
   ['blog-howto-textgame-20261226', '94A9H94Z', 'blog-howto-textgame-20261226', 'blog', 'blog', '/'],
+  ['bh-74860-chinatsu-20270101', '3D5DHBHW', 'bh-74860-chinatsu-20270101', 'bahamut', 'forum', '/cards/_'],
+  ['blog-chinatsu-20270101', '3D5DHBHW', 'blog-chinatsu-20270101', 'blog', 'blog', '/cards/_'],
+  ['bh-hut-infinite-20270102', '6M9ZV5FS', 'bh-hut-infinite-20270102', 'bahamut', 'cabin', '/cards/_'],
+  ['blog-infinite-20270102', '6M9ZV5FS', 'blog-infinite-20270102', 'blog', 'blog', '/cards/_'],
   // Each platform owns the traffic for its own year-end links.
   ['bh-hut-fate-20261201', 'UVTEJ3N6', 'bh-hut-fate-20261201', 'bahamut', 'cabin', '/cards/_'],
   ['vc-fate-20261201', 'UVTEJ3N6', 'vc-fate-20261201', 'vocus', 'blog', '/cards/_'],

@@ -77,6 +77,7 @@ const MALIANG_CODES = [
   'bh-hut-fanren', 'vc-fanren', 'bh-fanren-indie', 'dcard-fanren',
   'bh-jinyong', 'bh-jinyong-f2', 'cn-player-jinyong-20261127', 'bh-60603-jinyong-20261130',
   'bh-hut-jinyong-20261201', 'vc-jinyong-20261201', 'bh-hut-fanren-20261201', 'vc-fanren-20261201',
+  'bh-hut-infinite-20270102', 'blog-infinite-20270102',
 ];
 
 it('all configured targets are safe local landings with attribution', () => {
@@ -99,6 +100,7 @@ it('all configured targets are safe local landings with attribution', () => {
       ].includes(code) ? 'H2DG5Q6Y'
       : ['bh-7506-wh40k-20261229', 'blog-wh40k-20261229'].includes(code) ? 'J626GC8S'
       : ['vc-streamer-20261229', 'blog-streamer-20261229'].includes(code) ? 'SSY9F7ND'
+      : ['bh-74860-chinatsu-20270101', 'blog-chinatsu-20270101'].includes(code) ? '3D5DHBHW'
       : code === 'bh-47099-sakiko-20261208' ? 'JNW49DBZ'
       : code === 'bh-60446-shibuya-20261208' ? 'CCCRM85M'
       : code === 'bh-60603-botianji-20261208' ? 'HEZEBZNC'
@@ -221,6 +223,10 @@ it.each([
   ['blog-kafka-20261223', '/cards/103398', 'R8P7JNNH', 'blog', 'blog'],
   ['vc-howto-textgame-20261226', '/', '94A9H94Z', 'vocus', 'blog'],
   ['blog-howto-textgame-20261226', '/', '94A9H94Z', 'blog', 'blog'],
+  ['bh-74860-chinatsu-20270101', '/cards/102515', '3D5DHBHW', 'bahamut', 'forum'],
+  ['blog-chinatsu-20270101', '/cards/102515', '3D5DHBHW', 'blog', 'blog'],
+  ['bh-hut-infinite-20270102', '/cards/100409', '6M9ZV5FS', 'bahamut', 'cabin'],
+  ['blog-infinite-20270102', '/cards/100409', '6M9ZV5FS', 'blog', 'blog'],
 ])('serves the approved promotion short link %s for GET and HEAD', async (code, path, ref, source, medium) => {
   const expected = `${path}?ref=${ref}&utm_source=${source}&utm_medium=${medium}&utm_campaign=${code}`;
   for (const method of ['GET', 'HEAD']) {
