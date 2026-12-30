@@ -227,10 +227,10 @@ describe("網站路徑", () => {
   });
 
   it("開關打開才在進頁的讀取附上版本，沒有存檔也附；重讀主庫的一律附", async () => {
-    expect((await call("GET")).body).toEqual({ saves: {} });
+    expect((await call("GET", "", undefined, { CARD_SAVE_VERSIONS: "off" })).body).toEqual({ saves: {} });
     expect((await call("GET", "", undefined, { CARD_SAVE_VERSIONS: "on" })).body).toEqual({ saves: {}, versions: {} });
     await call("PUT", "/s", { value: 1, rev });
-    expect((await call("GET")).body).toEqual({ saves: { s: 1 } });
+    expect((await call("GET", "", undefined, { CARD_SAVE_VERSIONS: "off" })).body).toEqual({ saves: { s: 1 } });
     expect((await call("GET", "", undefined, { CARD_SAVE_VERSIONS: "on" })).body).toEqual({ saves: { s: 1 }, versions: { s: rev } });
     expect((await call("GET", "?fresh=1")).body).toEqual({ saves: { s: 1 }, versions: { s: rev } });
   });

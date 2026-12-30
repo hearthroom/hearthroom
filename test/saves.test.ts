@@ -31,7 +31,7 @@ describe("/v1/me/cards/:roleId/saves", () => {
     expect((await SELF.fetch(base)).status).toBe(401);
     const got = await list();
     expect(got.status).toBe(200);
-    expect(got.body).toEqual({ saves: {} });
+    expect(got.body).toEqual({ saves: {}, versions: {} });
   });
 
   it("寫、覆寫、刪；讀回整包；別人看不到、別張卡看不到", async () => {

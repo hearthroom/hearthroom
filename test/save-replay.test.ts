@@ -143,13 +143,13 @@ describe("網站路徑", () => {
 
   it("開關關著：進頁的讀取跟以前一樣；打開才另外附上補送要用的版本，卡片看的 versions 照舊不附", async () => {
     await call("PUT", "/a", { value: 1, rev: "page-made-version-1" });
-    expect((await call("GET", "", undefined, envWithAssets())).body).toEqual({ saves: { a: 1 } });
-    const { body } = await call("GET", "");
+    expect((await call("GET", "", undefined, { ...envWithAssets(), CARD_SAVE_VERSIONS: "off" })).body).toEqual({ saves: { a: 1 } });
+    const { body } = await call("GET", "", undefined, { ...on(), CARD_SAVE_VERSIONS: "off" });
     expect(body).toEqual({ saves: { a: 1 }, replay: { owner: expect.stringMatching(/^[0-9a-f]{16}$/), card: "card:100090", versions: { a: "page-made-version-1" } } });
   });
 
   it("只給測試帳號的檔位：測試帳號讀得到補送要用的版本，一般玩家跟關著一樣", async () => {
-    const trial = { ...envWithAssets(), CARD_SAVE_REPLAY: "test" };
+    const trial = { ...envWithAssets(), CARD_SAVE_REPLAY: "test", CARD_SAVE_VERSIONS: "off" };
     expect((await call("GET", "", undefined, trial)).body).toEqual({ saves: {} });
     upstream.fetchMe = async () => ({ accountNumId: 80001, accountClass: "test", testState: "active", testGeneration: 1 });
     expect((await call("GET", "", undefined, trial)).body.replay).toMatchObject({ card: "card:100090", versions: {} });
