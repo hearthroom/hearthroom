@@ -243,7 +243,7 @@ const clicked = (slug: string) => track("cta", { detail: "carousel", subject: sl
           <svg v-else class="carousel__mark" viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4c1.6 9.6 10.4 18.4 20 20-9.6 1.6-18.4 10.4-20 20-1.6-9.6-10.4-18.4-20-20 9.6-1.6 18.4-10.4 20-20z" /></svg>
           <img v-if="'art' in c" class="carousel__art" :src="String(c.art)" alt="" decoding="async" />
           <span v-if="!c.poster" class="carousel__body">
-            <span class="carousel__phase" :class="`carousel__phase--${c.phase}`">{{ t(`campaign.phase.${c.phase}`) }}</span>
+            <span class="carousel__phase" :class="`carousel__phase--${c.phase}`">{{ t(c.slug === "xmas2026" && c.phase === "ended" ? "pass.saleEnded" : `campaign.phase.${c.phase}`) }}</span>
             <strong class="carousel__title"><template v-for="(part, k) in c.parts" :key="k"><template v-if="k">{{ " " }}</template><span :class="{ carousel__part: c.parts.length > 1 }">{{ part }}</span></template></strong>
             <span v-if="c.period" class="carousel__period">{{ c.period }}</span>
             <span class="btn btn--primary carousel__cta">{{ t("campaign.carousel.cta") }}</span>

@@ -2,7 +2,7 @@
 /**
  * 聖誕通行證頁（原型 #red-pass）：主視覺、等級與星星、今日任務、三排十級獎勵、三張通行證、我的聖誕裝扮、
  * 聖誕之星牆與最近解鎖。每一個數字（等級門檻、星星、每級積分與道具、價格與付款就到帳的積分、能不能買）
- * 都照 Harbor 回的表，這裡不留價格。一次掛載只讀一次（頁首到期時的同步若正在路上就共用），不輪詢。
+ * 都照 Harbor 回的表，這裡不留價格。首次掛載與跨過停售換日時讀取，不輪詢。
  * 活動沒開（404）就回首頁；Harbor 讀不到時數字寫讀不到，擁有的裝扮照列；令牌被拒請他重新登入。
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from "vue";
@@ -23,7 +23,7 @@ import type { RewardTask } from "@/lib/rewards";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
 import {
-  cosmeticName, eventClock, loadPass, packCompare, passCheckout, passViewFor, projectedTooLate, reachableLevel, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
+  starDeadline, chatProgress, cosmeticName, eventClock, loadPass, packCompare, passCheckout, passViewFor, projectedTooLate, reachableLevel, rowCredits, saleOpenAt, SALE_END, SALE_LAST_DAY, SALE_START,
   TASKS, TIERS, upgradeCredits, type PassView, type Product, type TaskState, type Tier,
 } from "@/lib/pass";
 import { useSession } from "@/lib/session";
@@ -50,8 +50,9 @@ const wall = ref<Wall | null>(null);
 /** 最近解鎖：同一人的靜態版與動態版同名，只列一次 */
 const recent = computed(() => (wall.value?.recent ?? []).filter((r, i, all) => all.findIndex((o) => o.handle === r.handle && o.item.replace(/_a$/, "") === r.item.replace(/_a$/, "")) === i));
 const failed = ref(false);
-const now = Date.now();
-const inWindow = saleOpenAt(now);
+const now = ref(Date.now());
+const saleEnded = computed(() => now.value >= SALE_END);
+const selling = computed(() => saleOpenAt(now.value));
 /** 頁首：站台設定說開著才先畫；讀開關失敗時守衛放行，等這頁自己的通行證回應（沒開就 404 回首頁）再畫 */
 /** 主視覺讀不到就整張拿掉，只留深色底，不露出破圖示 */
 const heroArtFailed = ref(false);
@@ -83,22 +84,42 @@ onMounted(() => {
 });
 
 const pass = computed(() => (view.value?.state === "ok" ? view.value.pass : null));
+const starEnd = computed(() => pass.value ? starDeadline(pass.value) : SALE_END);
+const inWindow = computed(() => now.value >= SALE_START && now.value < starEnd.value);
+const extended = computed(() => starEnd.value > SALE_END);
+const doubleToday = computed(() => !saleEnded.value && pass.value?.doubleToday);
+// 停售與集星分開計時。跨過原本的換日點時重讀當天任務，避免沿用加倍日的進度。
+watch([now, starEnd], ([at, until], _, onCleanup) => {
+  const next = at < SALE_END ? SALE_END : until;
+  if (at < SALE_START || !(at < next)) return;
+  const timer = window.setTimeout(() => { now.value = Date.now(); }, Math.min(2_147_483_647, Math.max(0, next - Date.now())));
+  onCleanup(() => window.clearTimeout(timer));
+}, { immediate: true });
+watch(saleEnded, (closed) => {
+  if (closed && inWindow.value) {
+    void load();
+    if (session.me) void rewards.load();
+  }
+});
 const owned = computed(() => (view.value?.state === "ok" || view.value?.state === "unavailable" ? view.value.owned : [])
   .filter((k) => cosmetic(k)?.series === "xmas2026"));
 
 const day = (ms: number) => new Intl.DateTimeFormat(locale.value, { month: "numeric", day: "numeric", timeZone: "Asia/Taipei" }).format(ms);
-const dates = computed(() => t("pass.dates", { start: day(SALE_START), end: day(SALE_LAST_DAY) }));
-const daysLeft = Math.ceil((SALE_END - now) / 86_400_000);
+const dates = computed(() => t("pass.dates", { start: day(SALE_START), end: day(extended.value ? starEnd.value - 86_400_000 : SALE_LAST_DAY) }));
+const daysLeft = computed(() => Math.ceil((starEnd.value - now.value) / 86_400_000));
 const doubleDays = computed(() => {
   const d = XMAS_2026.doubleDays.map((s) => Date.parse(`${s}T12:00:00+08:00`));
   return t("pass.dates", { start: day(d[0]), end: day(d[d.length - 1]) });
 });
 const clock = (ms: number) => eventClock(ms, locale.value);
-const deadline = computed(() => clock(SALE_END));
+const deadline = computed(() => {
+  if (extended.value && !saleEnded.value) return t("pass.chat.deadlines", { sale: clock(SALE_END), chat: clock(starEnd.value) });
+  if (now.value >= starEnd.value) return t("pass.ended");
+  return t("pass.deadline", { time: clock(starEnd.value) });
+});
 /** 開賣前寫幾點開賣；結束後不再列購買卡，停止累積那行換成活動已結束 */
 const FESTIVE_END = Date.parse(XMAS_2026.festiveEnd);
-const beforeSale = now < SALE_START;
-const ended = now >= SALE_END;
+const beforeSale = now.value < SALE_START;
 const blockedText = (r: string) => (r === "not_on_sale" && beforeSale ? t("pass.blocked.opensAt", { time: clock(SALE_START) }) : t(`pass.blocked.${r}`));
 const offer = (x: Product) => pass.value!.offers[x];
 const price = (x: Product) => planPrice({ priceMicro: offer(x).usdMicro, currency: "USD" }, locale.value);
@@ -215,11 +236,12 @@ const levels = computed(() => Array.from({ length: Math.max(0, ...TIERS.map((r) 
 const upgrade = computed(() => (pass.value ? upgradeCredits(pass.value) : 0));
 const itemList = (keys: string[]) => new Intl.ListFormat(locale.value, { type: "conjunction" }).format(keys.map((k) => cosmeticName(t, k)));
 /** 每天做滿任務最多升到幾級：活動後期才開始的人升不滿，卡片只算到這一級（活動窗外照整排） */
-const cap = computed(() => (pass.value && inWindow ? reachableLevel(pass.value, now) : Infinity));
+const catchUp = computed(() => pass.value ? chatProgress(pass.value, now.value) : null);
+const cap = computed(() => (pass.value && inWindow.value ? reachableLevel(pass.value, now.value) : Infinity));
 const capped = computed(() => cap.value < (pass.value?.thresholds.length ?? 0));
 const projected = computed(() => {
   const p = pass.value;
-  if (!p || !inWindow) return "";
+  if (!p || !inWindow.value || catchUp.value) return "";
   if (capped.value) return t("pass.projectedCap", { level: whole(cap.value) });
   if (!p.projectedMaxOn || projectedTooLate(p)) return "";
   return t("pass.projected", { date: planDate(p.projectedMaxOn, locale.value) });
@@ -277,7 +299,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
       <img v-if="!heroArtFailed" class="pass-hero__art" :src="`/skins/xmas/${skin ?? 'red'}/kv.webp`" alt="" decoding="async" @error="heroArtFailed = true" />
       <p class="eyebrow pass-hero__eyebrow"><span data-dates>{{ dates }}</span><template v-if="inWindow"> · {{ $t("pass.daysLeft", { n: daysLeft }, daysLeft) }}</template></p>
       <h1 class="display pass-hero__title">{{ $t("pass.title") }}</h1>
-      <p class="pass-hero__lead">{{ $t("pass.lead") }}</p>
+      <p class="pass-hero__lead">{{ $t(saleEnded && inWindow ? "pass.chat.only" : "pass.lead") }}</p>
     </header>
 
     <p v-if="failed" class="notice notice--error" role="alert">{{ $t("community.failed") }} <button type="button" class="btn btn--sm" @click="load()">{{ $t("linked.retry") }}</button></p>
@@ -313,20 +335,28 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               </ul>
               <p class="sr-only" role="status" data-today-status>{{ counted }}</p>
             </template>
-            <p class="pass-me__how">
-              <span>{{ $t("pass.how") }}</span>
-              <span v-if="inWindow && pass.doubleToday" class="pass-me__double">{{ $t("pass.doubleToday") }}</span>
-              <span v-else-if="inWindow">{{ $t("pass.doubleDays", { dates: doubleDays }) }}</span>
+            <div v-if="catchUp" class="pass-me__catch-up" data-chat-catch-up>
+              <strong>{{ $t("pass.chat.progress", { bonus: whole(catchUp.bonusStars), next: whole(catchUp.turnsToNext) }) }}</strong>
+              <span>{{ $t("pass.chat.rule", { step: whole(catchUp.turnsPerStar) }) }}</span>
+              <span>{{ $t("pass.chat.left", { n: whole(catchUp.toMax) }, catchUp.toMax) }}</span>
+            </div>
+            <p v-if="inWindow && catchUp" class="pass-me__how">
+              <span :class="{ 'pass-me__double': doubleToday }">{{ $t("pass.chat.daily", { n: doubleToday ? 2 : 1 }, doubleToday ? 2 : 1) }}</span>
             </p>
-            <p class="subtle pass-me__deadline" data-deadline>{{ ended ? $t("pass.ended") : $t("pass.deadline", { time: deadline }) }}</p>
+            <p v-else-if="!saleEnded || inWindow" class="pass-me__how">
+              <span>{{ $t("pass.how") }}</span>
+              <span v-if="inWindow && doubleToday" class="pass-me__double">{{ $t("pass.doubleToday") }}</span>
+              <span v-else-if="selling">{{ $t("pass.doubleDays", { dates: doubleDays }) }}</span>
+            </p>
+            <p class="subtle pass-me__deadline" data-deadline>{{ deadline }}</p>
           </div>
-          <div v-if="offer('upgrade').buyable" class="pass-me__upgrade">
+          <div v-if="selling && offer('upgrade').buyable" class="pass-me__upgrade">
             <p>{{ pass.level > 0
               ? $t("pass.upgrade.text", { price: price('upgrade'), now: whole(offer('upgrade').credits), credits: whole(upgrade), levels: pass.level }, pass.level)
               : $t("pass.upgrade.textNone", { price: price('upgrade'), now: whole(offer('upgrade').credits) }) }}</p>
             <a class="btn btn--primary" data-buy="upgrade" :href="passCheckout('upgrade')" target="_blank" rel="noopener">{{ $t("pass.upgrade.button", { price: price('upgrade') }) }}</a>
           </div>
-          <div v-else-if="nudge !== null" class="pass-me__upgrade" data-nudge>
+          <div v-else-if="selling && nudge !== null" class="pass-me__upgrade" data-nudge>
             <p>{{ pass.level > 0
               ? $t("pass.nudge.text", { now: whole(offer('basic').credits), credits: whole(nudge), levels: pass.level }, pass.level)
               : $t("pass.nudge.textNone", { now: whole(offer('basic').credits) }) }}</p>
@@ -367,7 +397,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
             </div>
           </section>
 
-          <template v-if="!ended">
+          <template v-if="!saleEnded">
           <h2 class="pass-page__h2">{{ $t("pass.cards") }}</h2>
           <p class="pass-page__sub">{{ $t("pass.cards.sub", { time: clock(FESTIVE_END) }) }}</p>
           <div id="pass-cards" class="pass-cards">
@@ -379,7 +409,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
                 <p class="pass-card__price">{{ c.cost || tierName(c.x) }}</p>
               </header>
               <div class="pass-card__value">
-                <p class="pass-card__cap" data-cap>{{ capped ? $t("pass.card.reach", { level: cap }) : $t("pass.card.max", { levels: pass.rows[c.x].length }) }}</p>
+                <p class="pass-card__cap" data-cap>{{ capped ? $t("pass.card.reach", { level: cap }) : $t(catchUp ? "pass.chat.ifMax" : "pass.card.max", { levels: pass.rows[c.x].length }) }}</p>
                 <p class="pass-card__total" data-total>{{ $t("pass.card.credits", { n: whole(c.total) }) }}</p>
                 <p v-if="c.vs && (c.vs.times || capped)" class="pass-card__vs" data-vs><template v-if="c.vs.times"><b>{{ $t("pass.card.times", { x: times(c.vs.times) }) }}</b> </template><span>{{ $t("pass.card.regular", { price: c.cost, credits: whole(c.vs.regular) }) }}</span></p>
               </div>
@@ -508,6 +538,8 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
 .pass-me__today li:lang(ja), .pass-me__claim:lang(ja) { word-break: auto-phrase; }
 .pass-me__today li:lang(ko), .pass-me__claim:lang(ko) { word-break: keep-all; }
 .pass-me__how { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); margin: var(--s-3) 0 0; font-size: 12.5px; color: var(--text-2); }
+.pass-me__catch-up { display: grid; gap: var(--s-1); margin-top: var(--s-3); padding: var(--s-3) var(--s-4); border-radius: 12px; background: color-mix(in srgb, var(--accent) 7%, transparent); font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.pass-me__catch-up strong { color: var(--accent-text); font-size: 15px; }
 .pass-me__double { color: var(--accent-text); font-weight: 700; }
 .pass-me__deadline { margin: var(--s-2) 0 0; }
 .pass-me__upgrade { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); padding: var(--s-4); border-radius: var(--r-md); background: var(--accent-tint); }

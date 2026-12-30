@@ -106,6 +106,8 @@ describe("首頁輪播", () => {
         const [year, xmas] = slides();
         expect(year!.querySelector(".carousel__art")?.getAttribute("src")).toBe("/skins/xmas/gift.webp");
         expect(xmas!.querySelector(".carousel__art")).toBeNull();
+        // 首頁不知道個人面板的補星期限，不能把停售說成整個活動結束。
+        expect(xmas!.querySelector(".carousel__phase")?.textContent).toBe(i18n.global.t("pass.saleEnded"));
         if (skin) expect(xmas!.querySelector(".carousel__img")?.getAttribute("src")).toBe("/skins/xmas/night/kv.webp");
         const bg = (s: Element) => s.querySelector(".carousel__img")!.getAttribute("src")!.split("/")[3];
         expect(bg(year!)).not.toBe(bg(xmas!));

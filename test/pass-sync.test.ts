@@ -12,7 +12,7 @@ import type { Env } from '../src/types';
 const settings = env as unknown as { XMAS2026?: string; COMMUNITY_ENABLED?: string };
 const saved = settings.XMAS2026, savedCommunity = settings.COMMUNITY_ENABLED;
 type Harbor = { key?: string; tier: 'free' | 'basic' | 'plus'; level: number; items: { key: string; grantedAt: string }[]; down: '' | 'settle' | 'items' | 'all'; deny: string[]; drop?: string };
-let harbor: Harbor;
+let harbor: Harbor & { chatCatchUp?: { turnsPerStar: number; bonusStars: number; turnsToNext: number }; starsEndAt?: string };
 let calls: { method: string; path: string; token: string | null }[];
 let member: string;
 
@@ -31,6 +31,8 @@ beforeEach(async () => {
     if (harbor.down === 'all') throw new TypeError('network down');
     const offer = { usdMicro: 5_000_000, credits: 15000, buyable: true, blockedReason: null };
     const pass: Record<string, unknown> = { key: harbor.key ?? XMAS_2026.pass, tier: harbor.tier, level: harbor.level, stars: 3, saleOpen: true, thresholds: [2, 4, 6, 9, 12, 16, 20, 24, 28, 32], rows: { free: [], basic: [], plus: [] }, offers: { basic: offer, plus: offer, upgrade: offer } };
+    if (harbor.starsEndAt) pass.starsEndAt = harbor.starsEndAt;
+    if (harbor.chatCatchUp) pass.chatCatchUp = harbor.chatCatchUp;
     if (harbor.drop) delete pass[harbor.drop];
     if (path === '/open/v1/me/pass/settle' && req.method === 'POST') return harbor.down === 'settle' ? new Response('', { status: 503 }) : Response.json({ pass, granted: [] });
     if (path === '/open/v1/me/pass' && req.method === 'GET') return Response.json({ pass });
@@ -46,6 +48,18 @@ const item = (key: string) => ({ key, grantedAt: '2026-12-21T00:00:00Z' });
 const mirror = async () => (await env.DB.prepare('SELECT item_key FROM community_cosmetic_grants WHERE member_id=? ORDER BY item_key').bind(member).all<{ item_key: string }>()).results.map(r => r.item_key);
 const badges = async () => (await env.DB.prepare("SELECT badge FROM community_awards WHERE member_id=? AND revoked_at IS NULL AND badge LIKE 'event_xmas_2026_%' ORDER BY badge").bind(member).all<{ badge: string }>()).results.map(r => r.badge);
 const publicFlag = async () => (await env.DB.prepare('SELECT public_enabled FROM community_appearance_preferences WHERE member_id=?').bind(member).first<number>('public_enabled')) ?? 0;
+
+it('passes optional chat progress through on both read and settle without adding it twice', async () => {
+  expect((await (await read()).json<{ pass: object }>()).pass).not.toHaveProperty('chatCatchUp');
+  harbor.level = 1;
+  harbor.chatCatchUp = { turnsPerStar: 10, bonusStars: 1, turnsToNext: 3 };
+  harbor.starsEndAt = "2026-12-31T20:00:00Z";
+  for (const request of [read, sync]) {
+    const res = await request();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ pass: { stars: 3, level: 1, tier: 'free', chatCatchUp: harbor.chatCatchUp, starsEndAt: harbor.starsEndAt } });
+  }
+});
 
 it('catalog holds every plan key once, with the appearance-design row and level for pass items', () => {
   const keys = COSMETICS.map(c => c.key);

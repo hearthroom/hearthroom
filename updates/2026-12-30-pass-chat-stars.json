@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "draft": true,
+  "try": "/pass",
+  "title": {
+    "zh-Hant": "聖誕通行證每聊 5 輪補 1 星，集星延長到 1 月 1 日凌晨 4 點。",
+    "zh-Hans": "圣诞通行证每聊 5 轮补 1 星，集星延长到 1 月 1 日凌晨 4 点。",
+    "en": "Earn an extra Christmas Pass star every 5 chat turns and keep earning stars until January 1 at 4 AM (UTC+8).",
+    "ja": "クリスマスパスはチャット5回ごとにスターが1個増え、1月1日午前5時まで集められます。",
+    "ko": "크리스마스 패스에서 채팅 5회마다 별 1개를 더 받고 1월 1일 오전 5시까지 모을 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "台北時間 12 月 20 日凌晨 4 點起的有效回合會自動補算，購買與升級仍在 12 月 31 日凌晨 4 點截止。",
+    "zh-Hans": "北京时间 12 月 20 日凌晨 4 点起的有效回合会自动补算，购买和升级仍在 12 月 31 日凌晨 4 点截止。",
+    "en": "Eligible turns since December 20 at 4 AM count automatically, and purchases and upgrades still close on December 31 at 4 AM (UTC+8).",
+    "ja": "日本時間の12月20日午前5時以降の対象チャットは自動で加算され、購入とアップグレードは予定通り12月31日午前5時に終了します。",
+    "ko": "한국 시간으로 12월 20일 오전 5시부터 나눈 채팅 중 인정된 횟수는 자동으로 반영되며 구매와 업그레이드는 예정대로 12월 31일 오전 5시에 마감돼요."
+  }
+}

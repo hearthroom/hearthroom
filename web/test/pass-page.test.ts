@@ -9,7 +9,7 @@ import { createPinia } from "pinia";
 import { createMemoryHistory, createRouter, type Router } from "vue-router";
 import { i18n, applyLocale } from "../src/lib/i18n";
 import { setOwned, setXmasMode } from "../src/lib/appearance";
-import { levelUp, loadPass, markLevelSeen, reachableLevel, refreshPassProgress, SYNC_RETRY, type Pass } from "../src/lib/pass";
+import { chatProgress, levelUp, loadPass, markLevelSeen, reachableLevel, refreshPassProgress, SYNC_RETRY, type Pass } from "../src/lib/pass";
 import { ledgerParts } from "../src/lib/ledger-parts";
 import { installPrompt } from "../src/lib/pwa";
 import { useCheckin } from "../src/lib/checkin-store";
@@ -203,6 +203,114 @@ describe("通行證頁", () => {
     // 裝扮數：高級含標準那排的全部
     expect(card("basic").querySelector("[data-looks]")?.textContent).toContain("7 Christmas items");
     expect(card("plus").querySelector("[data-looks]")?.textContent).toContain("16 Christmas items");
+  });
+
+  it("聊天補星開放時，最後一天也可追滿，任務雙倍不套到補星", async () => {
+    at("2026-12-30T12:00:00+08:00");
+    const chatCatchUp = { turnsPerStar: 10, bonusStars: 2, turnsToNext: 3 };
+    reply = () => json({ pass: passOf("free", 2, { stars: 5, doubleToday: true, chatCatchUp }), owned: [] });
+    await mount();
+    const bonus = el.querySelector("[data-chat-catch-up]");
+    expect(bonus?.textContent).toContain("10");
+    expect(bonus?.textContent).toContain("3 more");
+    expect(bonus?.textContent).toContain("2");
+    expect(bonus?.textContent).toContain("263");
+    expect(el.textContent).not.toContain("Double stars today");
+    expect(el.textContent).not.toContain("Doing every task daily");
+    expect(el.querySelector('[data-card="plus"] [data-cap]')?.textContent).toContain("10");
+    expect(el.querySelector('[data-card="plus"] [data-total]')?.textContent).toBe("192,000 credits");
+  });
+
+  it("補星遵守活動期間與伺服器的餘數，未開、壞資料或其他活動不改上限", () => {
+    const chatCatchUp = { turnsPerStar: 10, bonusStars: 5, turnsToNext: 1 };
+    const data = passOf("basic", 9, { stars: 31, chatCatchUp }) as unknown as Pass;
+    const now = Date.parse("2026-12-30T12:00:00+08:00");
+    expect(chatProgress(data, now)?.toMax).toBe(1);
+    expect(chatProgress(data, Date.parse("2026-12-31T04:00:00+08:00"))).toBeNull();
+    expect(chatProgress(data, Date.parse("2026-12-20T03:59:59+08:00"))).toBeNull();
+    expect(chatProgress({ ...data, saleOpen: false }, now)?.toMax).toBe(1); // 不能購買仍可升級
+    expect(chatProgress({ ...data, key: "other" }, now)).toBeNull();
+    expect(chatProgress({ ...data, chatCatchUp: undefined }, now)).toBeNull();
+    for (const bad of [{ turnsToNext: 11 }, { turnsToNext: 0 }, { turnsPerStar: -1 }, { bonusStars: -1 }, { bonusStars: 40 }, { turnsPerStar: 0.5 }]) {
+      expect(chatProgress({ ...data, chatCatchUp: { ...chatCatchUp, ...bad } }, now)).toBeNull();
+    }
+  });
+
+  it("補星提示在活動截止時自動收掉，開著頁面也不繼續促購", async () => {
+    at("2026-12-31T03:59:59+08:00");
+    const clock = vi.spyOn(window, "setTimeout");
+    try {
+      const chatCatchUp = { turnsPerStar: 10, bonusStars: 4, turnsToNext: 1 };
+      reply = () => json({ pass: passOf("free", 9, { stars: 31, chatCatchUp }), owned: [] });
+      await mount();
+      expect(el.querySelector("[data-chat-catch-up]")?.textContent).toContain("1 more turn ");
+      const timer = clock.mock.calls.find(([, ms]) => ms === 1000)?.[0];
+      expect(typeof timer).toBe("function");
+      vi.setSystemTime(Date.now() + 1000);
+      if (typeof timer === "function") timer();
+      await nextTick();
+      expect(el.querySelector("[data-chat-catch-up]")).toBeNull();
+      expect(el.querySelector("[data-buy]")).toBeNull();
+      expect(text()).toContain("The event has ended");
+    } finally { clock.mockRestore(); }
+  });
+
+  it("跨過停售日保留每日集星和聊天，收起付費與雙倍提示，截止後收起任務", async () => {
+    at("2026-12-31T03:59:59+08:00");
+    const timer = vi.spyOn(window, "setTimeout");
+    try {
+      const chatCatchUp = { turnsPerStar: 5, bonusStars: 2, turnsToNext: 1 };
+      reply = () => json({ pass: passOf("basic", 9, { stars: 31, chatCatchUp, starsEndAt: "2027-01-01T04:00:00+08:00", doubleToday: Date.now() < Date.parse("2026-12-31T04:00:00+08:00") }), owned: [] });
+      await mount();
+      const deadline = () => el.querySelector("[data-deadline]")?.textContent;
+      expect(deadline()).toContain("12/31");
+      expect(deadline()).toContain("1/1");
+      expect(el.querySelector("[data-buy=upgrade]")).not.toBeNull();
+      const tick = async (ms: number) => {
+        const run = timer.mock.calls.find(([, delay]) => delay === ms)?.[0];
+        expect(typeof run).toBe("function");
+        vi.setSystemTime(Date.now() + ms);
+        if (typeof run === "function") run();
+        await nextTick();
+      };
+      await tick(1000);
+      await flush();
+      expect(el.querySelector("[data-chat-catch-up]")?.textContent).toContain("1 more turn ");
+      expect(deadline()).toContain("1/1");
+      expect(text()).not.toContain("The event has ended");
+      expect(text()).toContain("Each daily task earns 1 star today");
+      expect(el.querySelector("[data-today]")).not.toBeNull();
+      expect(el.querySelector("[data-buy], [data-nudge], [data-card], .pass-me__double")).toBeNull();
+      await tick(86_400_000);
+      expect(el.querySelector("[data-chat-catch-up]")).toBeNull();
+      expect(el.querySelector("[data-today]")).toBeNull();
+      expect(deadline()).toContain("The event has ended");
+    } finally { timer.mockRestore(); }
+  });
+
+  it("停售後第一次開頁，依伺服器截止時間顯示與更新兩種集星，不延長購買", async () => {
+    at("2026-12-31T22:00:00+08:00");
+    const chatCatchUp = { turnsPerStar: 10, bonusStars: 3, turnsToNext: 7 };
+    const starsEndAt = "2026-12-31T20:00:00Z";
+    reply = () => json({ pass: passOf("free", 9, { stars: 31, chatCatchUp, starsEndAt, saleOpen: false }), owned: [] });
+    await mount();
+    expect(el.querySelector("[data-chat-catch-up]")?.textContent).toContain("7 more");
+    expect(el.querySelector("[data-deadline]")?.textContent).toContain("04:00");
+    expect(el.querySelector("[data-today]")).not.toBeNull();
+    expect(el.querySelector("[data-buy], [data-nudge], [data-card]")).toBeNull();
+    expect(text()).not.toContain("The event has ended");
+    reply = () => json({ pass: passOf("free", 9, { stars: 31, chatCatchUp: { ...chatCatchUp, turnsToNext: 6 }, starsEndAt, saleOpen: false }), owned: [] });
+    refreshPassProgress({ me: session.me, accessToken: async () => session.token }, 7);
+    await flush();
+    expect(el.querySelector("[data-chat-catch-up]")?.textContent).toContain("6 more");
+  });
+
+  it("滿級後不再要求聊天", async () => {
+    const chatCatchUp = { turnsPerStar: 10, bonusStars: 24, turnsToNext: 0 };
+    reply = () => json({ pass: passOf("free", 10, { stars: 32, chatCatchUp }), owned: [] });
+    await mount();
+    expect(el.querySelector("[data-chat-catch-up]")).toBeNull();
+    expect(text()).toContain("Max level reached");
   });
 
   it("活動後期星星不夠升滿：卡片寫每天做滿任務最多升到幾級、共得多少，不再說升滿", async () => {

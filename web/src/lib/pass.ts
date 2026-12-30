@@ -35,6 +35,8 @@ export interface Pass {
   nextThreshold?: number | null;
   today: Record<(typeof TASKS)[number], TaskState>;
   doubleToday?: boolean;
+  chatCatchUp?: { turnsPerStar: number; bonusStars: number; turnsToNext: number };
+  starsEndAt?: string;
   saleEndsAt?: string;
   rows: Record<Tier, PassRow[]>;
   offers: Record<Product, Offer>;
@@ -76,8 +78,11 @@ type PassSession = {
 
 /** 完成任務後重讀星級。若已有讀取在路上，等該請求結束，再讀提交完成之後的資料。 */
 export function refreshPassProgress(session: PassSession, id: number | undefined): void {
-  if (!id || session.me?.accountNumId !== id || !saleOpenAt(Date.now()) || !festiveOn()) return;
+  if (!id || session.me?.accountNumId !== id || !festiveOn()) return;
   const member = String(id);
+  const view = passViewFor(member);
+  const now = Date.now();
+  if (!saleOpenAt(now) && !(view?.state === "ok" && now >= SALE_END && now < starDeadline(view.pass))) return;
   const previous = inflight?.member === member ? inflight : null;
   if (previous?.queued) return;
   const samePlayer = () => session.me?.accountNumId === id;
@@ -172,13 +177,33 @@ export function packCompare(usdMicro: number, total: number): { regular: number;
   return regular ? { regular, times: total > regular ? Math.floor((total / regular) * 10) / 10 : null } : null;
 }
 const DAY = 86_400_000;
+/** 集星可延長，購買與升級仍看 SALE_END。未設定時沿用原活動期限。 */
+export function starDeadline(p: Pass): number {
+  const sale = Date.parse(p.saleEndsAt ?? XMAS_2026.sale.end);
+  const end = p.key === "xmas2026" && p.starsEndAt ? Date.parse(p.starsEndAt) : NaN;
+  return Number.isFinite(end) && end >= sale ? end : sale;
+}
+
+/** 只採用伺服器已算好的本期補星，剩餘輪數不預支尚未完成的每日任務。 */
+export function chatProgress(p: Pass, now: number) {
+  const c = p.chatCatchUp;
+  if (!c || p.key !== "xmas2026" || now < SALE_START || !(now < starDeadline(p))) return null;
+  const remaining = p.thresholds[p.thresholds.length - 1] - p.stars;
+  const { turnsPerStar, turnsToNext, bonusStars } = c;
+  if (p.level >= p.thresholds.length || ![remaining, turnsPerStar, turnsToNext, bonusStars].every(Number.isSafeInteger)
+    || remaining <= 0 || turnsToNext < 1 || turnsToNext > turnsPerStar || bonusStars < 0 || bonusStars > p.stars) return null;
+  const toMax = (remaining - 1) * turnsPerStar + turnsToNext;
+  return Number.isSafeInteger(toMax) ? { turnsPerStar, turnsToNext, bonusStars, toMax } : null;
+}
 /**
- * 從現在起每天把星星任務做滿，到停止累積（saleEndsAt）最多升到幾級：今天沒領的任務各 1 顆，之後每天 4 顆，
+ * 從現在起每天把星星任務做滿，到停止集星最多升到幾級：今天沒領的任務各 1 顆，之後每天 4 顆，
  * 加倍日 ×2（同 Harbor seasonpass/stars.go）。活動後期才開始的人升不滿，購買卡照這個寫，不說升滿。
  */
 export function reachableLevel(p: Pass, now: number): number {
+  // 有不限次數的聊天補星時，任務上限不適用。購買卡只列「若達到滿級」的金額。
+  if (chatProgress(p, now)) return p.thresholds.length;
   let stars = p.stars;
-  for (let d = SALE_START; d < Date.parse(p.saleEndsAt ?? XMAS_2026.sale.end); d += DAY) {
+  for (let d = SALE_START; d < starDeadline(p); d += DAY) {
     if (d + DAY <= now) continue;
     // 營業日從 04:00（台北）開始，d 本身就是那天 04:00
     const per = (XMAS_2026.doubleDays as readonly string[]).includes(new Date(d + 8 * 3_600_000).toISOString().slice(0, 10)) ? 2 : 1;
@@ -192,7 +217,7 @@ export const upgradeCredits = (p: Pass): number => rowCredits(p.rows.plus, p.lev
 export function projectedTooLate(p: Pass): boolean {
   if (!p.projectedMaxOn) return false;
   // 營業日從當天 04:00（台北）開始，見 shared/xmas-2026.ts
-  return Date.parse(`${p.projectedMaxOn}T04:00:00+08:00`) >= Date.parse(p.saleEndsAt ?? XMAS_2026.sale.end);
+  return Date.parse(`${p.projectedMaxOn}T04:00:00+08:00`) >= starDeadline(p);
 }
 
 /** 讀開關最多等這麼久；逾時當作讀不到 */
