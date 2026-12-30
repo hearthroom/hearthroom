@@ -108,6 +108,8 @@ When the player leaves, a page can close before a save arrives, and a value that
 
 A player can have several conversations with one card, and they all share the same saves. To give each conversation its own progress, store them in one key under the conversation's id.
 
+Conversations do not always stay around: a player can delete one, and a conversation with no saved content does not appear in the list. When progress matters — a farm, a campaign, or anything hard to rebuild — use fixed slots instead (such as `slot-1` and `slot-2`), store details the player recognizes in each slot, and let the player pick which one to load. Keying by conversation suits progress you would not mind losing.
+
 ```js
 let saving = Promise.resolve()
 
@@ -116,8 +118,7 @@ async function write(value) {
   const current = items.find((item) => item.isCurrent)
   if (!current) return
   const all = sdk.save.get('by-conversation') || {}
-  const kept = items.filter((item) => item.id in all).map((item) => [item.id, all[item.id]])
-  await sdk.save.set('by-conversation', { ...Object.fromEntries(kept), [current.id]: value })
+  await sdk.save.set('by-conversation', { ...all, [current.id]: value })
 }
 
 function saveHere(value) {
@@ -129,7 +130,7 @@ function saveHere(value) {
 saveHere({ chapter: 2 })
 ```
 
-`saveHere` also waits for the save before it, because reading and writing the same key in two overlapping calls can lose one of the changes. `sdk.archive.list()` returns every conversation the player has with this card, so keeping only those ids also clears the progress of deleted conversations.
+`saveHere` also waits for the save before it, because reading and writing the same key in two overlapping calls can lose one of the changes. Keep existing entries rather than pruning anything missing from `sdk.archive.list()`: if a conversation is absent from the list, automatic pruning removes its progress immediately. When this key approaches the 1 MiB limit, show the stored entries and let the player decide which slot to remove.
 
 Before the player sends the first message, the conversation may not exist yet and nothing is saved. When `conversation:switch` arrives, load the progress of the new conversation.
 

@@ -108,6 +108,8 @@ saveSoon({ strokes: 3 })
 
 玩家可以用同一張卡開好幾段對話，這些對話共用同一份存檔。要讓每段對話各有進度，就把它們放在同一個 key 裡，用對話的 id 區分。
 
+對話不一定會一直留著：玩家可以刪掉它，沒有留下內容的對話也不會出現在清單裡。如果進度很重要，例如一座農場或一場戰役，就改存成固定的幾格（像 `slot-1`、`slot-2`），每格記下玩家認得的資訊，讓玩家自己選要接哪一格。以對話區分，適合丟了也不可惜的進度。
+
 ```js
 let saving = Promise.resolve()
 
@@ -116,8 +118,7 @@ async function write(value) {
   const current = items.find((item) => item.isCurrent)
   if (!current) return
   const all = sdk.save.get('by-conversation') || {}
-  const kept = items.filter((item) => item.id in all).map((item) => [item.id, all[item.id]])
-  await sdk.save.set('by-conversation', { ...Object.fromEntries(kept), [current.id]: value })
+  await sdk.save.set('by-conversation', { ...all, [current.id]: value })
 }
 
 function saveHere(value) {
@@ -129,7 +130,7 @@ function saveHere(value) {
 saveHere({ chapter: 2 })
 ```
 
-`saveHere` 也會等前一次存完，因為兩次重疊的呼叫各自讀寫同一個 key，會弄丟其中一次的改動。`sdk.archive.list()` 會列出玩家用這張卡開過的所有對話，只保留這些 id，就能一併清掉已刪除對話的進度。
+`saveHere` 也會等前一次存完，因為兩次重疊的呼叫各自讀寫同一個 key，會弄丟其中一次的改動。這裡先保留既有的紀錄，不照 `sdk.archive.list()` 自動刪掉不在清單裡的項目——對話一旦沒出現在清單裡，自動清理就會把進度一起刪掉；等存檔接近單一 key 的 1 MiB 上限時，再列出紀錄讓玩家選要刪哪一格。
 
 玩家送出第一則訊息之前，對話可能還沒建立，這時不會存檔。收到 `conversation:switch` 時，要改讀新對話的進度。
 

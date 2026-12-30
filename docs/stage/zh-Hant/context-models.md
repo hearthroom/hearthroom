@@ -45,9 +45,9 @@ async function council(turn) {
 council(1).catch((error) => sdk.debug.log('被拒絕：', error.code))
 ```
 
-所有金額都是整數積分。估價取決於玩家輸入的文字時，要在玩家停止輸入後再查詢，不要每按一個鍵就查詢。
+所有金額都是整數積分。需要估價時，在打開輸入、換模型或送出時各查一次，玩家打字時不查詢。
 
-把 `expectedCharge` 當成估價顯示給玩家，用 `maxCharge` 設定預算批次。最後扣的積分依照實際用量。不要每一回合都要玩家確認：直接呼叫 `run`，遇到 `INSUFFICIENT` 再處理。
+預設不顯示預估積分；要提供時放在設定裡，預設關閉，開啟後用 `expectedCharge` 顯示，並用 `maxCharge` 設定預算批次。最後扣的積分依照實際用量。不要每一回合都要玩家確認：直接呼叫 `run`，遇到 `INSUFFICIENT` 再處理。
 
 還沒出現任何思考或文字就停止，以及還沒寫出文字就用完空間的回答，不扣積分。指定工具的呼叫以 `reasonCode: 'forced_tool_missing'` 結束時，寫出了文字、叫錯工具或呼叫多次，都按實際用量扣積分；完全沒寫任何內容，則共用玩家每天的免費空白次數（見 `blankReply`）；其他情況以 `charged` 為準。模型結束卻什麼都沒寫時，`blankReply` 會說明這次有沒有扣積分，以及玩家今天還剩幾次不扣積分。
 
@@ -84,7 +84,7 @@ sdk.context.quote(id: string, vars: Record<string, unknown>, options?: { instanc
 Promise，值是估價。
 
 - `model`：會作答的模型的 `id` 與 `name`。
-- `expectedCharge`：顯示給玩家看的估價，單位是積分。
+- `expectedCharge`：預估積分，單位是積分；預設不顯示給玩家，僅在設定中開啟估價選項或玩家主動查看費用時顯示。
 - `maxCharge`：這次呼叫最多使用的積分。用它設定[預算批次](#sdk.batch.open)。
 - `requestMaxCharge`：`maxCharge` 裡屬於作答本身的部分。
 - `compactionMaxCharge`：`maxCharge` 裡屬於先整理長歷史的部分。
