@@ -2792,7 +2792,7 @@
   "d87932a998813": "Total stars the next level needs; null at level 10.",
   "d3690132b4b68": "The four star tasks of the current business day; each earns one star (two on a double day).",
   "d8808cdab6f91": "Whether today's stars count double.",
-  "d098c26f76171": "When sales and star earning end.",
+  "d098c26f76171": "When star earning, including chat stars, ends. Buying can close earlier; check `saleOpen`.",
   "d33baa0fc1ee2": "The three reward rows.",
   "d449bfd272158": "Levels 1 to 10 in order.",
   "d8d20025b2fe6": "The three purchases, priced from the pass configuration. Show these numbers; do not keep a price copy.",
@@ -3014,5 +3014,9 @@
   "d494ee7267676": "True when `success` rests on fewer than 10 records. Omitted otherwise.",
   "d569596a28efb": "Color of the hour, by the same limits as `light`.",
   "dcc3c01601b9d": "When the figures were read, Unix milliseconds.",
-  "d2f72dbad8736": "Stable id for one paid request, at most 128 characters. If the answer is lost, ask again with the same id: while the conversation round is unchanged, the suggestions that request already produced come back with cost 0, even with `regenerate: true`. Use a new id for a new set."
+  "d2f72dbad8736": "Stable id for one paid request, at most 128 characters. If the answer is lost, ask again with the same id: while the conversation round is unchanged, the suggestions that request already produced come back with cost 0, even with `regenerate: true`. Use a new id for a new set.",
+  "d9ca20ed88fc9": "Stars earned from chat turns. The four `chat*` fields are present only while chat catch-up is enabled.",
+  "d7e26513544f3": "Chat turns still needed for the next chat star, counting turns carried over from earlier days; 0 at level 10.",
+  "d90e8732b1cd1": "Chat turns still needed to reach level 10 given the task stars already earned; 0 at level 10.",
+  "dc064838c1219": "When chat turns stop counting toward stars; the same instant as `saleEndsAt`."
 }

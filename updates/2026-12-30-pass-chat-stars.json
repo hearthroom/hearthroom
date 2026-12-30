@@ -1,0 +1,19 @@
+{
+  "tier": "feature",
+  "try": "/pass",
+  "draft": true,
+  "title": {
+    "zh-Hant": "聖誕通行證：每聊 5 輪多 1 顆聖誕星。",
+    "zh-Hans": "圣诞通行证：每聊 5 轮多 1 颗圣诞星。",
+    "en": "Christmas pass: every 5 chat turns now earn 1 more Christmas star.",
+    "ja": "クリスマスパス：会話 5 ターンごとにクリスマススターが 1 個増えます。",
+    "ko": "크리스마스 패스: 대화 5턴마다 크리스마스 별이 1개 더 생겨요."
+  },
+  "body": {
+    "zh-Hant": "從 12/20 04:00（台北時間）活動開始後聊過的都會補算，沒湊滿的輪數會留著接著算。",
+    "zh-Hans": "从 12/20 04:00（北京时间）活动开始后聊过的都会补算，没凑满的轮数会留着接着算。",
+    "en": "Everything you've chatted since the event began on 12/20 at 04:00 (UTC+8) counts, and leftover turns carry over.",
+    "ja": "12/20 5:00（日本時間）のイベント開始以降の会話はすべて数えられ、5 ターンに満たない分は次に持ち越されます。",
+    "ko": "12/20 05:00(한국 시간) 이벤트 시작 이후에 나눈 대화는 모두 계산되고, 5턴이 안 되는 나머지는 다음으로 이어져요."
+  }
+}

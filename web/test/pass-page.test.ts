@@ -462,6 +462,49 @@ describe("通行證頁", () => {
     expect(text()).not.toContain(i18n.global.t("pass.ended"));
   });
 
+  describe("聊天拿星", () => {
+    const chat = { chatStars: 3, chatTurnsToNextStar: 4, chatTurnsToMax: 69, chatStarsEndAt: "2026-12-31T04:00:00+08:00" };
+    const show = async (over: Record<string, unknown>, level = 6) => {
+      reply = () => json({ pass: passOf("free", level, over), owned: [] });
+      await mount();
+      return [...(el.querySelector("[data-chat-stars]")?.children ?? [])].map((n) => n.textContent?.trim()).join(" ");
+    };
+
+    it("寫出拿到幾顆、再聊幾輪；不另寫截止時間，也不寫只靠任務的上限", async () => {
+      at("2026-12-30T12:00:00+08:00");
+      const line = await show({ ...chat, doubleToday: true }, 0);
+      expect(line).toBe("3 stars from chatting 4 more turns for 1 more star 69 more turns to max level");
+      expect(el.querySelector(".pass-me__how")).not.toBeNull();
+      expect(text()).toContain(i18n.global.t("pass.chatStars.how"));
+      expect(text()).not.toContain("you can reach");
+      // 能靠聊天拿星時，購買卡算整排
+      expect(el.querySelector('[data-card="basic"] [data-cap]')?.textContent).toContain("10");
+    });
+
+    it.each([
+      ["0 顆", { chatStars: 0 }, "0 stars from chatting 4 more turns for 1 more star 69 more turns to max level"],
+      ["剛好整除", { chatTurnsToNextStar: 5, chatTurnsToMax: 70 }, "3 stars from chatting 5 more turns for 1 more star 70 more turns to max level"],
+      ["下一顆就滿級", { chatTurnsToNextStar: 5, chatTurnsToMax: 5 }, "3 stars from chatting 5 more turns to max level"],
+    ])("%s", async (_, over, expected) => {
+      expect(await show({ ...chat, ...over })).toBe(expected);
+    });
+
+    it("停售後、活動結束前照樣顯示：伺服器給的舊截止時間不算數", async () => {
+      at("2026-12-31T10:00:00+08:00");
+      expect(await show({ ...chat, saleOpen: false, offers: offersOf("free", false) })).toContain("to max level");
+    });
+
+    it.each([
+      ["滿級", "2026-12-30T12:00:00+08:00", { ...chat, chatTurnsToNextStar: 0, chatTurnsToMax: 0 }],
+      ["活動結束", "2027-01-01T04:00:00+08:00", chat],
+      ["伺服器沒回這些欄位", "2026-12-30T12:00:00+08:00", {}],
+    ])("%s時整塊與說明都不出現", async (_, now, over) => {
+      at(now);
+      expect(await show(over)).toBe("");
+      expect(text()).not.toContain(i18n.global.t("pass.chatStars.how"));
+    });
+  });
+
   it("活動窗外只顯示日期", async () => {
     at("2027-01-01T10:00:00+08:00");
     reply = () => json({ pass: passOf("basic", 6, { saleOpen: false }), owned: [] });

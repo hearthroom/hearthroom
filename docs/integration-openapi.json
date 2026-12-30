@@ -30481,7 +30481,27 @@
           "saleEndsAt": {
             "type": "string",
             "format": "date-time",
-            "description": "When sales and star earning end."
+            "description": "When star earning, including chat stars, ends. Buying can close earlier; check `saleOpen`."
+          },
+          "chatStars": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Stars earned from chat turns. The four `chat*` fields are present only while chat catch-up is enabled."
+          },
+          "chatTurnsToNextStar": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Chat turns still needed for the next chat star, counting turns carried over from earlier days; 0 at level 10."
+          },
+          "chatTurnsToMax": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Chat turns still needed to reach level 10 given the task stars already earned; 0 at level 10."
+          },
+          "chatStarsEndAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When chat turns stop counting toward stars; the same instant as `saleEndsAt`."
           },
           "rows": {
             "type": "object",

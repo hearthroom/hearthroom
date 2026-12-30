@@ -40,6 +40,10 @@ export interface Pass {
   offers: Record<Product, Offer>;
   /** 照近 3 天的速度推算的滿級營業日（YYYY-MM-DD），可能落在活動結束之後；推不出來時沒有 */
   projectedMaxOn?: string | null;
+  /** 聊天拿星：Harbor 沒開時下面三欄都不回。聊天拿到的星數、再幾輪多一顆、再幾輪滿級 */
+  chatStars?: number;
+  chatTurnsToNextStar?: number;
+  chatTurnsToMax?: number;
 }
 export type PassView =
   | { state: "ok"; pass: Pass; owned: string[] }
@@ -193,6 +197,17 @@ export function projectedTooLate(p: Pass): boolean {
   if (!p.projectedMaxOn) return false;
   // 營業日從當天 04:00（台北）開始，見 shared/xmas-2026.ts
   return Date.parse(`${p.projectedMaxOn}T04:00:00+08:00`) >= EVENT_END;
+}
+
+/**
+ * 聊天拿星要顯示的數字；欄位不齊、滿級或活動結束回 null。每幾輪一顆由 Harbor 算好，這裡不推算。
+ * 截止跟聖誕星同一刻（活動結束），不看伺服器的截止欄位。
+ * next 為 null＝下一顆就是滿級那顆（或沒有下一顆要講），只寫滿級那句。
+ */
+export function chatCatchUp(p: Pass, now: number): { stars: number; next: number | null; max: number } | null {
+  const { chatStars: stars, chatTurnsToNextStar: next, chatTurnsToMax: max } = p;
+  if (typeof stars !== "number" || typeof next !== "number" || typeof max !== "number" || !(max > 0) || now >= EVENT_END) return null;
+  return { stars, next: next > 0 && next < max ? next : null, max };
 }
 
 /** 讀開關最多等這麼久；逾時當作讀不到 */

@@ -23,7 +23,7 @@ import type { RewardTask } from "@/lib/rewards";
 import { loginPath } from "@/lib/login-return";
 import { planDate, planPrice } from "@/lib/period-plan";
 import {
-  cosmeticName, eventClock, loadPass, packCompare, passCheckout, passViewFor, projectedTooLate, reachableLevel, rowCredits, eventOpenAt, EVENT_END, EVENT_LAST_DAY, SALE_END, SALE_START,
+  chatCatchUp, cosmeticName, eventClock, loadPass, packCompare, passCheckout, passViewFor, projectedTooLate, reachableLevel, rowCredits, eventOpenAt, EVENT_END, EVENT_LAST_DAY, SALE_END, SALE_START,
   TASKS, TIERS, upgradeCredits, type PassView, type Product, type TaskState, type Tier,
 } from "@/lib/pass";
 import { useSession } from "@/lib/session";
@@ -220,8 +220,9 @@ const rowOpen = (row: Tier) => row === "free" || (row === "basic" ? pass.value?.
 const levels = computed(() => Array.from({ length: Math.max(0, ...TIERS.map((r) => pass.value?.rows[r]?.length ?? 0)) }, (_, i) => i + 1));
 const upgrade = computed(() => (pass.value ? upgradeCredits(pass.value) : 0));
 const itemList = (keys: string[]) => new Intl.ListFormat(locale.value, { type: "conjunction" }).format(keys.map((k) => cosmeticName(t, k)));
-/** 每天做滿任務最多升到幾級：活動後期才開始的人升不滿，卡片只算到這一級（活動窗外照整排） */
-const cap = computed(() => (pass.value && inWindow ? reachableLevel(pass.value, now) : Infinity));
+const chat = computed(() => (pass.value ? chatCatchUp(pass.value, Date.now()) : null));
+/** 每天做滿任務最多升到幾級：活動後期才開始的人升不滿，卡片只算到這一級。活動窗外、或還能靠聊天拿星時照整排 */
+const cap = computed(() => (pass.value && inWindow && !chat.value ? reachableLevel(pass.value, now) : Infinity));
 const capped = computed(() => cap.value < (pass.value?.thresholds.length ?? 0));
 const projected = computed(() => {
   const p = pass.value;
@@ -303,6 +304,11 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
               <span v-else>{{ $t("pass.maxed") }}</span>
             </div>
             <div class="meter" role="progressbar" aria-valuemin="0" :aria-valuemax="pass.nextThreshold ?? pass.stars" :aria-valuenow="pass.stars" :aria-label="$t('pass.starsLabel')"><i :style="{ '--v': meter }" /></div>
+            <p v-if="chat" class="pass-me__how pass-me__chat" data-chat-stars>
+              <b>{{ $t("pass.chatStars.done", { n: whole(chat.stars) }, chat.stars) }}</b>
+              <span v-if="chat.next !== null">{{ $t("pass.chatStars.next", { n: whole(chat.next) }, chat.next) }}</span>
+              <span>{{ $t("pass.chatStars.max", { n: whole(chat.max) }, chat.max) }}</span>
+            </p>
             <template v-if="inWindow">
               <h2 class="sr-only">{{ $t("pass.today") }}</h2>
               <ul class="pass-me__today" data-today>
@@ -321,6 +327,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
             </template>
             <p class="pass-me__how">
               <span>{{ $t("pass.how") }}</span>
+              <span v-if="chat">{{ $t("pass.chatStars.how") }}</span>
               <span v-if="inWindow && pass.doubleToday" class="pass-me__double">{{ $t("pass.doubleToday") }}</span>
               <span v-else-if="inWindow && !doubleOver">{{ $t("pass.doubleDays", { dates: doubleDays }) }}</span>
             </p>
@@ -517,6 +524,7 @@ const lookOf = (key: string): EffectiveAppearance => ({ avatarUrl: null, decorat
 .pass-me__today li:lang(ko), .pass-me__claim:lang(ko) { word-break: keep-all; }
 .pass-me__how { display: flex; flex-wrap: wrap; gap: var(--s-1) var(--s-4); margin: var(--s-3) 0 0; font-size: 12.5px; color: var(--text-2); }
 .pass-me__sale { color: var(--text); font-weight: 600; }
+.pass-me__chat b { color: var(--text); }
 .pass-me__double { color: var(--accent-text); font-weight: 700; }
 .pass-me__deadline { margin: var(--s-2) 0 0; }
 .pass-me__upgrade { grid-column: 1 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-3) var(--s-4); padding: var(--s-4); border-radius: var(--r-md); background: var(--accent-tint); }
