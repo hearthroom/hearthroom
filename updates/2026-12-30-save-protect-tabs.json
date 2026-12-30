@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "同一張卡開兩個分頁時，舊的那頁不會再蓋掉新進度。",
+    "zh-Hans": "同一张卡开两个标签页时，旧的那页不会再覆盖新进度。",
+    "en": "Opening the same card in two tabs no longer lets the older tab overwrite newer progress.",
+    "ja": "同じカードを複数のタブで開いても、古いタブが新しい進行状況を上書きしなくなりました。",
+    "ko": "같은 카드를 두 탭으로 열어도 예전 탭이 새 진행 상황을 덮어쓰지 않아요."
+  }
+}
