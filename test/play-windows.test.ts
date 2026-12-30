@@ -180,6 +180,7 @@ describe("附條件的存檔也核對視窗", () => {
   });
 
   it("登記時照進頁讀取的規則附上版本；沒附條件的寫入收頁面的版本，刪除不佔寫入次數", async () => {
+    extra = { CARD_SAVE_VERSIONS: "off" };
     expect((await start(A, 1)).body).toEqual({ saves: {} });
     extra = { CARD_SAVE_VERSIONS: "on" };
     expect((await start(A, 1)).body).toEqual({ saves: {}, versions: {} });
