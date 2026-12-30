@@ -214,8 +214,8 @@ describe("所有人的節日元素", () => {
       expect(card.getAttribute("href")).toBe("/pass");
       expect(card.querySelector("img")?.getAttribute("src")).toBe("/skins/xmas/red/kv.webp");
       expect(card.textContent).toContain("綺夢社聖誕季");
-      // 最後一個營業日是 12/30（12/31 04:00 結束）
-      expect(card.textContent).toMatch(/12\/20.*12\/30/);
+      // 最後一個營業日是 12/31（星星收集到 1/1 04:00）
+      expect(card.textContent).toMatch(/12\/20.*12\/31/);
     });
 
     it("開關關著或過了收起時間：沒有這一張", async () => {
