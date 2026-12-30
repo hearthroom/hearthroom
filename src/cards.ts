@@ -369,6 +369,8 @@ export interface ListOptions {
   fandom?: string;
   /** 作者頁：這個成員（本站 id）的卡 */
   authorMemberId?: string;
+  /** Only profile grids opt into the author's order. */
+  profilePinIds?: readonly string[];
   favoritedBy?: string;
   followedBy?: string;
   /** relevance 只在有搜尋字時有意義；沒有搜尋字或走 LIKE 時退回 hot。 */
@@ -1020,6 +1022,13 @@ async function listCardRows<T>(db:D1Database,opts:ListOptions,columns:string){
       // The previous production plan traversed uniq_cards_provider_role for
       // this exact query. Keep its order for complete ties across old cursors.
       if (authorSeek) orderBy += ", c.source_role_id ASC";
+    }
+    // Rank within the already filtered author set, before LIMIT/OFFSET.
+    // No extra join or per-candidate subquery, even on deep pages.
+    if (opts.profilePinIds?.length && opts.authorMemberId) {
+      const positions = opts.profilePinIds.map((_,i)=>`WHEN ? THEN ${i}`).join(" ");
+      orderBy = `CASE c.id ${positions} ELSE ${opts.profilePinIds.length} END, ${orderBy}`;
+      orderBinds.unshift(...opts.profilePinIds);
     }
     // 多撈一筆就知道還有沒有下一頁，不必數完整組結果。
     return db

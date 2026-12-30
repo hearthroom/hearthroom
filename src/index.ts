@@ -63,6 +63,7 @@ import { HEAT_CRON, syncHeat } from "./heat";
 import { transferGateRoutes, isTransferHeld } from './draft-transfer-gate';
 import { syncCardQualityPlay } from './card-quality-play-sync';
 import { edgeRequest } from './client-ip';
+import { invalidPinOrder, parsePinOrder, pinAction, profilePins, readPins, savePins } from "./author-card-pins";
 import { bumpOp, bumpApiProxy, failureRoute, refreshRewardBacklog } from './ops-metrics';
 import { bindMetricsDb, flushMetricsWithRetry, parseMetricsFlushMs } from './metrics-buffer';
 import { apiProxyRequestPath, proxyApi } from './api-proxy';
@@ -1051,7 +1052,6 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   // Existing cursors have an empty context. Accounts start with no unlocks, and
   // the current lockedTags are applied again when the next page is read.
   const cursorUnlocks = author || gameOnly ? "" : unlockedTags.join(",");
-  const position=await publicPosition(c.env,requestUrl,offset,allowNsfw,cursorUnlocks);
   // Author filters still need to resolve the author's public handle.
   const zone = author ? undefined : parseZone(c.req.query("zone"));
   const filters = tagFilters(c, allowNsfw);
@@ -1065,6 +1065,15 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
     indexedCatalog, locale: lang(c), sort: sortKey, limit, zone, author: author || undefined, period: period || undefined,
     tagGroups, excludeTags, lockedTags, rating: maxRatingOf(c), gameOnly, gameTags, gameTagRevision,
   };
+  // author 是作者的本站公開 ID（members.handle），不是上游的數字 ID。沒這個人就是空榜。
+  const authorMemberId = author ? ((await memberByHandle(c.env.DB, author)) ?? "") : undefined;
+
+  const profile = authorMemberId && c.req.query("profile")==="1" && (sortKey==="new" || sortKey==="hot")
+    && !gameOnly && !period && !c.req.query("q") && !c.req.query("fandom") && !keyScope.rating
+    && !tagGroups.length && !excludeTags?.length;
+  const profilePinIds = profile ? await profilePins(c.env.DB, authorMemberId) : undefined;
+  const cursorContext = profilePinIds ? "profile:"+profilePinIds.join(",") : cursorUnlocks;
+  const position=await publicPosition(c.env,requestUrl,offset,allowNsfw,cursorContext);
   const recoveryScope = outageBoard ? `recovery:${outageConfigKey}:${endedOutages.length}` : undefined;
   const recoveryKey = () => verifiedListKey(requestUrl, "last-verified", keyScope, recoveryScope);
   if (moderation instanceof Error) {
@@ -1108,12 +1117,10 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   const outageKey = rankOutageExposure
     ? JSON.stringify([outageConfigKey, rankOutageExposure.map(outage => outage.startedAt)])
     : undefined;
-  // author 是作者的本站公開 ID（members.handle），不是上游的數字 ID。沒這個人就是空榜。
   // 語區是榜單的必要條件，不帶就給中文——不做「全部語言混在一起」的總榜。
   // 兩個例外：作者主頁（看一個人的作品時語言不是篩選條件）、搜尋頁明說 zone=all。
-  const authorMemberId = author ? ((await memberByHandle(c.env.DB, author)) ?? "") : undefined;
-
   const source = {
+    profilePinIds,
     indexedCatalog, zone,
     q: c.req.query("q")?.trim() || undefined,
     tagGroups,
@@ -1196,7 +1203,7 @@ async function publicBoard(c: PublicBoardContext, mode: "normal" | "fresh-revisi
   }
   // A memoized revision can select a hit. It cannot authorize a new response.
   if (recentRevision) return publicBoard(c, "fresh-revision");
-  const cacheKey = await boardKey(requestUrl, moderation.revision, allowNsfw, lang(c), undefined, outage, sharedFirstScreen, gameTagRevision, indexedCatalog, lockedTags);
+  const cacheKey = await boardKey(requestUrl, moderation.revision, allowNsfw, lang(c), undefined, outage, sharedFirstScreen, gameTagRevision, indexedCatalog, lockedTags, profilePinIds);
   const cacheStarted = performance.now();
   const hit = sort === "random" || mode === "refresh" ? null : await readBoardCache(c.env, c.executionCtx, cacheKey);
   const timing = `${moderation.timing}, access;dur=${accessMs.toFixed(1)}, cache;dur=${(performance.now() - cacheStarted).toFixed(1)}`;
@@ -2160,6 +2167,35 @@ app.get('/v1/cards/:roleId/platforms',async(c)=>{
 
 for(const path of ['/v1/me/connections','/v1/me/connections/preview'])app.post(path,()=>{throw new HttpError(410,'service_retired')});
 app.delete('/v1/me/connections/:provider',()=>{throw new HttpError(410,'service_retired')});
+
+app.get("/v1/me/card-pins", async c => {
+  c.header("Cache-Control", "private, no-store");
+  const member = await requireMember(c);
+  return c.json(await readPins(c.env, member.id, lang(c), await viewerAllowsNsfw(c)));
+});
+
+app.put("/v1/me/card-pins", bodyLimit({maxSize:4096, onError:async c=>{
+  c.header("Cache-Control", "private, no-store");
+  await bumpOp(c.env.DB, "author_card_pin", "save", "denied");
+  throw invalidPinOrder(lang(c));
+}}), async c => {
+  c.header("Cache-Control", "private, no-store");
+  let action = "save";
+  try {
+    const member = await requireMember(c);
+    const order = parsePinOrder(await c.req.json().catch(()=>null), lang(c));
+    action = pinAction(order);
+    const result = await savePins(c.env, member.id, lang(c), await viewerAllowsNsfw(c), order);
+    await bumpOp(c.env.DB, "author_card_pin", action, "ok");
+    return c.json(result);
+  } catch (error) {
+    const outcome = error instanceof HttpError && error.status<500
+      ? error.message==="pins_full" ? "full" : error.message==="pins_changed" ? "conflict" : "denied"
+      : "error";
+    await bumpOp(c.env.DB, "author_card_pin", action, outcome);
+    throw error;
+  }
+});
 
 app.put("/v1/me/profile", bodyLimit({maxSize: AVATAR_MAX_BYTES + 16384, onError: c => c.json({error:"avatar_invalid"},400)}), async c => {
   const member = await requireMember(c);

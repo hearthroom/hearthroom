@@ -128,6 +128,10 @@ const METRICS = {
   review_status:{name:'hearthroom_review_status_reads_total',help:'Author-only review summary reads.',label:'operation',operations:['read'],outcomes:['success','denied','unavailable','error']},
   review_withdraw:{name:'hearthroom_review_withdrawals_total',help:'Author pending review submission withdrawals.',label:'operation',operations:['withdraw'],outcomes:['success','no_pending','pending','denied','error']},
   hosting_seal_queue:{name:'hearthroom_hosting_seal_queue_total',help:'Async hosting seal queue enqueues, background processing outcomes, and failure alert deliveries.',label:'operation',operations:['enqueue','process','alert'],outcomes:['queued','replayed','success','retry','superseded','failed','sent','skipped','error']},
+  author_card_pin: {
+    name: "hearthroom_author_card_pins_total", help: "Author profile pin order requests by action and result.",
+    label: "action", operations: ["pin","unpin","reorder","replace","save"], outcomes: ["ok","full","conflict","denied","error"],
+  },
   comment_pin:{name:'hearthroom_comment_pins_total',help:'Card author pin and unpin requests by bounded result.',label:'action',operations:['pin','unpin'],outcomes:['ok','limit','forbidden','error']},
   promo_attribution:{name:'hearthroom_promo_attributions_total',help:'Per-post promotion attribution: login binding of a registered post campaign and the attributed member\'s first chat; no campaign or member identifiers.',label:'operation',operations:['bind','first_play'],outcomes:['bound','unknown','existing','not_new','excluded','recorded']},
   promo_redirect: {name:'hearthroom_promo_redirects_total',help:'Temporary promotion redirects by bounded outcome; no campaign or referral identifiers.',label:'operation',operations:['redirect'],outcomes:['success','unknown','invalid']},

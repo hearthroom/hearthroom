@@ -321,3 +321,60 @@ it('does not count a cached candidate twice after it moves across the live batch
  expect(warm.body.items.map((r:any)=>r.sourceRoleId)).toEqual([ids[199],ids[201]]);expect(warm.body.hasNext).toBe(true);
  const next=await page('&offset=2&cursor='+encodeURIComponent(warm.body.nextCursor));expect(next.body.items.map((r:any)=>r.sourceRoleId)).toEqual([ids[202]]);expect(next.body.hasNext).toBe(false);
 });
+
+it('applies managed visibility before pinning and fills both directions of an author cursor',async()=>{
+ const {ids,denied}=await fixture(6);
+ const {testHandle}=await import('./helpers');
+ const {savePins}=await import('../src/author-card-pins');
+ const member=await makeMember(11);
+ const cards=(await env.DB.prepare('SELECT CAST(id AS TEXT) id FROM cards ORDER BY registered_at DESC').all<{id:string}>()).results.map(row=>row.id);
+ const pins=[cards[5],cards[3],cards[4]];
+ denied.add(ids[5]);
+ await expect(savePins(testEnv(),member,"en",false,{expectedIds:[],cardIds:pins})).rejects.toThrow("pin_unavailable");
+ denied.clear();
+ await savePins(testEnv(),member,"en",false,{expectedIds:[],cardIds:pins});
+ denied.add(ids[3]);
+ const query='&profile=1&author='+testHandle(11);
+ const first=await page(query);
+ expect(first.body.items.map((v:any)=>[v.sourceRoleId,v.pinned])).toEqual([[ids[5],true],[ids[4],true]]);
+ const next=await page(query+'&offset=2&cursor='+encodeURIComponent(first.body.nextCursor));
+ expect(next.body.items.map((v:any)=>[v.sourceRoleId,v.pinned])).toEqual([[ids[0],undefined],[ids[1],undefined]]);
+ const back=await page(query+'&cursor='+encodeURIComponent(next.body.previousCursor));
+ expect(back.body.items.map((v:any)=>v.sourceRoleId)).toEqual([ids[5],ids[4]]);
+ await env.DB.prepare("UPDATE managed_work_access SET access='unlisted' WHERE source_role_id=?").bind(ids[3]).run();
+ await env.DB.prepare("UPDATE managed_work_access SET access='public' WHERE source_role_id=?").bind(ids[3]).run();
+ denied.clear();
+ expect((await page(query+'&offset=2')).body.items.map((v:any)=>v.sourceRoleId)).toEqual([ids[0],ids[1]]);
+ expect((await env.DB.prepare("SELECT card_id FROM author_card_pins ORDER BY position").all()).results).toHaveLength(2);
+});
+
+it("uses the same live pin order for the owner, stale tab conflicts and removal before D1 catches up",async()=>{
+ const {ids,denied}=await fixture(5);
+ const {savePins,readPins}=await import('../src/author-card-pins');
+ const member=await makeMember(11);
+ const pins=(await env.DB.prepare('SELECT CAST(id AS TEXT) id FROM cards ORDER BY registered_at DESC LIMIT 3').all<{id:string}>()).results.map(row=>row.id);
+ await savePins(testEnv(),member,"en",false,{expectedIds:[],cardIds:pins});
+ denied.add(ids[1]);
+ const visible=[pins[0],pins[2]];
+ await env.DB.prepare("UPDATE managed_work_access SET epoch=3 WHERE source_role_id=?").bind(ids[1]).run();
+ await expect(savePins(testEnv(),member,"en",false,{expectedIds:visible,cardIds:[pins[2]]})).rejects.toMatchObject({status:503});
+ expect((await env.DB.prepare("SELECT card_id FROM author_card_pins").all()).results).toHaveLength(3);
+ await env.DB.prepare("UPDATE managed_work_access SET epoch=1 WHERE source_role_id=?").bind(ids[1]).run();
+ const current=await readPins(testEnv(),member,"en",false);
+ expect(current.pins.map(p=>p.id)).toEqual(visible);
+ await expect(savePins(testEnv(),member,"en",false,{expectedIds:pins,cardIds:[pins[2]]})).rejects.toMatchObject({status:409,extra:expect.objectContaining({pins:current.pins})});
+ const after=await savePins(testEnv(),member,"en",false,{expectedIds:visible,cardIds:[pins[2]]});
+ expect(after.pins.map(p=>p.id)).toEqual([pins[2]]);
+});
+
+it("rejects an obsolete profile cursor when the author changes the pinned order",async()=>{
+ const {testHandle}=await import('./helpers');
+ await fixture(5);
+ const query='&profile=1&author='+testHandle(11);
+ const first=await page(query);
+ const member=await makeMember(11);
+ await env.DB.prepare("INSERT INTO author_card_pins SELECT ?,0,id FROM cards ORDER BY registered_at LIMIT 1").bind(member).run();
+ const stale=await page(query+'&offset=2&cursor='+encodeURIComponent(first.body.nextCursor));
+ expect(stale.response.status).toBe(400);
+ expect(stale.body.error).toBe('invalid_cursor');
+});

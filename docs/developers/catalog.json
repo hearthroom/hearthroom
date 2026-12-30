@@ -3018,5 +3018,12 @@
   "d9ca20ed88fc9": "Stars earned from chat turns. The four `chat*` fields are present only while chat catch-up is enabled.",
   "d7e26513544f3": "Chat turns still needed for the next chat star, counting turns carried over from earlier days; 0 at level 10.",
   "d90e8732b1cd1": "Chat turns still needed to reach level 10 given the task stars already earned; 0 at level 10.",
-  "dc064838c1219": "When chat turns stop counting toward stars; the same instant as `saleEndsAt`."
+  "dc064838c1219": "When chat turns stop counting toward stars; the same instant as `saleEndsAt`.",
+  "dfe719cd2a83e": "With author and no filters, show pinned cards first for new or hot. Send the returned cursor with the matching offset. Restart on invalid_cursor.",
+  "d7a1c21d4f4b7": "Present and true for visible pins on the author profile.",
+  "d150b17b393f7": "Request adult access under your current settings. Existing adult pins still count when hidden. Their names remain available to you with a null cover.",
+  "d2d74f812f8b4": "Read your pinned cards in profile order",
+  "d432b9fc1c0c9": "Replace your profile pins",
+  "d64bbcfa58ba6": "Send the current ordered IDs as expectedIds and up to 3 distinct public cards you own as cardIds in the desired order. Use an empty list to unpin all.",
+  "d4ae153e737dc": "The order changed. Use the returned pins to choose a replacement for pins_full or refresh the list for pins_changed."
 }

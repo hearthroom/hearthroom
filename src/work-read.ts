@@ -135,7 +135,7 @@ type PublicVisibilityPolicy = Pick<ManagedWork, 'work_id'|'epoch'|'access'|'rest
 
 // Legacy rows retain their original contract until explicit enrollment. Once
 // enrolled, both the durable D1 fence and current PG policy constrain discovery.
-export async function filterPublicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],surface:VisibilityReadSurface='list',preloadedExcluded?:ReadonlySet<string>,restartRetry?:RestartRetry):Promise<{rows:T[];checked:boolean}>{
+export async function filterPublicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],surface:VisibilityReadSurface='list',preloadedExcluded?:ReadonlySet<string>,restartRetry?:RestartRetry):Promise<{rows:T[];checked:boolean;denied:T[]}>{
  return observeRead(env,surface,()=>publicRows(env,rows,preloadedExcluded,restartRetry),result=>result.rows.length===rows.length);
 }
 async function publicRows<T extends PublicVisibilityRow>(env:Env,rows:T[],preloadedExcluded?:ReadonlySet<string>,restartRetry?:RestartRetry,joinedPolicies?:ReadonlyMap<string,PublicVisibilityPolicy>):Promise<{rows:T[];checked:boolean;denied:T[]}>{

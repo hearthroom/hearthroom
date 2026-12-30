@@ -23,6 +23,7 @@ export async function boardKey(
   gameTagRevision?: number,
   indexedCatalog = false,
   lockedTags: readonly string[] = [],
+  profilePinIds?: readonly string[],
 ): Promise<Key> {
   const source = new URL(raw);
   const url = new URL(source.pathname, source.origin);
@@ -64,6 +65,7 @@ export async function boardKey(
   url.searchParams.set("_moderation", String(revision));
   if (indexedCatalog) url.searchParams.set("_catalog", "indexed-v1");
   if (lockedTags.length) url.searchParams.set("_locked", lockedTags.join(","));
+  if (profilePinIds?.length) url.searchParams.set("_profile_pins", profilePinIds.join(","));
   const proofExpiresAt = typeof proof === 'number' ? proof : proof?.expiresAt;
   const excludedCardIds = typeof proof === 'object' ? proof.excludedCardIds : [];
   if (proofExpiresAt !== undefined) url.searchParams.set("_proof", String(proofExpiresAt));
