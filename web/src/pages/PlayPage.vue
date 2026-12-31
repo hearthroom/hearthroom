@@ -26,7 +26,7 @@ import { useSession } from "@/lib/session";
 import { useLocalePath } from "@/lib/use-locale";
 import { contentLang, pageTitle } from "@/lib/i18n";
 import { track } from "@/lib/track";
-import { fetchCard, fetchMeAt } from "@/lib/api";
+import { fetchCard, fetchMeAt, fetchRoleDetail } from "@/lib/api";
 import { isRetryableServerError, retryOnceOnRetryable503, waitRetryableDelay } from "@/lib/retryable-error";
 import { PlayConversationNotFound, resolvePlayCard } from "@/lib/play-card";
 import { takeEarlyPlayCard } from "@/lib/play-early";
@@ -127,6 +127,11 @@ const regionBlocked = shallowRef(false);
 const retry = ref(0);
 /** 遊客按了送出：在原地請他登入 */
 const signInOpen = shallowRef(false);
+/** 登入框用遊戲版的字（打開遊戲卡時自動開的那一次） */
+const signInForGame = shallowRef(false);
+/** 遊客打開的遊戲卡（roleId）：遊客的遊玩進度不會保存，畫面出來後先講一次 */
+const guestGame = shallowRef('');
+let gameAsked = '';
 
 /**
  * 載入畫面（PlayLoading）：從第一幀蓋到舞台喊「畫好了」（lib/stage-ready）。卡名與封面先用卡片頁
@@ -153,6 +158,14 @@ function resetCover() {
   clearTimeout(coverTimer);
   if (!intro.value) intro.value = readPlayIntro(routeId.value);
 }
+// 遊戲畫面出來後才開登入框，同一次開頁同一張卡只開一次
+watch([guestGame, covering, Stage], () => {
+  const role = guestGame.value;
+  if (!role || gameAsked === role || covering.value || !Stage.value) return;
+  gameAsked = role;
+  signInForGame.value = true;
+  signInOpen.value = true;
+});
 watch(Stage, (stage) => {
   clearTimeout(coverTimer);
   if (stage) coverTimer = setTimeout(() => { coverExpired.value = true; }, COVER_MAX_MS);
@@ -344,6 +357,7 @@ onMounted(() => {
     if (roleId.value) intro.value = null;
     resetCover();
     Stage.value = null;
+    guestGame.value = "";
     roleId.value = "";
     cardNumber.value = "";
     error.value = "";
@@ -408,10 +422,15 @@ onMounted(() => {
         playerProvider = documentIdentity;
         const stage = await ensureStage({ app, router, session, provider, accessToken: async () => null, player: null,
           currentPath: () => route.fullPath, currentRoleId: () => roleId.value, lp, guest: true,
-          onSignInRequired: () => { signInOpen.value = true; track("play_signin", { subject: roleId.value }); } });
+          onSignInRequired: () => { signInForGame.value = false; signInOpen.value = true; track("play_signin", { subject: roleId.value }); } });
         if (stale()) return;
         Stage.value = stage;
         track("play_open", { subject: roleId.value, detail: "guest" });
+        // 是不是遊戲卡看角色詳情：卡片資料的 isGame 對非成員一律是 false。讀不到就當一般卡。
+        const role = resolved.roleId;
+        void fetchRoleDetail(role, undefined, contentLang(locale.value), provider)
+          .then((detail) => { if (!stale() && detail.isGame === true) guestGame.value = role; })
+          .catch(() => {});
         return;
       }
       const identity = session.profile?.identities.find(i => i.provider === provider);
@@ -594,7 +613,7 @@ watch(locale, () => { void remergeStageMessages(); });
       @close="playModWindow.open = false" @capacity="showWorkshopCapacity" @default-notice-shown="recordPlayModDefaultNotice"
     />
     <AdultConsentDialog v-if="adultAsk.open" higher-rated-extension @close="settleAdultAsk(false)" @done="settleAdultAsk(true)" />
-    <GuestSignInSheet v-if="signInOpen" :return-to="route.fullPath" @close="signInOpen = false" />
+    <GuestSignInSheet v-if="signInOpen" :return-to="route.fullPath" :game="signInForGame" @close="signInOpen = false" />
     <div class="play__toasts" aria-live="polite">
       <div v-for="toast in stageToasts.list" :key="toast.id" class="play__toast" :class="`play__toast--${toast.kind}`" :role="toast.kind === 'error' ? 'alert' : 'status'" :aria-live="toast.kind === 'error' ? 'assertive' : 'polite'" aria-atomic="true">
         <svg v-if="toast.kind === 'error' || toast.kind === 'warning'" class="play__toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></svg>

@@ -1,0 +1,18 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "title": {
+    "zh-Hant": "沒登入也能打開遊戲卡先試玩。",
+    "zh-Hans": "不登录也能打开游戏卡先试玩。",
+    "en": "You can open game cards and play before signing in.",
+    "ja": "ログインしなくてもゲームカードを開いて遊べます。",
+    "ko": "로그인하지 않아도 게임 카드를 열어 먼저 해볼 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "之前部分遊戲卡在沒登入時會停在載入畫面，現在可以先試玩；存檔和跟角色聊天需要登入。",
+    "zh-Hans": "之前部分游戏卡在未登录时会停在加载画面，现在可以先试玩；存档和跟角色聊天需要登录。",
+    "en": "Some game cards used to stop loading for signed-out visitors; now you can try them, while saving and chatting with characters need an account.",
+    "ja": "ログインしていないと読み込みで止まっていたゲームカードがお試しできるようになり、セーブとキャラクターとの会話にはログインが必要です。",
+    "ko": "로그인하지 않으면 불러오기에서 멈추던 게임 카드를 이제 먼저 해볼 수 있고, 저장과 캐릭터와의 대화는 로그인이 필요해요."
+  }
+}
