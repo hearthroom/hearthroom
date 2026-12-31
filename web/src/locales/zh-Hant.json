@@ -1448,6 +1448,8 @@
   "login.gameHeadline": "登入後才會保存進度",
   "login.gameLead": "沒登入可以先試玩，存檔和跟角色聊天需要登入。這次玩的內容，登入後不會帶過去。",
   "login.gameLater": "先玩玩看",
+  "login.aiHeadline": "登入後就能跟角色聊天",
+  "login.aiLead": "跟角色聊天需要登入。這次沒登入玩的內容，登入後不會帶過去。",
   "login.lead": "不用另外註冊，按一下就開始。",
   "login.feature.chat": "和榜單上的角色聊天，紀錄自動保存",
   "login.feature.follow": "收藏卡片、關注喜歡的作者",

@@ -1,0 +1,18 @@
+{
+  "tier": "fix",
+  "audience": "everyone",
+  "title": {
+    "zh-Hant": "沒登入在遊戲卡裡找角色聊天時，會請你登入。",
+    "zh-Hans": "未登录时在游戏卡里找角色聊天，会请你登录。",
+    "en": "Game cards now ask you to sign in when you try to chat with a character.",
+    "ja": "ゲームカードでキャラクターに話しかけると、ログインを案内するようになりました。",
+    "ko": "게임 카드에서 캐릭터에게 말을 걸면 로그인을 안내해요."
+  },
+  "body": {
+    "zh-Hant": "之前沒登入在遊戲卡裡送出訊息只會顯示無法送出，現在會開啟登入視窗。",
+    "zh-Hans": "之前未登录时在游戏卡里发送消息只会显示无法发送，现在会打开登录窗口。",
+    "en": "Sending a message there while signed out used to just fail; now the sign-in window opens.",
+    "ja": "ログインせずに送信すると失敗の表示だけでしたが、ログイン画面が開くようになりました。",
+    "ko": "로그인하지 않고 메시지를 보내면 실패 안내만 나왔지만, 이제 로그인 창이 열려요."
+  }
+}

@@ -1448,6 +1448,8 @@
   "login.gameHeadline": "Sign in to save your progress",
   "login.gameLead": "You can try it without signing in; saving and chatting with characters need an account. What you play now won’t carry over.",
   "login.gameLater": "Play first",
+  "login.aiHeadline": "Sign in to chat with characters",
+  "login.aiLead": "Chatting with characters needs an account. What you’ve done without signing in won’t carry over.",
   "login.lead": "No sign-up form. One tap and you are in.",
   "login.feature.chat": "Chat with any character on the board, with your history saved automatically",
   "login.feature.follow": "Save cards and follow the authors you like",

@@ -12,8 +12,8 @@ import { availableProviders, chooseProvider } from "@/lib/provider-switch";
 import { connectionMessage } from "@/lib/connection-ui";
 import { useSession } from "@/lib/session";
 
-/** game：遊戲卡一打開就講的那一版（遊客玩的進度不會帶過去），字與取消鈕不同。 */
-const props = defineProps<{ returnTo: string; game?: boolean }>();
+/** variant：遊戲卡的兩種說法。game＝一打開就講進度不會帶過去；ai＝遊戲裡要跟角色聊天。沒給＝按了送出。 */
+const props = defineProps<{ returnTo: string; variant?: "game" | "ai" }>();
 const emit = defineEmits<{ close: [] }>();
 const session = useSession();
 const { locale } = useI18n();
@@ -51,8 +51,8 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); restore?
   <Teleport to="body">
     <div class="sheet-backdrop" @click.self="close">
       <section ref="box" class="sheet panel" role="dialog" aria-modal="true" aria-labelledby="guest-signin-title">
-        <h2 id="guest-signin-title" class="sheet__title">{{ $t(game ? "login.gameHeadline" : "login.headline") }}</h2>
-        <p class="sheet__lead">{{ $t(game ? "login.gameLead" : "login.lead") }}</p>
+        <h2 id="guest-signin-title" class="sheet__title">{{ $t(variant ? `login.${variant}Headline` : "login.headline") }}</h2>
+        <p class="sheet__lead">{{ $t(variant ? `login.${variant}Lead` : "login.lead") }}</p>
         <p v-if="error" role="alert" class="notice notice--error">{{ error }}</p>
         <div class="sheet__actions">
           <button
@@ -66,7 +66,7 @@ onBeforeUnmount(() => { document.removeEventListener("keydown", onKey); restore?
           >
             {{ $t("login.continueWith", { provider: p.name }) }}
           </button>
-          <button type="button" class="btn btn--ghost" :disabled="busy" @click="close">{{ $t(game ? "login.gameLater" : "dialog.cancel") }}</button>
+          <button type="button" class="btn btn--ghost" :disabled="busy" @click="close">{{ $t(variant ? "login.gameLater" : "dialog.cancel") }}</button>
         </div>
         <i18n-t keypath="login.legal" tag="p" class="subtle sheet__legal">
           <template #provider>{{ providers[0].name }}</template>

@@ -103,3 +103,33 @@ it.each([['聊天卡', async () => ({ isGame: false })], ['詳情讀不到', asy
   markStageContentReady(); await settle();
   expect(sheet()).toBeNull();
 });
+
+it('遊客在遊戲卡裡觸發要用 AI 的動作：開登入框講能跟角色聊天；開著時不換字，關掉後每次再送都再開', async () => {
+  mocks.detail.mockResolvedValue({ isGame: true });
+  let now = 1_000_000;
+  const clock = vi.spyOn(Date, 'now').mockImplementation(() => now);
+  await mount('/play/100021');
+  markStageContentReady(); await settle();
+  const options = mocks.stage.mock.calls[0]![0];
+  options.onAiSignInRequired(); await settle();
+  expect(sheet()?.textContent).toContain(i18n.global.t('login.gameHeadline'));
+  await press('login.gameLater');
+  // 按「先玩玩看」那一下本身也算剛按過：緊接著的自動重試不能再彈
+  now += 4000; options.onAiSignInRequired(); await settle();
+  expect(sheet()).toBeNull();
+  for (let round = 0; round < 2; round++) {
+    now += 6000; options.onAiSignInRequired(); await settle();
+    expect(sheet()?.textContent).toContain(i18n.global.t('login.aiHeadline'));
+    expect(sheet()?.textContent).toContain(i18n.global.t('login.aiLead'));
+    await press('login.gameLater');
+    expect(sheet()).toBeNull();
+  }
+  clock.mockRestore();
+});
+
+it('一般卡：卡片介面的 AI 呼叫不開登入框', async () => {
+  await mount('/play/100021');
+  markStageContentReady(); await settle();
+  mocks.stage.mock.calls[0]![0].onAiSignInRequired(); await settle();
+  expect(sheet()).toBeNull();
+});

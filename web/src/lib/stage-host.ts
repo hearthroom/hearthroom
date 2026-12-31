@@ -124,6 +124,8 @@ export interface StageDeps {
   guest?: boolean;
   reviewId?: string;
   onSignInRequired?: () => void;
+  /** 遊客在卡片介面裡觸發了要用 AI 的動作；要不要請他登入由對話頁決定。 */
+  onAiSignInRequired?: () => void;
 }
 
 let stagePromise: Promise<Component> | null = null;
@@ -414,6 +416,7 @@ export function ensureStage(page: StageDeps): Promise<Component> {
     currentRoleId: page.currentRoleId && (() => live().currentRoleId?.() ?? ""),
     workshopAllowed: page.workshopAllowed && ((id) => !!live().workshopAllowed?.(id)),
     onSignInRequired: page.onSignInRequired && (() => live().onSignInRequired?.()),
+    onAiSignInRequired: page.onAiSignInRequired && (() => live().onAiSignInRequired?.()),
   };
   stagePromise = (async () => {
     const provider = deps.provider ?? currentProvider();
@@ -640,6 +643,7 @@ export function ensureStage(page: StageDeps): Promise<Component> {
           });
         },
         ...(deps.onSignInRequired ? { onSignInRequired: deps.onSignInRequired } : {}),
+        ...(deps.onAiSignInRequired ? { onAiSignInRequired: deps.onAiSignInRequired } : {}),
         // 畫布送訊息前看的是「有沒有登入的人」；遊客沒有，送出時舞台會叫 onSignInRequired
         user: player
           ? { id: String(player.accountNumId), nickName: player.nickName, avatar: absolutePlayerAvatar(player.avatar) }

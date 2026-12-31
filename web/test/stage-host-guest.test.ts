@@ -27,13 +27,17 @@ it("遊客：被拒的請求不換頁；送出要登入時叫宿主給的 onSign
   const push = vi.spyOn(router, "push");
   const app = createApp({}).use(pinia).use(router).use(i18n);
   const onSignInRequired = vi.fn();
+  const onAiSignInRequired = vi.fn();
   await ensureStage({ app, router, session, provider: "arkolink", accessToken: async () => null, player: null,
-    currentPath: () => "/play/role-1", currentRoleId: () => "role-1", lp: (p) => p, guest: true, onSignInRequired });
-  const options = (installMoonStage.mock.calls[0] as unknown as [unknown, { auth: { onUnauthorized(): void; onSignInRequired?(): void; user?: unknown } }])[1];
+    currentPath: () => "/play/role-1", currentRoleId: () => "role-1", lp: (p) => p, guest: true, onSignInRequired, onAiSignInRequired });
+  const options = (installMoonStage.mock.calls[0] as unknown as [unknown, { auth: { onUnauthorized(): void; onSignInRequired?(): void; onAiSignInRequired?(): void; user?: unknown } }])[1];
   options.auth.onUnauthorized();
   await new Promise((r) => setTimeout(r, 0));
   expect(push).not.toHaveBeenCalled();
   options.auth.onSignInRequired?.();
+  expect(onSignInRequired).toHaveBeenCalledTimes(1);
+  options.auth.onAiSignInRequired?.();
+  expect(onAiSignInRequired).toHaveBeenCalledTimes(1);
   expect(onSignInRequired).toHaveBeenCalledTimes(1);
   expect(options.auth.user).toBeUndefined();
 });

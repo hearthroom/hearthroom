@@ -128,10 +128,15 @@ const retry = ref(0);
 /** 遊客按了送出：在原地請他登入 */
 const signInOpen = shallowRef(false);
 /** 登入框用遊戲版的字（打開遊戲卡時自動開的那一次） */
-const signInForGame = shallowRef(false);
+const signInFor = shallowRef<"game" | "ai">();
 /** 遊客打開的遊戲卡（roleId）：遊客的遊玩進度不會保存，畫面出來後先講一次 */
 const guestGame = shallowRef('');
 let gameAsked = '';
+// 舞台看的「剛按過」是本頁的啟用狀態，關掉登入框那一下也算，瀏覽器保留約 5 秒。
+// 這段時間的 AI 呼叫多半是遊戲自己重試，不再彈一次。
+const AI_SIGNIN_QUIET_MS = 5000;
+let signInClosedAt = 0;
+function closeSignIn() { signInClosedAt = Date.now(); signInOpen.value = false; }
 
 /**
  * 載入畫面（PlayLoading）：從第一幀蓋到舞台喊「畫好了」（lib/stage-ready）。卡名與封面先用卡片頁
@@ -163,7 +168,7 @@ watch([guestGame, covering, Stage], () => {
   const role = guestGame.value;
   if (!role || gameAsked === role || covering.value || !Stage.value) return;
   gameAsked = role;
-  signInForGame.value = true;
+  signInFor.value = "game";
   signInOpen.value = true;
 });
 watch(Stage, (stage) => {
@@ -422,7 +427,11 @@ onMounted(() => {
         playerProvider = documentIdentity;
         const stage = await ensureStage({ app, router, session, provider, accessToken: async () => null, player: null,
           currentPath: () => route.fullPath, currentRoleId: () => roleId.value, lp, guest: true,
-          onSignInRequired: () => { signInForGame.value = false; signInOpen.value = true; track("play_signin", { subject: roleId.value }); } });
+          onSignInRequired: () => { signInFor.value = undefined; signInOpen.value = true; track("play_signin", { subject: roleId.value }); },
+          onAiSignInRequired: () => {
+            if (!guestGame.value || signInOpen.value || Date.now() - signInClosedAt < AI_SIGNIN_QUIET_MS) return;
+            signInFor.value = "ai"; signInOpen.value = true; track("play_signin", { subject: roleId.value });
+          } });
         if (stale()) return;
         Stage.value = stage;
         track("play_open", { subject: roleId.value, detail: "guest" });
@@ -613,7 +622,7 @@ watch(locale, () => { void remergeStageMessages(); });
       @close="playModWindow.open = false" @capacity="showWorkshopCapacity" @default-notice-shown="recordPlayModDefaultNotice"
     />
     <AdultConsentDialog v-if="adultAsk.open" higher-rated-extension @close="settleAdultAsk(false)" @done="settleAdultAsk(true)" />
-    <GuestSignInSheet v-if="signInOpen" :return-to="route.fullPath" :game="signInForGame" @close="signInOpen = false" />
+    <GuestSignInSheet v-if="signInOpen" :return-to="route.fullPath" :variant="signInFor" @close="closeSignIn" />
     <div class="play__toasts" aria-live="polite">
       <div v-for="toast in stageToasts.list" :key="toast.id" class="play__toast" :class="`play__toast--${toast.kind}`" :role="toast.kind === 'error' ? 'alert' : 'status'" :aria-live="toast.kind === 'error' ? 'assertive' : 'polite'" aria-atomic="true">
         <svg v-if="toast.kind === 'error' || toast.kind === 'warning'" class="play__toast-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3 2 21h20L12 3Z"/><path d="M12 9v5m0 3v1"/></svg>
