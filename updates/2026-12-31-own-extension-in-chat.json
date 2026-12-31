@@ -1,0 +1,17 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "你替卡片做的擴充還沒分享給作者時，也能在那張卡的對話裡開啟。",
+    "zh-Hans": "你给卡片做的扩展包还没分享给作者时，也能在那张卡的对话里开启。",
+    "en": "Extensions you made for a card now work in your chats on it, even before you share them.",
+    "ja": "カード用に自作した拡張は、作者に共有する前でも、そのカードの会話でオンにできます。",
+    "ko": "카드용으로 만든 확장팩을 작가에게 공유하기 전에도 그 카드의 대화에서 켤 수 있어요."
+  },
+  "body": {
+    "zh-Hant": "開關在對話的「擴充」裡，只有你看得到；試玩時也會帶上作者預設加入的擴充。",
+    "zh-Hans": "开关在对话的“扩展包”里，只有你看得到；试玩时也会带上作者默认添加的扩展包。",
+    "en": "Switch them on under Extensions in the chat, where only you see them; trials now include the author’s default extensions too.",
+    "ja": "会話の「拡張」で自分だけに表示され、試すときには作者が最初から追加している拡張も一緒に適用されます。",
+    "ko": "대화의 ‘확장팩’에서 나에게만 보이고, 체험할 때는 작가가 기본으로 추가한 확장팩도 함께 적용돼요."
+  }
+}

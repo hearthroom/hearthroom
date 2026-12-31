@@ -9,7 +9,7 @@ export interface ModPack {
 
 export interface ConversationMod {
   workshopId: string;
-  kind: "dlc" | "lorebook" | "universal";
+  kind: "dlc" | "lorebook" | "universal" | "own";
   name: string;
   coverUrl?: string;
   defaultAttached?: boolean;

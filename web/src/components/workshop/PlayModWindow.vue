@@ -9,7 +9,7 @@ import WorkshopIcon from "./WorkshopIcon.vue";
 import PlayWorkshopPackList from "./PlayWorkshopPackList.vue";
 import PlayPrivateModEntries from "./PlayPrivateModEntries.vue";
 import { ApiError } from "@/lib/api";
-import { fetchConversationMods, applyConversationMod, listUniversalMods } from "@/lib/workshop";
+import { fetchConversationMods, applyConversationMod, listUniversalMods, workshopResidentLimit } from "@/lib/workshop";
 import { WORKSHOP_INLINE_PACKS, type ConversationMod, type ConversationMods, type ModAction, type ModPack, type UniversalModChoice } from "@/lib/workshop-mods";
 import { useLocalePath } from "@/lib/use-locale";
 
@@ -56,6 +56,7 @@ let conversationGeneration = 0;
 let refreshAfterWrite = false;
 let universalRequest = 0;
 
+const LAYERS: Partial<Record<ConversationMod["kind"], string>> = { dlc: "dlc", universal: "universal", own: "own" };
 const items = computed(() => (view.value?.items ?? []).filter(item => !ageLocked.value || !item.requiresAdultConfirmation));
 const onCount = computed(() => items.value.filter(item => item.status === "resident" || item.status === "triggered").length);
 const autoNotice = computed(() => props.trialWorkshopId || view.value?.workshopClosed ? undefined : view.value?.autoAttached);
@@ -487,11 +488,13 @@ async function saveNotice() {
                   <div class="mod-window__row-copy">
                     <strong>{{ item.name || (item.requiresAdultConfirmation ? t("workshop.defaultAttach.ageTitle") : "") }}</strong>
                     <div class="mod-window__meta">
-                      <span class="chip">{{ tr(item.kind === "dlc" ? "layer.dlc" : item.kind === "universal" ? "layer.universal" : "layer.ext") }}</span>
+                      <span class="chip">{{ tr("layer." + (LAYERS[item.kind] ?? "ext")) }}</span>
+                      <span v-if="item.kind === 'own'" data-mod-own>{{ tr("row.ownOnly") }}</span>
                       <span v-if="item.defaultAttached" class="chip">{{ t("workshop.defaultAttach.authorChip") }}</span>
                       <span v-if="item.requiresAdultConfirmation">{{ t("workshop.defaultAttach.ageActionHint") }}</span>
                       <span v-else-if="item.status === 'removed'">{{ tr("row.removedChip") }} · {{ tr("row.removedSub") }}</span>
                       <span v-else-if="view.workshopClosed || !item.enabled">{{ tr(item.enabled ? "row.pausedChip" : "row.offChip") }}</span>
+                      <span v-else-if="item.reason === 'constant_char_limit'" data-mod-over>{{ tr("row.ownOver", { max: n(workshopResidentLimit("lorebook")) }) }}</span>
                       <template v-else>
                         <span v-if="item.status === 'triggered'">{{ tr("row.demoted") }}</span>
                         <span v-if="item.residentChars">{{ tr("row.resident", { chars: n(item.residentChars) }) }}</span>

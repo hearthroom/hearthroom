@@ -23663,7 +23663,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Current settings for the owned conversation. An author’s matching trial response includes canToggleTrialDlc when whole-DLC switching is available."
+            "description": "Current settings for the owned conversation. The player’s own unshared extensions for this card are listed with kind own, off until switched on, and only to that player. An author’s matching trial response includes canToggleTrialDlc when whole-DLC switching is available."
           },
           "404": {
             "description": "Conversation unavailable."
