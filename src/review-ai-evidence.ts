@@ -1,3 +1,4 @@
+import { suffixes } from '../shared/review-introduction';
 import { applyBatchMarks, authorProfiles, deviceSignals } from "./review-profile";
 import { authorSignals, aiCardInput } from "./review-ai";
 import { originalityReport, similarityToCards } from "./originality";
@@ -139,15 +140,21 @@ export async function agentAuthorCardList(db: D1Database, s: SubmissionRow, deta
 }
 
 /** 一張卡目前上架的那一版（站方擋下公開、或那一版被擋的不算上架）。內容跟讀卡同一個形狀。 */
-export async function agentLiveCard(env: Env, cardId: string) {
-  const row = await env.DB.prepare(`SELECT c.id, c.status, c.public_blocked, v.hosted_revision_id, v.provider,
+export async function agentLiveCard(env: Env, cardId: string, readmeOffset = 0, expectedVersion?: string) {
+  const row = await env.DB.prepare(`SELECT c.id, c.status, c.public_blocked, v.version_id, v.hosted_revision_id, v.provider,
       json_extract(v.public_role,'$.tags') AS tags, json_extract(v.public_role,'$.fandom') AS fandom,
       EXISTS (SELECT 1 FROM moderation_blocked_versions b WHERE b.version_id=v.version_id) AS version_blocked
     FROM cards c LEFT JOIN hosting_versions v ON v.version_id=c.approved_version_id WHERE c.id=?`)
-    .bind(cardId).first<{ id: string | number; status: string; public_blocked: number; hosted_revision_id: string | null; provider: string | null; tags: string | null; fandom: string | null; version_blocked: number }>();
+    .bind(cardId).first<{ id: string | number; status: string; public_blocked: number; version_id: string; hosted_revision_id: string | null; provider: string | null; tags: string | null; fandom: string | null; version_blocked: number }>();
   if (!row) throw new HttpError(404, "card_not_found");
   if (row.status !== "approved" || row.public_blocked || row.version_blocked) throw new HttpError(404, "card_not_live");
   if (!row.hosted_revision_id) throw new HttpError(404, "content_unavailable");
+  // Pin the continuation to the same immutable edition without disclosing its internal ID.
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode('review-card:' + row.version_id));
+  const readmeVersion = Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, '0')).join('');
+  if (expectedVersion !== undefined && expectedVersion !== readmeVersion) {
+    throw new HttpError(409, 'review_card_version_changed', undefined, { restartFrom: 0 });
+  }
   let settings: Record<string, unknown>;
   try {
     settings = await upstream.readSealedForReview(env, row.hosted_revision_id, (row.provider ?? DEFAULT_PROVIDER) as ProviderId);
@@ -157,7 +164,9 @@ export async function agentLiveCard(env: Env, cardId: string) {
   }
   let tags: string[] = [];
   try { tags = row.tags ? (JSON.parse(row.tags) as string[]) : []; } catch { tags = []; }
-  return { cardId: String(row.id), ...aiCardInput(settings, { tags, fandom: row.fandom ?? "" }, { applyRules: true }) };
+  const doc = settings.document as Record<string, unknown>;
+  const hasReadme = suffixes.some(s => doc[`roleReadme${s}`]) || doc.roleReadme;
+  return { cardId: String(row.id), ...(hasReadme ? { readmeVersion } : {}), ...aiCardInput(settings, { tags, fandom: row.fandom ?? "" }, { applyRules: true, readmeOffset }) };
 }
 
 async function readAuthorNote(db: D1Database, authorMemberId: string): Promise<{ note: string; updatedAt: number | null }> {

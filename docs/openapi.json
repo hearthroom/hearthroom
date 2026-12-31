@@ -23663,7 +23663,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Current settings for the owned conversation. An author’s matching trial response includes canToggleTrialDlc when whole-DLC switching is available."
+            "description": "Current settings for the owned conversation. The player’s own unshared extensions for this card are listed with kind own, off until switched on, and only to that player. onlyMe marks one that no other account can read. An author’s matching trial response includes canToggleTrialDlc when whole-DLC switching is available."
           },
           "404": {
             "description": "Conversation unavailable."
@@ -38597,12 +38597,22 @@
           "saleEndsAt": {
             "type": "string",
             "format": "date-time",
-            "description": "When star earning, including chat stars, ends. Buying can close earlier; check `saleOpen`."
+            "description": "When buying and upgrading close; see `saleOpen`. Stars can keep counting after it, until `starsEndAt`."
+          },
+          "chatTurnsPerStar": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "Chat turns that earn one chat star."
+          },
+          "starsEndAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When stars, including chat stars, stop counting. May be absent, or equal to `saleEndsAt` when star earning does not run longer."
           },
           "chatStars": {
             "type": "integer",
             "minimum": 0,
-            "description": "Stars earned from chat turns. The four `chat*` fields are present only while chat catch-up is enabled."
+            "description": "Stars earned from chat turns. The `chat*` fields are present only while chat catch-up is enabled."
           },
           "chatTurnsToNextStar": {
             "type": "integer",
@@ -38617,7 +38627,7 @@
           "chatStarsEndAt": {
             "type": "string",
             "format": "date-time",
-            "description": "When chat turns stop counting toward stars; the same instant as `saleEndsAt`."
+            "description": "When chat turns stop counting toward stars; the same instant as `starsEndAt`."
           },
           "rows": {
             "type": "object",

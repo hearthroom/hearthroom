@@ -121,6 +121,12 @@ reviewAiRoutes.get("/v1/review-ai/queue", (c) => counted(c, "queue", async () =>
   }, 200, NO_STORE);
 }));
 
+function readmeOffset(c: Ctx) {
+  const offset = c.req.query("readmeOffset") ?? "0";
+  if (!/^\d+$/.test(offset) || !Number.isSafeInteger(Number(offset))) throw new HttpError(400, "invalid_arguments");
+  return Number(offset);
+}
+
 /**
  * 讀卡：送審時封存的那一版（不領取、不影響審核員）。附判斷用的統計數字與可用代碼。
  * 已定案超過 7 天的單也讀得到（phase=closed，查作者的其他卡用）；寫建議仍限 7 天內。
@@ -130,13 +136,14 @@ reviewAiRoutes.get("/v1/review-ai/submissions/:id", (c) => counted(c, "read", as
   const now = Date.now();
   const s = await agentSubmission(c.env, c.req.param("id"));
   const phase = aiReadPhase(s, now);
+  const offset = readmeOffset(c);
   const expandedEvidence = c.req.query("evidence") === "1";
   const settings = await readContent(c.env, s);
   const { submission, author, meta } = await aiSubmissionMeta(c.env.DB, s, now);
   return c.json({
     submission: { ...submission, phase },
     author,
-    ...aiCardInput(settings, meta, { applyRules: true, includeObservations: expandedEvidence }),
+    ...aiCardInput(settings, meta, { applyRules: true, includeObservations: expandedEvidence, readmeOffset: offset }),
     update: await aiUpdateDiff(c.env, s, !expandedEvidence),
     originality: await aiOriginality(c.env.DB, s, settings),
     allowed: { verdicts: AI_VERDICTS, reasons: AI_REASONS, flags: AI_FLAGS, handoffCauses: AI_HANDOFF_CAUSES, handoffReasons: AI_HANDOFF_REASONS },
@@ -171,8 +178,10 @@ async function aiUpdateDiff(env: Env, s: SubmissionRow, cacheSummary = true) {
   const clipText = (t: string) => (t.length > 1500 ? `${t.slice(0, 1500)}…[截斷]` : t);
   return {
     state: view.state, baseKind: view.baseKind, summary: view.diff.summary,
-    fields: view.diff.fields.map((f) => ({ key: f.key, before: clipText(f.before), after: clipText(f.after) })),
-    lorebook: { added: view.diff.worldbook.added.length, removed: view.diff.worldbook.removed.length, modified: view.diff.worldbook.modified.length },
+    fields: view.diff.fields.map(f => f.key.startsWith("role")
+      ? { key: f.key, ...changedExcerpt(f.before, f.after) }
+      : { key: f.key, before: clipText(f.before), after: clipText(f.after) }),
+    books: view.diff.worldbook.books, lorebook: view.diff.summary.worldbook,
   };
 }
 
@@ -262,6 +271,7 @@ reviewAiRoutes.get("/v1/review-ai/submissions/:id/diff", (c) => counted(c, "upda
   const view = await diffView(c.env, s.id, { cacheSummary: false });
   if (view.state !== "ready") return c.json(view, 200, NO_STORE);
   return c.json({ state: "ready", baseKind: view.baseKind, summary: view.diff.summary,
+    books: view.diff.worldbook.books, lorebook: view.diff.summary.worldbook,
     fields: view.diff.fields.map(({ key, before, after }) => {
       if (key === "asset.cardCss") return { key, before: null, after: null };
       if (key === "asset.openingPage") return { key, ...changedExcerpt(openingMarkup(before, MAX_OPENING_MARKUP).text, openingMarkup(after, MAX_OPENING_MARKUP).text) };
@@ -295,7 +305,7 @@ reviewAiRoutes.get("/v1/review-ai/cards/:cardId", (c) => counted(c, "card", asyn
   await requireAgent(c);
   const cardId = c.req.param("cardId");
   if (!/^\d{1,12}$/.test(cardId)) throw new HttpError(404, "card_not_found");
-  return c.json(await agentLiveCard(c.env, cardId), 200, NO_STORE);
+  return c.json(await agentLiveCard(c.env, cardId, readmeOffset(c), c.req.query("readmeVersion")), 200, NO_STORE);
 }));
 
 /** 審卡員自己的作者筆記（一位作者一份）。只在這組路由讀寫，作者看不到 */

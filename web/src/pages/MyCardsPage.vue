@@ -9,6 +9,10 @@ import { daysUntilReset, remaining, weekRange } from "@/lib/quota";
 import { useLocalePath } from "@/lib/use-locale";
 import { groupWorks, workKey, type WorkspaceCard } from "@/lib/card-workspace";
 import MyCardTile from "@/components/MyCardTile.vue";
+import PinReplaceDialog from "@/components/profile/PinReplaceDialog.vue";
+import ActionToast from "@/components/ActionToast.vue";
+import { useCardPins } from "@/components/profile/use-card-pins";
+import { displayName } from "@/lib/display-name";
 import AgentOnboard from "@/components/AgentOnboard.vue";
 import AuthorResources from "@/components/AuthorResources.vue";
 import CreatorSeasonEntry from "@/components/CreatorSeasonEntry.vue";
@@ -207,6 +211,29 @@ async function readHeld(canApply:()=>boolean){
 // 直接打開這頁時，活動開關可能比卡片清單晚到
 watch(eventsOpen,on=>{const version=generation;if(on)void readHeld(()=>version===generation);});
 const heldOf=(card:WorkspaceCard)=>(card.sourceProvider??card.provider)===DEFAULT_PROVIDER?held.value[card.sourceRoleId??card.roleId]:undefined;
+/*
+ * 置頂：跟主頁「作品」分區讀寫同一份清單，這一頁的卡片順序不動。
+ * 只有目前能置頂的卡給「置頂」（伺服端仍會再驗一次）；已置頂的一律給「取消置頂」。
+ */
+const pins=useCardPins({token:()=>session.accessToken()});
+const {state:pinState,message:pinMessage,replacing,saving:pinSaving}=pins;
+watch([()=>session.profile?.handle,()=>tab.value==='cards'],([handle,cards],[before]=[undefined,false])=>{
+ if(before&&handle!==before)pins.reset();
+ if(handle&&cards)void pins.load();
+},{immediate:true});
+function pinnable(card:WorkspaceCard){
+ const v=card.workVisibility;
+ const adult=!!session.profile?.showNsfw&&!!session.profile?.ageVerified;
+ return card.provider===DEFAULT_PROVIDER&&card.sourceAvailable&&card.registered&&(!card.status||card.status==='approved')
+  &&(v?v.effectiveAccess==='public'&&v.review==='none'&&!v.requiresReview:card.status==='approved')
+  &&(card.rating!=='R'||adult);
+}
+function pinOf(card:WorkspaceCard):'pin'|'unpin'|undefined{
+ if(!pinState.value||!card.num)return undefined;
+ if(pinState.value.pins.some(p=>p.id===String(card.num)))return 'unpin';
+ return pinnable(card)?'pin':undefined;
+}
+const pinCard=(card:WorkspaceCard,action:'pin'|'unpin')=>pins.act({id:String(card.num),name:card.name},action);
 const visibilityCard=ref<WorkspaceCard|null>(null);
 const visibilityDialog=ref<InstanceType<typeof AuthorVisibility>|null>(null);
 const visibilityActor=computed(()=>{const p=visibilityCard.value?.sourceProvider??visibilityCard.value?.provider;return String(session.profile?.identities.find(i=>i.provider===p)?.externalId??session.me?.accountNumId??'');});
@@ -263,6 +290,8 @@ async function submitReview(expected:WorkVisibility){
 function visibilityChanged(value:WorkVisibility){
  const card=visibilityCard.value;if(!card)return;card.workVisibility=value;persistCard(card);
  lastShown.set(shownKey(),{rows:rows.value,totals:totals.value,quota:quota.value});
+ // 改成不公開的卡伺服器會取消置頂。對話框輪詢時會一直發事件，只在這張卡的置頂真的失效時重讀
+ if(value.syncState==='complete'&&value.effectiveAccess!=='public'&&pinState.value?.pins.some(p=>p.id===String(card.num)))void pins.load();
 }
 function persistCard(card:WorkspaceCard) {
  const original=rows.value[card.provider]?.find(c=>c.roleId===card.roleId);
@@ -421,9 +450,14 @@ watch(() => !!session.me && tab.value === "cards" && pendingReviewCards.value.le
         :held="heldOf(card)"
         :eager="i < 6"
         @toggle="adjustVisibility(card)"
+        :pin="pinOf(card)"
+        :pin-busy="pinSaving"
+        @pin="pinCard(card, $event)"
       />
     </div>
 
+    <PinReplaceDialog v-if="replacing && pinState" :pins="pinState.pins" :limit="pinState.limit" :name="displayName(replacing.name, locale)" @replace="pins.replace" @cancel="pins.cancel" />
+    <ActionToast v-if="pinMessage" :message="pinMessage" @dismiss="pinMessage = ''" />
     <AuthorVisibility v-if="visibilityEnabled&&visibilityCard" ref="visibilityDialog" :key="workKey(visibilityCard)" dialog-only :id="visibilityCard.sourceRoleId??visibilityCard.roleId" :card-id="String(visibilityCard.num??visibilityCard.roleId)" :provider="visibilityCard.sourceProvider??visibilityCard.provider" :actor="visibilityActor" :name="visibilityCard.name" :token="visibilityToken" :quota-full="quotaFull" :quota-shared="!!quota?.deviceShared" @changed="visibilityChanged" @submit="submitReview" />
 
     <nav v-if="pageCount > 1" class="pager" :aria-label="$t('mine.pages')">

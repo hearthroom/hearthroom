@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ReviewIntroduction from "./ReviewIntroduction.vue";
 import { computed } from "vue";
 import { useI18n } from "vue-i18n";
 import { readTags, readTalkExample } from "@/lib/role-draft";
@@ -72,6 +73,7 @@ const sectionLabel = (s: Section) => {
       <section v-show="section === 'basic'" class="pane panel">
         <div class="field"><label>{{ $t("editor.name") }}</label><input class="input" :value="doc.roleName" readonly /></div>
         <div class="field"><label>{{ $t("editor.summary") }}</label><pre class="text">{{ doc.roleDesc }}</pre></div>
+        <ReviewIntroduction :doc="doc" />
         <slot name="tags">
           <div class="field"><label>{{ t("review.fandom") }}</label><p class="text">{{ info.fandom || t("review.fandom.none") }}</p></div>
           <div class="field"><label>{{ t("review.tags") }}</label>

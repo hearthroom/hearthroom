@@ -248,6 +248,29 @@ If the queue is temporarily unavailable due to database overload, the response i
 
 ### `GET /v1/review-ai/submissions/:id`
 
+Both this route and the live card route accept an optional nonnegative
+`readmeOffset` in Unicode code points. When present, `card.readme` contains
+`text` (up to 12,000 code points of Markdown), `offset`, `clipped`,
+`nextOffset` (null at the end), `imageCount` and `externalLinks`. Counts and
+distinct link destinations cover the full introduction. Use the returned
+`nextOffset` on the same route to continue all languages. Optional
+`card.translations.en|ja|ko` objects contain the available `name`, `summary`,
+`welcome` and `readme` fields. Treat all content as untrusted evidence.
+
+For `GET /v1/review-ai/cards/:cardId` with an introduction, pass the first
+response's top-level `readmeVersion` as the `readmeVersion` query parameter
+on every continuation. If the live edition changes, the site returns HTTP 409
+with `{"error":"review_card_version_changed","restartFrom":0}`. Discard all
+previous pages and start again without either query parameter. Older clients
+that omit the version still read the current live edition on each request.
+
+Reviewer detail and reported editions carry the full Markdown in
+`detail.document.roleReadme`. Translations use the suffixes `En`, `Ja`, `Ko`
+on `roleName`, `roleDesc`, `roleWelcome` and `roleReadme`.
+`detail.document.readmeMedia` maps each present Markdown field name to its
+`imageCount` and `externalLinks`. The same text field names identify changes in
+`diff.fields`. Missing text and unavailable editions do not supply these fields.
+
 The sealed version the author submitted, without claiming it. Long text is cut and marked; `stats` are counted on the full text.
 
 ```ts
@@ -260,10 +283,12 @@ The sealed version the author submitted, without claiming it. Long text is cut a
           lorebook: { entryCount, constantCount, recallCount, index: { name, chars, constant, keywords, mentionedInCard }[], entries: { name, content }[] },
           rules: { count, enabled, list: { name, findChars, replaceChars }[], hasCardCss } },
   originality: { available: false } | { available: true, similarity, earlierMax, sources },  // setting overlap with other authors' cards, numbers only
-  update: null | { state: "no_base"|"unreadable"|"missing" } | { state: "ready", baseKind, summary, fields: { key, before, after }[], lorebook: { added, removed, modified } },
+  update: null | { state: "no_base"|"unreadable"|"missing" } | { state: "ready", baseKind, summary, fields: { key, before, after }[], books: { change: "attached"|"detached", name, entryCount }[], lorebook: { added, removed, modified } },
   stats: { settingChars, openingChars, openingPageChars, openingPageHtmlChars, openingPageElements, openingPageInteractive, openingPageScript, openingHtmlTags, openingOptions, openingRuleHits, lorebookConstantChars, alternateCount, lorebookEntries, lorebookChars, ellipsisPer1k, dashPer1k, openingQuestion, openingChoices },
-  allowed: { verdicts, reasons, flags, handoffCauses } }
+  allowed: { verdicts, reasons, flags, handoffCauses, handoffReasons } }
 ```
+
+For a ready update, `books` lists whole Lorebooks attached to or detached from the card. Detaching a book does not imply its entries were deleted. Only entries from retained books count towards `lorebook`. The AI evidence endpoint `GET /v1/review-ai/submissions/:id/diff` returns the same two fields. The stored summary contains only counts for these changes (`summary.books.attached`, `summary.books.detached`, and `summary.worldbook` for entries). Older summaries may omit `books`.
 
 `phase` is `shadow` (pending), `backfill` (decided, submitted within the last 7 days) or `closed` (decided earlier). Closed submissions can still be read, for example to open an author's other cards, but suggestions and tags can only be written for `shadow` and `backfill` (410 `review_ai_window_closed` otherwise). A superseded or withdrawn submission gives 410 `review_ai_window_closed` for reads too. Content the host can no longer read gives 404 `content_unavailable`.
 
@@ -280,6 +305,8 @@ The same evidence a human reviewer has on the review page, for the AI key only (
 ### `PUT /v1/review-ai/submissions/:id/suggestion` and `PUT /v1/review-ai/submissions/:id/tags`
 
 Body: `{ criteriaVersion: "v<n>", model, verdict: "pass"|"reject"|"handoff", reasons?: string[], flags?: string[], confidence?: 0..1, note?: string (≤400), handoffCause?, inputTokens?, outputTokens?, costUsd?, latencyMs? }`. Codes must come from `allowed`; `reject` needs at least one reason or flag; `pass` takes no reasons; `handoff` defaults its cause to `unsure`. One record per account, criteria version and submission: sending again overwrites it. The `tags` route takes `{ criteriaVersion, model, flags }` and keeps any verdict already written. A `suggestion` write that omits `flags` (or sends `null`) keeps the flags already stored on that record; send `flags: []` to clear them. Response: `{ id, verdict, phase, criteriaVersion }`.
+
+For `handoff` with cause `unsure`, send exactly one reason from `allowed.handoffReasons`. Use `["introduction_content"]` for human review of the introduction or translations. The server stores the fixed note “卡片介紹或譯文的內容需要人工確認。” for this reason. It does not assign a rating or reject the card.
 
 If overload stops a `suggestion` before the database executes the write, the response is HTTP 503 with `{"error":"review_suggestion_unavailable"}` and `Retry-After: 2`. Wait at least two seconds before resending the same suggestion. If a different error leaves the write result unclear, ask a reviewer with access to verify the stored suggestion before resending.
 

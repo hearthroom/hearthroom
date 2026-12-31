@@ -1,5 +1,5 @@
 import { siteRootOf } from '../shared/site-hosts';
-import { bindMetricsDb, parseMetricsFlushMs } from './metrics-buffer';
+import { bindMetricsDb, collectorFor, parseMetricsFlushMs } from './metrics-buffer';
 import { bumpOp, type AggregateProofShadowFailure } from './ops-metrics';
 import { HttpError, type Env } from './types';
 import { AggregateProofD1ScanError, VisibilityProviderUnavailable } from './work-read-failures';
@@ -19,7 +19,7 @@ export function scheduleAggregateProofShadow(env: Env, ctx: Context, sample: Sam
   untilSample = SAMPLE_INTERVAL;
   try {
     // Neither lease I/O nor metrics advance the serving request's D1 session.
-    const metricsDb = bindMetricsDb(root, root, ctx, parseMetricsFlushMs(env.METRICS_FLUSH_MS));
+    const metricsDb = bindMetricsDb(root, root, ctx, parseMetricsFlushMs(env.METRICS_FLUSH_MS), { collector: collectorFor(env) });
     ctx.waitUntil(observe(root, metricsDb, sample)
       .catch(() => bumpOp(metricsDb, 'aggregate_proof_shadow_failure', 'build', 'observation_error')));
   } catch {

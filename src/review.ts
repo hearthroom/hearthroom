@@ -16,7 +16,7 @@ import { reserveUpdateNotification } from './card-update';
 import {finalizeManagedReview} from './work-publication';
 import {recordPublicationFailure} from './work-publication-telemetry';
 import { d1ReadFailure } from './work-read-failures';
-import { dropSnapshotStatement, encodeSnapshot, loadSnapshot, publicHash, PUBLIC_HASH_PREFIX, type PublicReopenSnapshot } from "./review-snapshot";
+import { dropSnapshotStatement, encodeSnapshot, loadSnapshot, matchesPublicHash, PUBLIC_HASH_PREFIX, type PublicReopenSnapshot } from "./review-snapshot";
 import { correctReview } from "./review-correction";
 import { upstream } from "./upstream";
 import type { ProviderId } from "./providers";
@@ -1101,7 +1101,7 @@ async function publicReopenSnapshot(env: Env, card: ReopenCardRow): Promise<Publ
   if (card.reviewed_hash.startsWith(PUBLIC_HASH_PREFIX)) {
     // 此端點匿名，只有確認同一個已發布指紋才採用開場。
     const role = await upstream.fetchRole(env, card.source_role_id, card.provider).catch(() => null);
-    if (role?.roleId === card.source_role_id && await publicHash(role) === card.reviewed_hash) welcome = role.welcome;
+    if (role?.roleId === card.source_role_id && await matchesPublicHash(role, card.reviewed_hash)) welcome = role.welcome;
   }
   return { names: card.names, summaries: card.summaries, tags: card.tags, cover: card.background_url, welcome };
 }

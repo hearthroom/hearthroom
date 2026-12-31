@@ -44,3 +44,18 @@ it("lists the device permissions the sealed card declares, and nothing for a car
   expect(show([])).toBeNull();
   expect(show()).toBeNull();
 });
+
+it("shows the introduction, link targets and translated display fields without running markup", () => {
+  const el = document.createElement("div");
+  const app = createApp(ReviewCardInfo, { info: {
+    document: { roleName: "Fixture", roleTag: "[]", talkExample: "", roleReadme: "**Sun** [map](https://map.test)", roleReadmeJa: "## 月", roleWelcomeEn: "Good morning" },
+    greetings: { welcome: "", alternates: [], prologue: [] }, authorAsset: { rules: [] }, worldbook: null, costProfile: {},
+  } }).use(i18n);
+  app.mount(el);
+  try {
+    expect(el.querySelector(".readme strong")?.textContent).toBe("Sun");
+    expect(el.textContent).toContain("https://map.test");
+    expect(el.textContent).toContain("日本語");
+    expect(el.textContent).toContain("Good morning");
+  } finally { app.unmount(); }
+});

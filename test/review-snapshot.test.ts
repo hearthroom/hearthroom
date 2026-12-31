@@ -1,7 +1,8 @@
 import { env } from "cloudflare:test";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { CANONICAL_ASSET_ORIGIN, LEGACY_ASSET_ORIGIN } from "../src/asset-origin";
 import { HttpError } from "../src/types";
-import { cardRewardFeatures, estimateTokens, publicHash, readForReview, readSealedBundleForReview, readSealedForReview, REWARD_DISPLAY_RULE, REWARD_WORLDBOOK } from "../src/review-snapshot";
+import { cardRewardFeatures, estimateTokens, matchesPublicHash, publicHash, readForReview, readSealedBundleForReview, readSealedForReview, REWARD_DISPLAY_RULE, REWARD_WORLDBOOK } from "../src/review-snapshot";
 import { role } from "./helpers";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -258,11 +259,14 @@ describe("公開指紋", () => {
 
   it("分享圖只在有的時候才進指紋：沒有分享圖的卡，指紋一個位元都不變", async () => {
     const base = legacyCard;
-    // 釘死現有的值：加欄位之前就過審的卡，同步時算出來的指紋必須跟過審時記下的一樣，不然整批被當成改過
-    const pinned = "pub1:137d3e63e0a417b0852ce648af23eda094768a0eea54aa772ea1620c14a361a6";
+    // 釘死正規化為 Arkolink 後的基準值，同時保留切換前舊網域基準值的相容比對
+    const pinned = "pub1:bd4c9ce283e265aba5bf3053d708a265d6aac50a4ce6496f6615160194e20e9b";
+    const legacyPinned = "pub1:137d3e63e0a417b0852ce648af23eda094768a0eea54aa772ea1620c14a361a6";
     expect(await publicHash(base)).toBe(pinned);
     expect(await publicHash({ ...base, shareImageUrl: null })).toBe(pinned);
     expect(await publicHash({ ...base, shareImageUrl: "" })).toBe(pinned);
+    expect(await matchesPublicHash(base, legacyPinned)).toBe(true);
+    expect(await matchesPublicHash({ ...base, avatarUrl: "https://assets.arkolink.com/cover.png", backgroundUrl: "https://assets.arkolink.com/bg.png" }, legacyPinned)).toBe(true);
     const withShare = await publicHash({ ...base, shareImageUrl: "https://assets.arkolink.com/share.png" });
     expect(withShare).not.toBe(pinned);
     expect(await publicHash({ ...base, shareImageUrl: "https://assets.arkolink.com/other-share.png" })).not.toBe(withShare);
@@ -270,13 +274,26 @@ describe("公開指紋", () => {
 
   it("橫式背景同理：沒有就不進指紋，有才算", async () => {
     const base = legacyCard;
-    const pinned = "pub1:137d3e63e0a417b0852ce648af23eda094768a0eea54aa772ea1620c14a361a6";
+    const pinned = "pub1:bd4c9ce283e265aba5bf3053d708a265d6aac50a4ce6496f6615160194e20e9b";
     expect(await publicHash({ ...base, backgroundLandscapeUrl: null })).toBe(pinned);
     expect(await publicHash({ ...base, backgroundLandscapeUrl: "" })).toBe(pinned);
     const withLandscape = await publicHash({ ...base, backgroundLandscapeUrl: "https://assets.arkolink.com/land.png" });
     expect(withLandscape).not.toBe(pinned);
     // 兩個欄位各有各的位置：同一個網址放在分享圖或橫式背景，指紋不同
     expect(await publicHash({ ...base, shareImageUrl: "https://assets.arkolink.com/land.png" })).not.toBe(withLandscape);
+  });
+
+  it("同桶雙網域（舊素材網域與 assets.arkolink.com）算出同一個公開指紋；換路徑才變", async () => {
+    const oldBg = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const newBg = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const oldLand = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/33333333-3333-3333-3333-333333333333`;
+    const newLand = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/33333333-3333-3333-3333-333333333333`;
+    const oldShare = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/44444444-4444-4444-4444-444444444444`;
+    const newShare = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/44444444-4444-4444-4444-444444444444`;
+    const hOld = await publicHash({ ...legacyCard, avatarUrl: oldBg, backgroundUrl: oldBg, backgroundLandscapeUrl: oldLand, shareImageUrl: oldShare });
+    const hNew = await publicHash({ ...legacyCard, avatarUrl: newBg, backgroundUrl: newBg, backgroundLandscapeUrl: newLand, shareImageUrl: newShare });
+    expect(hNew).toBe(hOld);
+    expect(await publicHash({ ...legacyCard, avatarUrl: newBg, backgroundUrl: "https://assets.arkolink.com/card-media/11111111-1111-1111-1111-111111111111/99999999-9999-9999-9999-999999999999", backgroundLandscapeUrl: newLand, shareImageUrl: newShare })).not.toBe(hNew);
   });
 });
 
@@ -354,4 +371,72 @@ it.each([
   const selected = await readSealedForReview(service, "sealed", "arkolink", "moderation");
   expect(moderationSettings(selected).document.roleSpeech).toBe(expected);
   expect(selected.hashes).toEqual(ordinary.hashes);
+});
+
+import { contentFingerprint } from "../src/review-v2";
+import { diffSettings } from "../src/review-diff";
+import { aiCardInput } from "../src/review-ai";
+import { moderationSettings } from "../shared/moderation-settings";
+import { encodeSnapshot, reviewRecord } from "../src/review-snapshot";
+
+it("projects public introductions after hashing, from draft and sealed versions", async () => {
+  const bindings = { bindings: [] };
+  const read = async (extra: object) => {
+    provider({ "/open/v1/role/detail": { ...own, ...extra }, "/open/v1/worldbook/bindings": bindings });
+    return readForReview(env, "fixture", "draft", "arkolink");
+  };
+  const old = await read({});
+  const empty = await read({ roleReadme: " ", roleDescJa: "", roleDetailDescEn: "private" });
+  expect(JSON.stringify(empty)).toBe(JSON.stringify(old));
+  const intro = { roleReadme: "## Start", roleNameEn: "Name", roleDescJa: "要約", roleWelcomeKo: "시작", roleReadmeEn: "Start" };
+  const draft = await read(intro);
+  expect(draft.hashes).toEqual(old.hashes);
+  const fingerprint = (settings: typeof old) => contentFingerprint(settings, role({ roleId: "test", authorNumId: 1 }), { ratingAnswers: "{}", fandomKey: "" });
+  expect(await fingerprint(old)).toBe("fp1:10a29b30729237996e9d2605e713d937a717c64a1b4fd056c7428a21ea09a0c2");
+  expect(await fingerprint(empty)).toBe(await fingerprint(old));
+  expect(await fingerprint(draft)).not.toBe(await fingerprint(old));
+  const document = { ...(draft.document as object), readmeMedia: {} };
+  expect(await fingerprint({ ...draft, document })).toBe(await fingerprint(draft));
+  expect(reviewRecord(draft)).toEqual(reviewRecord(old));
+  provider({ "/open/v1/hosting/revisions/rev/review": { responses: {
+    "/role/detail?roleId=rev": { ...own, ...intro, roleDetailDescEn: "private" },
+    "/worldbook/bindings?roleId=rev": bindings,
+  } } });
+  const sealed = await readSealedForReview({ ...env, HOSTING_SERVICE_KEY: "fixture" }, "rev", "arkolink");
+  expect(sealed.document).toMatchObject(intro);
+  expect(sealed.document).not.toHaveProperty("roleDetailDescEn");
+  expect(sealed.document).toEqual(draft.document);
+  expect(sealed.hashes).toEqual(old.hashes);
+  expect(moderationSettings(sealed).document).toMatchObject(intro);
+  const diff = diffSettings(old, sealed);
+  expect(diff.summary.unchanged).toBe(false);
+  expect(diff.fields).toHaveLength(5);
+  expect(diffSettings(await read({ roleReadme: "old" }), await read({ roleReadme: "new" })).fields)
+    .toEqual([{ key: "roleReadme", before: "old", after: "new" }]);
+  expect(diffSettings(sealed, old).fields.some(f => f.before === "Start" && !f.after)).toBe(true);
+});
+
+it("reads all introduction media and continues Markdown at Unicode characters", () => {
+  const tail = "🌻 [visit](https://example.org) ![real][sun] ![](http://unused.test/x)\n\n[sun]: https://img.test/s\n\n`![](https://unused.test)`";
+  const source = "🌙".repeat(12000) + tail;
+  const settings = { document: { roleReadme: source, roleReadmeJa: "日本語", roleNameEn: "Title", roleWelcomeKo: "Hello" } };
+  const meta = { tags: [], fandom: "" };
+  const first = aiCardInput(settings, meta).card;
+  expect(first).toMatchObject({ readme: { clipped: true, nextOffset: 12000, imageCount: 1, externalLinks: ["https://example.org"] },
+    translations: { ja: { readme: { text: "日本語" } }, en: { name: "Title" }, ko: { welcome: "Hello" } } });
+  expect(aiCardInput(settings, meta, { readmeOffset: 12000 }).card).toMatchObject({ readme: { text: tail, clipped: false, nextOffset: null } });
+  expect(aiCardInput({}, meta).card).not.toHaveProperty("readme");
+  expect(aiCardInput({}, meta).card).not.toHaveProperty("translations");
+});
+
+it("measures four maximum length introductions with the existing snapshot limit", async () => {
+  let seed = 57;
+  const random = (n: number) => Array.from({ length: n }, () => String.fromCodePoint(0x20000 + ((seed = Math.imul(seed, 1664525) + 1013904223 | 0) >>> 16))).join("");
+  const fields = { roleReadme: random(20000), roleReadmeEn: random(40000), roleReadmeJa: random(20000), roleReadmeKo: random(20000) };
+  provider({ "/open/v1/role/detail": { ...own, ...fields }, "/open/v1/worldbook/bindings": { bindings: [] } });
+  const settings = await readForReview(env, "fixture", "draft", "arkolink");
+  expect(Object.keys(settings.document as object)).toEqual(expect.arrayContaining(Object.keys(fields)));
+  const bytes = (await encodeSnapshot(settings)).length;
+  expect((await encodeSnapshot(reviewRecord(settings))).length).toBeLessThan(bytes);
+  expect(bytes).toBeLessThan(SNAPSHOT_MAX_BYTES);
 });

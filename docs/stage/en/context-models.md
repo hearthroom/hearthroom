@@ -45,9 +45,9 @@ async function council(turn) {
 council(1).catch((error) => sdk.debug.log('Refused:', error.code))
 ```
 
-All amounts are whole credits. When the estimate depends on what the player types, ask for it when the typing stops, not after every key.
+All amounts are whole credits. When you need an estimate, check it when opening the input, switching models, or submitting — never while the player is typing.
 
-Show `expectedCharge` to the player as the estimate, and use `maxCharge` to fund a batch. The final charge follows what was really used. Do not ask for confirmation before every turn: call `run` and handle `INSUFFICIENT` if it comes.
+Do not show estimated credits by default; if you offer them, put the toggle in settings (off by default) and show `expectedCharge` when enabled. Use `maxCharge` to fund a batch. The final charge follows what was really used. Do not ask for confirmation before every turn: call `run` and handle `INSUFFICIENT` if it comes.
 
 A stop before any thinking or text appears is free, and so is an answer that hit its limit before any text. When a forced tool call ends with `reasonCode: 'forced_tool_missing'`, a reply with text, the wrong tool or several calls is charged for what the model used; an empty reply shares the player's daily free blank replies (`blankReply`); other outcomes follow `charged`. When the model finishes without writing anything, `blankReply` says whether it was free and how many free ones the player has left today.
 
@@ -84,7 +84,7 @@ Calculates what `sdk.context.run` with the same arguments would cost with the pl
 A Promise with the estimate.
 
 - `model`: The `id` and `name` of the model that would answer.
-- `expectedCharge`: The estimate to show to the player, in credits.
+- `expectedCharge`: The estimated credits. Hidden by default; show it only when an opt-in estimate setting is enabled or the player asks to see the cost.
 - `maxCharge`: The most the call can use. Use it to fund a batch.
 - `requestMaxCharge`: The part of `maxCharge` for the answer itself.
 - `compactionMaxCharge`: The part of `maxCharge` for summarizing a long history first.

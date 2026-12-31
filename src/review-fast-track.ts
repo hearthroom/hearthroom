@@ -1,3 +1,6 @@
+import { upstream } from "./upstream";
+import type { ProviderId } from "./providers";
+import { readmeMedia, suffixes } from "../shared/review-introduction";
 import { claim, CLAIM_TTL_MS, EARLIER_DECIDED, release, RETAIN_MS, stamp } from "./review";
 import { aiStateOf } from "./review-two-stage";
 import { currentCriteria } from "./review-ai";
@@ -52,6 +55,7 @@ export async function fastTrackDuplicateOf(db: D1Database, submissionId: string)
 }
 
 interface Row {
+  provider: ProviderId; source_role_id: string; approved_revision: string | null;
   status: string; kind: string; card_id: number; flip_of: string | null; reopen_of: string | null; claimed_by: string | null; claimed_at: number | null;
   rating: string | null; rating_descriptors: string | null; ai_paused: number;
   stamped: number; decided: number; held: number; dropped: number; drop_case_open: number; after_drop: number; previous_status: string | null; human_review_history: number;
@@ -106,6 +110,7 @@ async function loadRow(db: D1Database, submissionId: string): Promise<Row | null
       ${previousStatus()} AS previous_status, ${HUMAN_REVIEW_HISTORY} AS human_review_history,
       ${aiPausedFor("s")} AS ai_paused,
       c.status AS card_status, c.approved_version_id, c.public_blocked, c.board_hidden, c.rating AS live_rating, c.rating_descriptors AS live_descriptors,
+      s.provider, s.source_role_id, lv.hosted_revision_id AS approved_revision,
       lv.state AS live_state, ls.status AS live_submission_status,
       ${PENDING_PUBLICATION} AND NOT EXISTS(SELECT 1 FROM hosting_versions v JOIN moderation_blocked_versions b
         ON b.version_id=v.version_id WHERE v.submission_id=s.id) AS candidate_pending,
@@ -242,6 +247,30 @@ const eligibleAtWrite = () => `EXISTS(SELECT 1 FROM review_submissions s JOIN ca
   AND NOT EXISTS (SELECT 1 FROM review_events WHERE event_key='fast_track_duplicate:'||s.id)
   AND NOT EXISTS (${liveReviewDuplicateQuery(false)}))`;
 
+// Rejected resubmissions can have a different diff baseline. Images are compared
+// only with the approved edition, bound by approved_version_id at write time.
+async function needsImageReview(env: Env, row: Row) {
+  const read = async (revision: string) => {
+    const { document } = await upstream.readSealedForReview(env, revision, row.provider);
+    const media = new Map<string, number>();
+    for (const suffix of ["", ...suffixes]) {
+      const source = (document as Record<string, unknown>)[`roleReadme${suffix}`];
+      if (typeof source !== "string") continue;
+      for (const src of readmeMedia(source).images) {
+        const key = suffix + ":" + src;
+        media.set(key, (media.get(key) ?? 0) + 1);
+      }
+    }
+    return media;
+  };
+  const current = await read(row.source_role_id);
+  if (!current.size) return false;
+  if (!row.approved_revision) return true;
+  const approved = await read(row.approved_revision);
+  for (const [key, count] of current) if ((approved.get(key) ?? 0) < count) return true;
+  return false;
+}
+
 async function approve(env: Env, submissionId: string, trigger: { suggestionId: string; at: number }, now: number, expanded: boolean): Promise<{ outcome: FastTrackOutcome; recorded: boolean; duplicate?: DuplicateMatch }> {
   const db = env.DB;
   const no = (outcome: FastTrackOutcome) => ({ outcome, recorded: false });
@@ -269,6 +298,7 @@ async function approve(env: Env, submissionId: string, trigger: { suggestionId: 
     await fastTrackSeams.afterClaim?.(submissionId);
     const { row, denial } = await recheck();
     if (!row || denial) return no(denial ?? "skipped_decided");
+    if (await needsImageReview(env, row)) return no("ineligible_status");
     await fastTrackSeams.beforeStamp?.(submissionId);
     const s = ai.suggestion;
     // 稽核跟蓋章同一批：附 AI 判定摘要（判準版本、理由代碼、審核標記、建議編號）。同一張單只會有一筆。

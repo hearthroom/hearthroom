@@ -27,7 +27,7 @@ import { adoptRetiredWork } from './card-sync';
 import { pendingSubmissionOf } from './review';
 import { cardRewardFeatures, encodeSnapshot, reviewRecord, type ReviewSettings } from './review-snapshot';
 import { indexStatements } from './originality';
-import { contentFingerprint, dropCaseForSubmission, submissionFeatures, submissionRecordStatements } from './review-v2';
+import { contentFingerprintCandidates, dropCaseForSubmission, submissionFeatures, submissionRecordStatements } from './review-v2';
 import { diffBaseStatement } from './review-diff-store';
 import { buildSearchBody, buildSearchName, buildSearchText, projectRole, upstream, type UpstreamRole } from './upstream';
 import { resolveFandom, type ResolvedFandom } from './fandom';
@@ -411,9 +411,9 @@ export async function finalizeSealedSubmission(params:{
     WHERE provider=? AND source_role_id=? AND cover_alternate_enabled=1 AND cover_alternate_key IS NOT NULL`)
     .bind(provider,sourceRoleId).first<{key:string;digest:string|null}>()
   : null;
- const fingerprint=await contentFingerprint(settings,draftRole,{ratingAnswers:answers,fandomKey:fandom.key,alternateCoverDigest:alternateCover?.digest});
+ const {canonical:fingerprint,candidates:fingerprints}=await contentFingerprintCandidates(settings,draftRole,{ratingAnswers:answers,fandomKey:fandom.key,alternateCoverDigest:alternateCover?.digest});
  const features=submissionFeatures(settings,{hasFandom:!!fandom.key,lengthExempt:await reviewLengthExempt(db,provider,sourceRoleId)});
- const dropCase=await dropCaseForSubmission(db,{cardId:existing?String(existing.id):null,memberId,fingerprint});
+ const dropCase=await dropCaseForSubmission(env,settings,{cardId:existing?String(existing.id):null,memberId,fingerprint,fingerprints});
  // Validate size before any registry write. Snapshot creation joins the submission
  // transaction below, so reviewers never see an incomplete submitted revision.
  // 本站只留查重原文與統計；完整設定審核時向 Harbor 封存版讀，不在這裡抄一份（見 readSealedForReview）。

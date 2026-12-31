@@ -13,6 +13,7 @@ const settings = env as unknown as { XMAS2026?: string; COMMUNITY_ENABLED?: stri
 const saved = settings.XMAS2026, savedCommunity = settings.COMMUNITY_ENABLED;
 type Harbor = { key?: string; tier: 'free' | 'basic' | 'plus'; level: number; items: { key: string; grantedAt: string }[]; down: '' | 'settle' | 'items' | 'all'; deny: string[]; drop?: string };
 let harbor: Harbor;
+let passExtra: Record<string, unknown> | undefined;
 let calls: { method: string; path: string; token: string | null }[];
 let member: string;
 
@@ -23,6 +24,7 @@ beforeEach(async () => {
   appAdmins('admin');
   settings.XMAS2026 = 'on';
   harbor = { tier: 'free', level: 0, items: [], down: '', deny: ['foreign'] };
+  passExtra = undefined;
   calls = [];
   vi.spyOn(globalThis, 'fetch').mockImplementation(async (input, init) => {
     const req = new Request(input, init), path = new URL(req.url).pathname, token = req.headers.get('Authorization');
@@ -31,6 +33,7 @@ beforeEach(async () => {
     if (harbor.down === 'all') throw new TypeError('network down');
     const offer = { usdMicro: 5_000_000, credits: 15000, buyable: true, blockedReason: null };
     const pass: Record<string, unknown> = { key: harbor.key ?? XMAS_2026.pass, tier: harbor.tier, level: harbor.level, stars: 3, saleOpen: true, thresholds: [2, 4, 6, 9, 12, 16, 20, 24, 28, 32], rows: { free: [], basic: [], plus: [] }, offers: { basic: offer, plus: offer, upgrade: offer } };
+    Object.assign(pass, passExtra);
     if (harbor.drop) delete pass[harbor.drop];
     if (path === '/open/v1/me/pass/settle' && req.method === 'POST') return harbor.down === 'settle' ? new Response('', { status: 503 }) : Response.json({ pass, granted: [] });
     if (path === '/open/v1/me/pass' && req.method === 'GET') return Response.json({ pass });
@@ -74,6 +77,16 @@ it('catalog holds every plan key once, with the appearance-design row and level 
   // Name colours never move; Holly keeps its _a key from when it did
   for (const c of COSMETICS) expect(c.motion === 'animated').toBe(c.key.endsWith('_a') && c.slot !== 'name');
   expect(COSMETICS.filter(c => c.series === 'sponsor').map(c => c.key).sort()).toEqual(['aurora', 'ember', 'glow', 'hearth']);
+});
+
+it('passes chat progress and the star deadline through on both read and settle', async () => {
+  expect((await (await read()).json<{ pass: object }>()).pass).not.toHaveProperty('chatStars');
+  passExtra = { chatStars: 1, chatTurnsToNextStar: 3, chatTurnsToMax: 133, chatTurnsPerStar: 5, starsEndAt: '2026-12-31T20:00:00Z', chatStarsEndAt: '2026-12-31T20:00:00Z' };
+  for (const request of [read, sync]) {
+    const res = await request();
+    expect(res.status).toBe(200);
+    expect(await res.json()).toMatchObject({ pass: { stars: 3, ...passExtra } });
+  }
 });
 
 it('switch off: pass routes are 404 without contacting Harbor and config reports off', async () => {

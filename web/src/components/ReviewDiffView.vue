@@ -11,8 +11,12 @@ export function diffSummaryChips(s: ReviewDiffSummary, t: Translate, n: (v: numb
   const out: string[] = [];
   if (s.setting?.charsAdded || s.setting?.charsRemoved) out.push(t("reviewV2.diff.chip.setting", { a: n(s.setting.charsAdded), d: n(s.setting.charsRemoved) }));
   if (s.opening?.changed) out.push(t("reviewV2.diff.chip.opening"));
+  if (s.books?.attached || s.books?.detached) out.push(t("reviewV2.diff.chip.books", { a: n(s.books.attached), d: n(s.books.detached) }));
   const wb = s.worldbook;
-  if (wb && (wb.added || wb.modified || wb.removed)) out.push(t("reviewV2.diff.chip.worldbook", { a: n(wb.added), m: n(wb.modified), d: n(wb.removed) }));
+  if (wb && (wb.added || wb.modified || wb.removed)) {
+    // 舊摘要把整本取下也算成逐條刪除，無法從數字還原操作。
+    out.push(s.books ? t("reviewV2.diff.chip.worldbook", { a: n(wb.added), m: n(wb.modified), d: n(wb.removed) }) : t("reviewV2.diff.chip.legacyBooks"));
+  }
   const rules = s.rules;
   if (rules && (rules.added || rules.modified || rules.removed)) out.push(t("reviewV2.diff.chip.rules", { a: n(rules.added), m: n(rules.modified), d: n(rules.removed) }));
   if (s.tags?.removed) out.push(t("reviewV2.diff.chip.tagsChanged", { a: n(s.tags.added), d: n(s.tags.removed) }));
@@ -29,7 +33,7 @@ export function diffSummaryChips(s: ReviewDiffSummary, t: Translate, n: (v: numb
  * 改動標示不靠顏色：新增＝底線＋淡綠底、刪除＝刪除線＋淡紅底，另有讀屏用的「新增／刪除」。
  * 「只看改動」把沒改的段落收成一行，點開才看；「全文」整段照列。
  */
-import { permissionsText, reviewDiffFieldLabel } from "@/lib/review-diff-labels";
+import { permissionsText, reviewBookChangeLabel, reviewDiffFieldLabel } from "@/lib/review-diff-labels";
 import { computed, onMounted, ref } from "vue";
 import { useI18n } from "vue-i18n";
 import { ApiError, fetchReviewDiff, type ReviewDiffEntry, type ReviewDiffResult } from "@/lib/api";
@@ -119,6 +123,7 @@ const flagsOf = (before: ReviewDiffEntry | null, after: ReviewDiffEntry): Flag[]
   return out;
 };
 const words = (e: ReviewDiffEntry) => e.keywords.join("、");
+const bookRows = computed(() => ready.value?.diff.worldbook.books ?? []);
 const entryRows = computed<EntryRow[]>(() => {
   const wb = ready.value?.diff.worldbook;
   if (!wb) return [];
@@ -199,8 +204,11 @@ const previousRows = computed(() => {
             <ReviewDiffLines :ops="f.ops" :mode="mode" />
           </section>
 
-          <section v-if="entryRows.length" class="rd__block" data-diff-worldbook>
+          <section v-if="bookRows.length || entryRows.length" class="rd__block" data-diff-worldbook>
             <h4 class="rd__title">{{ $t("editor.section.worldbook") }}</h4>
+            <ul v-if="bookRows.length" class="rd__list">
+              <li v-for="(book, i) in bookRows" :key="i" :data-diff-book="book.change">{{ reviewBookChangeLabel(book, t) }}</li>
+            </ul>
             <details v-for="(e, i) in entryRows" :key="i" class="rd__entry" :open="e.change === 'modified'" :data-diff-entry="e.change">
               <summary class="rd__entry-head">
                 <span class="chip rd__change">{{ changeLabel(e.change) }}</span>

@@ -38,7 +38,7 @@ libraryRoutes.use('/v1/me/*', async (c, next) => {
 });
 
 libraryRoutes.get('/metrics', async c => {
-  await flushMetrics(c.env.DB, { force: true });
+  await flushMetrics(c.env.DB, { force: true, scrape: true });
   const rows = await c.env.DB.prepare('SELECT operation,outcome,value FROM library_metrics ORDER BY operation,outcome').all<{ operation: string; outcome: string; value: number }>();
   const maintenance = await readMaintenance(c.env.DB);
   const lines = rows.results.filter(r => /^(?:(favorites|following|feed|conversations)_(get|put|delete)|conversations_(hide|restore)|favorites_restore)$/.test(r.operation) && /^(success|denied|error)$/.test(r.outcome))

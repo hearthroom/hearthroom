@@ -1,3 +1,4 @@
+import { CANONICAL_ASSET_ORIGIN, LEGACY_ASSET_ORIGIN } from '../src/asset-origin';
 import { env } from 'cloudflare:test';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { GENERAL_RATING, makeMember, makeReviewer, resetDb, role } from './helpers';
@@ -16,7 +17,7 @@ beforeEach(resetDb);
 afterEach(() => vi.restoreAllMocks());
 
 const LONG = '設定'.repeat(1600);
-interface Content { setting: string; welcome: string; entries?: string[] }
+interface Content { setting: string; welcome: string; entries?: string[]; introduction?: Record<string, string> }
 
 async function setup(opts: { account?: number; roleId?: string } = {}) {
   const account = opts.account ?? 10001, roleId = opts.roleId ?? 'draft';
@@ -28,7 +29,7 @@ async function setup(opts: { account?: number; roleId?: string } = {}) {
   vi.spyOn(hostGateway, 'read').mockImplementation(async (_env, _token, id) => ({ ...draft, roleId: id }));
   // 每次封存，世界書都換新編號（Harbor CloneHostedBook）：指紋不能因此變
   vi.spyOn(upstream, 'readForReview').mockImplementation(async () => ({
-    document: { roleName: 'Fixture', roleTag: ['Roleplay'], roleDetailDesc: content.setting, roleBackground: `https://cdn.test/versions/${crypto.randomUUID()}` },
+    document: { ...content.introduction, roleName: 'Fixture', roleTag: ['Roleplay'], roleDetailDesc: content.setting, roleBackground: `https://cdn.test/versions/${crypto.randomUUID()}` },
     greetings: { welcome: content.welcome, alternates: [], prologue: [] },
     worldbooks: [{ worldbookId: crypto.randomUUID(), name: 'book', description: '', format: '', entries: (content.entries ?? []).map((e, i) => ({ entryId: String(i), name: 'e', content: e, keywords: [], secondaryKeywords: [], category: '', isEnabled: true, isConstant: false, triggerRegion: '' })) }],
     authorAsset: { rules: [], mountTrigger: '', mountLayer: '', pageMode: 'classic', status: 'ok', version: seal },
@@ -256,8 +257,9 @@ describe('不受理', () => {
     expect(before.st?.status).toBe('pending');
   });
 
-  it('作者撤回後原樣重送：自動回到不受理、沿用同一個案件；改了再送就回待審並標記', async () => {
+  it.each(['welcome', 'roleReadme', 'roleReadmeJa', 'roleNameEn', 'roleDescKo', 'roleWelcomeEn'])('作者撤回後原樣重送：沿用原不受理案件，只改 %s 再送就回待審並標記', async (field) => {
     const f = await setup();
+    if (field !== 'welcome') f.content.introduction = { [field]: 'Before' };
     await f.submit();
     const first = await f.pending();
     const a = await reviewer(20001);
@@ -275,7 +277,8 @@ describe('不受理', () => {
     expect((await events(first.id)).map((e) => [e.action, e.source])).toContainEqual(['superseded', 'dropped']);
 
     await f.edit();
-    f.content.welcome = '列車進站，車門打開。站務員看著你：「要上車嗎？還是留在月台？」';
+    if (field === 'welcome') f.content.welcome = '列車進站，車門打開。站務員看著你：「要上車嗎？還是留在月台？」';
+    else f.content.introduction = { [field]: 'After' };
     await f.submit();
     const third = await f.pending();
     const queue = await listQueue(env.DB, a, Date.now(), 'zh');
@@ -437,5 +440,125 @@ describe('內容指紋', () => {
 
   it('讀不到設定就算不出來', async () => {
     expect(await fp({})).toBeNull();
+  });
+
+  it('同桶雙網域（舊素材網域與 assets.arkolink.com）封面與頭像算出同一個指紋；換路徑才變', async () => {
+    const oldBg = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const newBg = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const oldLand = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/33333333-3333-3333-3333-333333333333`;
+    const newLand = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/33333333-3333-3333-3333-333333333333`;
+    const oldShare = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/44444444-4444-4444-4444-444444444444`;
+    const newShare = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/44444444-4444-4444-4444-444444444444`;
+    const fpOld = await contentFingerprint(
+      settings({ document: { roleName: 'A', roleDetailDesc: 'x', roleAvatar: oldBg, roleBackground: `${LEGACY_ASSET_ORIGIN}versions/1` } }),
+      { backgroundUrl: oldBg, backgroundLandscapeUrl: oldLand, shareImageUrl: oldShare },
+      { ratingAnswers: '{}', fandomKey: '' },
+    );
+    const fpNew = await contentFingerprint(
+      settings({ document: { roleName: 'A', roleDetailDesc: 'x', roleAvatar: newBg, roleBackground: `${CANONICAL_ASSET_ORIGIN}versions/2` } }),
+      { backgroundUrl: newBg, backgroundLandscapeUrl: newLand, shareImageUrl: newShare },
+      { ratingAnswers: '{}', fandomKey: '' },
+    );
+    expect(fpNew).toBe(fpOld);
+    const fpDifferent = await contentFingerprint(
+      settings({ document: { roleName: 'A', roleDetailDesc: 'x', roleAvatar: newBg, roleBackground: `${CANONICAL_ASSET_ORIGIN}versions/2` } }),
+      { backgroundUrl: `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/99999999-9999-9999-9999-999999999999`, backgroundLandscapeUrl: newLand, shareImageUrl: newShare },
+      { ratingAnswers: '{}', fandomKey: '' },
+    );
+    expect(fpDifferent).not.toBe(fpNew);
+  });
+
+  it('既有不受理案件存的是切換前的舊網域指紋，切到 Arkolink 後原樣重送仍自動回到不受理', async () => {
+    const oldBg = `${LEGACY_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const newBg = `${CANONICAL_ASSET_ORIGIN}card-media/11111111-1111-1111-1111-111111111111/22222222-2222-2222-2222-222222222222`;
+    const f = await setup();
+    let currentBg = oldBg;
+    vi.spyOn(upstream, 'readForReview').mockImplementation(async () => ({
+      document: { roleName: 'Fixture', roleTag: ['Roleplay'], roleDetailDesc: f.content.setting, roleAvatar: currentBg, roleBackground: currentBg },
+      greetings: { welcome: f.content.welcome, alternates: [], prologue: [] },
+      worldbooks: [],
+      authorAsset: { rules: [], mountTrigger: '', mountLayer: '', pageMode: 'classic', status: 'ok', version: 1 },
+      hashes: { card: '', welcome: '', worldbook: '', authorAsset: '', content: '' },
+    }) as never);
+    f.draft.avatarUrl = oldBg;
+    f.draft.backgroundUrl = oldBg;
+    await f.submit();
+    const first = await f.pending();
+    const a = await reviewer(20001);
+    const { caseId } = await dropSubmission(env.DB, { submissionId: first.id, memberId: a, now: Date.now() });
+
+    // 模擬切換前就存在 D1 的舊網域指紋列（未正規化、以舊素材網域算出）
+    const savedAnswers = (await env.DB.prepare('SELECT rating_answers FROM review_submissions WHERE id=?').bind(first.id).first<{ rating_answers: string }>())!.rating_answers;
+    const legacyPayload = {
+      authorAsset: { mountLayer: '', mountTrigger: '', pageMode: 'classic', rules: [] },
+      document: { roleAvatar: oldBg, roleDetailDesc: f.content.setting, roleName: 'Fixture', roleTag: ['Roleplay'] },
+      fandom: '',
+      greetings: { alternates: [], prologue: [], welcome: f.content.welcome },
+      media: { background: oldBg, landscape: '', share: '' },
+      ratingAnswers: savedAnswers,
+      worldbooks: [],
+    };
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(legacyPayload)));
+    const legacyFp = 'fp1:' + [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+    // 確認模擬的舊網域指紋確實不同於正規化後的 Arkolink 指紋，才會真正驗到候選比對
+    expect(legacyFp).not.toBe((await env.DB.prepare('SELECT content_fingerprint FROM review_submissions WHERE id=?').bind(first.id).first<{ content_fingerprint: string }>())!.content_fingerprint);
+    await env.DB.prepare('UPDATE review_drop_cases SET fingerprint=? WHERE id=?').bind(legacyFp, caseId).run();
+
+    // 切到 assets.arkolink.com 後原樣重送，必須仍命中同一個不受理案件
+    currentBg = newBg;
+    f.draft.avatarUrl = newBg;
+    f.draft.backgroundUrl = newBg;
+    await f.edit();
+    await f.submit();
+    const second = await f.pending();
+    const drop = await env.DB.prepare('SELECT case_id, source FROM review_drops WHERE submission_id=? AND restored_at IS NULL').bind(second.id).first<{ case_id: string; source: string }>();
+    expect(drop).toEqual({ case_id: caseId, source: 'auto_same_content' });
+  });
+});
+
+describe('介紹指紋切換期間重送', () => {
+  it.each([
+    ['舊案清空原文', { roleReadme: 'Before' }, true],
+    ['舊案清空日文', { roleReadmeJa: '以前' }, true],
+    ['舊案清空最後一份譯文', { roleNameKo: '이름' }, true],
+    ['舊案原本就空', {}, false],
+    ['舊封存版讀不到', null, true],
+  ] as const)('%s', async (_, oldFields, shouldQueue) => {
+    const f = await setup();
+    // The old submission projection omitted every introduction field, even when
+    // present on the sealed edition. Only the later drop uses current code.
+    await f.submit();
+    const first = await f.pending();
+    await env.DB.prepare("UPDATE review_submission_features SET features=json_remove(features,'$.introductionCompared') WHERE submission_id=?").bind(first.id).run();
+    const a = await reviewer(20001);
+    const { caseId } = await dropSubmission(env.DB, { submissionId: first.id, memberId: a, now: Date.now() });
+    await f.edit();
+    const read = vi.spyOn(upstream, 'readSealedForReview').mockImplementation(async () => {
+      if (!oldFields) throw new Error('Unavailable');
+      return { document: { roleDetailDesc: LONG, ...oldFields } } as never;
+    });
+    await f.submit();
+    const second = await f.pending();
+    const queue = await listQueue(env.DB, a, Date.now(), 'zh');
+    expect(queue.map(q => [q.id, q.afterDrop])).toEqual(shouldQueue ? [[second.id, true]] : []);
+    const drop = await env.DB.prepare('SELECT source FROM review_drops WHERE submission_id=?').bind(second.id).first('source');
+    expect(drop).toBe(shouldQueue ? null : 'auto_same_content');
+    const notice = await env.DB.prepare('SELECT 1 FROM review_deliveries WHERE id=?').bind('review:' + second.id).first();
+    expect(!!notice).toBe(shouldQueue);
+    expect(await env.DB.prepare('SELECT close_reason FROM review_drop_cases WHERE id=?').bind(caseId).first('close_reason'))
+      .toBe(shouldQueue ? 'resubmitted_changed' : null);
+    expect(read.mock.calls.map(call => call[1])).toEqual([first.source_role_id]);
+  });
+
+  it('新案原樣重送無須再讀舊封存版', async () => {
+    const f = await setup();
+    await f.submit();
+    const a = await reviewer(20001);
+    await dropSubmission(env.DB, { submissionId: (await f.pending()).id, memberId: a, now: Date.now() });
+    await f.edit();
+    const read = vi.spyOn(upstream, 'readSealedForReview').mockRejectedValue(new Error('Unavailable'));
+    await f.submit();
+    expect(await listQueue(env.DB, a, Date.now(), 'zh')).toEqual([]);
+    expect(read).not.toHaveBeenCalled();
   });
 });

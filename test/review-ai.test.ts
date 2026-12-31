@@ -172,6 +172,28 @@ describe('審卡員讀卡', () => {
       .toEqual({ state: 'pending', summary: null });
   });
 
+  it('讀卡和差異共用整本變更，書名不進佇列摘要，原文不進 AI 差異', async () => {
+    const { id, sealed } = await submitCard();
+    await env.DB.prepare("INSERT INTO review_submission_diffs(submission_id,base_kind,base_revision,state,created_at) VALUES(?,'approved','sealed-base','pending',?)")
+      .bind(id, Date.now()).run();
+    sealed.mockImplementation(async (_env, revision) => ({
+      worldbooks: [{ name: revision === 'sealed-base' ? '潮汐' : '港口', entries: [{ content: '未公開的正文' }] }],
+    }) as never);
+    const path = `/v1/review-ai/submissions/${id}`;
+    const expected = {
+      books: [{ change: 'detached', name: '潮汐', entryCount: 1 }, { change: 'attached', name: '港口', entryCount: 1 }],
+      lorebook: { added: 0, removed: 0, modified: 0 },
+      summary: { books: { detached: 1, attached: 1 }, unchanged: false },
+    };
+    const diff = await json(await get(`${path}/diff`, 'key'));
+    expect(diff).toMatchObject(expected);
+    expect(JSON.stringify(diff)).not.toContain('未公開的正文');
+    expect((await json(await get(path, 'key'))).update).toEqual(expect.objectContaining({ ...expected, summary: diff.summary }));
+    const row = await env.DB.prepare('SELECT summary FROM review_submission_diffs WHERE submission_id=?').bind(id).first<{ summary: string }>();
+    expect(JSON.parse(row!.summary)).toEqual(diff.summary);
+    expect(row!.summary).not.toMatch(/潮汐|港口|未公開的正文/);
+  });
+
   it('重送只換封面時，讀卡與差異都明示封面沒有比對', async () => {
     const { id, sealed } = await submitCard();
     await env.DB.prepare("INSERT INTO review_submission_diffs(submission_id,base_kind,base_revision,state,created_at) VALUES(?,'rejected','sealed-base','pending',?)")
@@ -378,7 +400,7 @@ describe('寫建議', () => {
     expect(handoff.status).toBe(200);
   });
 
-  it('只接受明確的品質原因交給人工，並用固定說明保護交人工欄位', async () => {
+  it('只接受明確的原因交給人工，並用固定說明保護交人工欄位', async () => {
     const { id } = await submitCard();
     const detail = await json(await get(`/v1/review-ai/submissions/${id}`, 'key'));
     const badReasons = [[], ['unrelated'], ['opening.no_reply_hook'], ['quality_evidence', 'update_diff_unavailable']];
@@ -392,20 +414,22 @@ describe('寫建議', () => {
     }
     expect((await suggest(id, { verdict: 'handoff' })).status).toBe(400);
     expect(await env.DB.prepare('SELECT COUNT(*) AS n FROM review_ai_suggestions WHERE submission_id=?').bind(id).first('n')).toBe(0);
-    expect(detail.allowed.handoffReasons).toEqual(['quality_evidence', 'suspected_template', 'update_diff_unavailable']);
+    expect(detail.allowed.handoffReasons).toEqual(['quality_evidence', 'suspected_template', 'update_diff_unavailable', 'introduction_content']);
     for (const reason of detail.allowed.handoffReasons) {
       const res = await suggest(id, { verdict: 'handoff', handoffCause: 'unsure', reasons: [reason], note: 'Unrelated assessment' });
       expect(res.status).toBe(200);
       const row = await env.DB.prepare('SELECT verdict, reasons, note FROM review_ai_suggestions WHERE submission_id=?').bind(id).first();
       expect(row).toMatchObject({ verdict: 'handoff', reasons: JSON.stringify([reason]), note: expect.any(String) });
       expect(row?.note).not.toBe('Unrelated assessment');
+      if (reason === 'introduction_content') expect(row?.note).toBe('卡片介紹或譯文的內容需要人工確認。');
     }
     expect(await status(id)).toBe('pending');
     expect((await suggest(id, { verdict: 'reject', reasons: ['quality_evidence'] })).status).toBe(400);
+    expect((await suggest(id, { verdict: 'reject', reasons: ['introduction_content'] })).status).toBe(400);
     expect((await suggest(id, { verdict: 'handoff', handoffCause: 'timeout' })).status).toBe(200);
     const metrics = await opsMetrics(env.DB);
     expect(metrics).toContain('hearthroom_review_ai_unsure_total{operation="suggest",outcome="invalid_reason"} 5');
-    expect(metrics).toContain('hearthroom_review_ai_unsure_total{operation="suggest",outcome="saved"} 3');
+    expect(metrics).toContain('hearthroom_review_ai_unsure_total{operation="suggest",outcome="saved"} 4');
   });
 });
 

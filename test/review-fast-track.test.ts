@@ -914,3 +914,31 @@ describe('寫入順序與競態（獨立審查 2026-11-25）', () => {
     expect(await checks(update)).toEqual(['skipped_decided']);
   });
 });
+
+describe('introduction media', () => {
+  const pic = '![sun](https://example.test/sun)';
+  it.each([
+    ['', pic, 'pending'], [pic, '![new](https://example.test/moon)', 'pending'],
+    [pic, pic + pic, 'pending'], [pic, pic + ' text [new](https://other.test)', 'approved'],
+    [pic, '', 'approved'], ['', '[visit](https://example.test)', 'approved'],
+  ])('compares Japanese introductions %s → %s', async (before, after, status) => {
+    reviewUpstream(() => ({ document: { roleReadmeJa: before, roleReadme: pic } }));
+    await humanDecide(await submit(), 'approve');
+    expect((await post('/v1/cards/role-1/edit', 'author')).status).toBe(200);
+    reviewUpstream(() => ({ document: { roleReadmeJa: after, roleReadme: pic } }));
+    const update = await submit();
+    expect((await suggest(update)).status).toBe(200);
+    expect(await statusOf(update)).toBe(status);
+    expect(await metric(status === 'pending' ? 'ineligible_status' : 'approved')).toBe(1);
+  });
+  it('keeps a first edition with an image for a human', async () => {
+    Object.assign(env, { REVIEW_AI_AUTO_APPROVE_CRITERIA: 'v1' });
+    try {
+      reviewUpstream(() => ({ document: { roleReadme: pic } }));
+      const id = await submit();
+      await suggest(id);
+      expect(await statusOf(id)).toBe('pending');
+      expect(await metric('ineligible_status')).toBe(1);
+    } finally { Reflect.deleteProperty(env, 'REVIEW_AI_AUTO_APPROVE_CRITERIA'); }
+  });
+});

@@ -300,8 +300,8 @@ function loadDetails(roleId: string, authorHandle: string | null, lang: string, 
   // 「其他作品」要作者的本站公開 ID；作者還沒成為成員（很早期登記過、之後沒再登入）就不列
   if (authorHandle) {
     void fetchBoard({ author: authorHandle, sort: "hot", limit: MORE_MAX + 1, lang })
-      .then((b) => { more.value = b.items.filter((c) => c.roleId !== roleId).slice(0, MORE_MAX); })
-      .catch(() => { more.value = []; });
+      .then((b) => { if (card.value?.roleId === roleId) more.value = b.items.filter((c) => c.roleId !== roleId).slice(0, MORE_MAX); })
+      .catch(() => { if (card.value?.roleId === roleId) more.value = []; });
   } else {
     more.value = [];
   }
@@ -388,7 +388,8 @@ async function load(afterIdentity = false) {
   loading.value = false;
   revalidating.value = false;
   applyHead(card.value);
-  if (!shown) loadDetails(card.value.roleId, card.value.author.handle, lang, (card.value.provider as ProviderId) ?? currentProvider());
+  // 每次審核通過都換一個 roleId。先畫的那份還是舊的時，舊 roleId 讀回來的介紹會被丟掉，要用新的再讀一次
+  if (shown?.roleId !== card.value.roleId) loadDetails(card.value.roleId, card.value.author.handle, lang, (card.value.provider as ProviderId) ?? currentProvider());
   // 先畫的那份可能是別處帶過來的舊狀態（例如還沒上榜）：伺服器那份到了再讀一次評分
   else if (listed.value && !score.value) void loadScore();
 }
@@ -693,22 +694,25 @@ watch(
       <WorkshopTab v-if="pageTab === 'workshop' && wsShown" class="role__ws-tab" :card-id="card.id" :card-num="String(card.num ?? card.id)" :role-id="card.roleId" :initial="wsShown" :initial-failed="!wsPage" :membership="wsMembership" @retry="loadWorkshop" @refresh="loadWorkshopPage()" :state="wsState" :join-busy="joiner.busy.value" @manage="openManage" @join="joiner.join" />
       <div v-else class="role__body" :id="wsShown?.tabVisible ? 'card-panel' : undefined" :role="wsShown?.tabVisible ? 'tabpanel' : undefined" :aria-labelledby="wsShown?.tabVisible ? 'card-tab-intro' : undefined" :aria-busy="revalidating || undefined">
         <div class="role__main">
-          <p v-if="promoPreview" class="role__preview-note" role="note">{{ $t("games.card.media.preview") }}</p>
-          <GameMedia v-if="promoImages.length" class="role__media" :images="promoImages" />
-          <!-- 介紹：沒有「介紹」標題（看到內容就知道），頂端跟右欄第一塊對齊 -->
-          <section v-if="detailsPending && !hasIntro" class="role__intro-wrap" aria-hidden="true">
-            <div class="ghost role__intro-ghost" />
-          </section>
-          <section v-else-if="hasIntro" class="role__intro-wrap" aria-labelledby="intro-h" data-tour="card-intro">
-            <h2 id="intro-h" class="sr-only">{{ $t("card.about") }}</h2>
-            <div ref="introBox" class="role__intro panel" :class="{ 'role__intro--clamped': introLong && !introOpen }" :style="{ '--intro-max': `${INTRO_MAX}px` }">
-              <ReadmeView v-if="readmeHtml" :html="readmeHtml" />
-              <p v-else class="role__text">{{ shownSummary }}</p>
-              <div v-if="introLong && !introOpen" class="role__intro-fade">
-                <button type="button" class="btn" @click="introOpen = true">{{ $t("card.aboutMore") }}</button>
+          <!-- 宣傳圖與介紹是同一塊：手機版各區塊散進具名格，分開放的話宣傳圖會被排到別的空格 -->
+          <div v-if="promoImages.length || detailsPending || hasIntro" class="role__lead">
+            <p v-if="promoPreview" class="role__preview-note" role="note">{{ $t("games.card.media.preview") }}</p>
+            <GameMedia v-if="promoImages.length" class="role__media" :images="promoImages" />
+            <!-- 介紹：沒有「介紹」標題（看到內容就知道），頂端跟右欄第一塊對齊 -->
+            <section v-if="detailsPending && !hasIntro" class="role__intro-wrap" aria-hidden="true">
+              <div class="ghost role__intro-ghost" />
+            </section>
+            <section v-else-if="hasIntro" class="role__intro-wrap" aria-labelledby="intro-h" data-tour="card-intro">
+              <h2 id="intro-h" class="sr-only">{{ $t("card.about") }}</h2>
+              <div ref="introBox" class="role__intro panel" :class="{ 'role__intro--clamped': introLong && !introOpen }" :style="{ '--intro-max': `${INTRO_MAX}px` }">
+                <ReadmeView v-if="readmeHtml" :html="readmeHtml" />
+                <p v-else class="role__text">{{ shownSummary }}</p>
+                <div v-if="introLong && !introOpen" class="role__intro-fade">
+                  <button type="button" class="btn" @click="introOpen = true">{{ $t("card.aboutMore") }}</button>
+                </div>
               </div>
-            </div>
-          </section>
+            </section>
+          </div>
 
           <CardVersionHistory :key="card.id" class="role__versions-wrap" :card-id="card.id" :target="typeof route.query.version==='string'?route.query.version:undefined" />
 
@@ -910,7 +914,7 @@ a.role__by:hover { color: var(--accent-text); }
 .role__tags > li { display: flex; align-items: center; }
 .role__genres { margin-top: var(--s-2); }
 /* 宣傳圖接在介紹上方；作者預覽說明貼著宣傳圖，不另隔一大段 */
-.role__preview-note { margin: 0 0 calc(var(--s-2) - var(--s-6)); padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface-2); color: var(--text-2); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.role__preview-note { margin: 0 0 calc(var(--s-2) - var(--lead-gap)); padding: var(--s-2) var(--s-3); border-radius: var(--r-md); background: var(--surface-2); color: var(--text-2); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
 :lang(ko) .role__preview-note { word-break: keep-all; }
 .role__fandom { color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); background: transparent; }
 
@@ -921,6 +925,7 @@ a.role__by:hover { color: var(--accent-text); }
   margin-top: var(--s-6);
 }
 .role__main { display: grid; gap: var(--s-6); min-width: 0; align-content: start; }
+.role__lead { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--lead-gap); min-width: 0; --lead-gap: var(--s-6); }
 .role__side {
   display: grid; gap: var(--s-4); min-width: 0;
   position: sticky;
@@ -1029,7 +1034,7 @@ a.role__author-who:hover { color: var(--accent-text); }
 
   .role__body { grid-template-columns: minmax(0, 1fr); grid-template-areas: "intro" "versions" "score" "spend" "comments" "info" "more"; gap: var(--s-5); margin-top: var(--s-5); }
   .role__main, .role__side { display: contents; }
-  .role__intro-wrap { grid-area: intro; }
+  .role__lead { grid-area: intro; --lead-gap: var(--s-5); }
   .role__versions-wrap { grid-area: versions; }
   .role__score-box { grid-area: score; }
   .role__quality { grid-area: quality; }

@@ -26,7 +26,7 @@ async function mount(props: Record<string, unknown> = {}) {
 }
 const summary = (o: Partial<ReviewDiffSummary> = {}): ReviewDiffSummary => ({
   changedFields: ["setting", "opening"], setting: { charsAdded: 86, charsRemoved: 3 }, opening: { changed: true, charsBefore: 40, charsAfter: 120 },
-  worldbook: { added: 2, removed: 0, modified: 1 }, rules: { added: 0, removed: 0, modified: 0 }, tags: { added: 1, removed: 0 }, totalChanged: 210, unchanged: false, ...o,
+  books: { attached: 0, detached: 0 }, worldbook: { added: 2, removed: 0, modified: 1 }, rules: { added: 0, removed: 0, modified: 0 }, tags: { added: 1, removed: 0 }, totalChanged: 210, unchanged: false, ...o,
 });
 const unchangedLines = Array.from({ length: 14 }, (_, i) => `第${i + 1}段`).join("\n");
 const diff = (o: Partial<ReviewDiff> = {}): ReviewDiff => ({
@@ -207,4 +207,17 @@ it("裝置權限的變更寫成畫面上的字，不露內部名稱", async () =
   expect(el.textContent).toContain(t("editor.permissions.off"));
   expect(el.textContent).toContain(t("editor.permissions.microphone"));
   expect(el.textContent).not.toMatch(/microphone|asset\./);
+});
+
+it("整本變更列出書名和條數，沒有逐條刪除", async () => {
+  mock.result = { state: "ready", baseKind: "approved", diff: diff({
+    summary: summary({ worldbook: { added: 0, modified: 0, removed: 0 }, books: { attached: 1, detached: 1 } }),
+    worldbook: { books: [{ change: "detached", name: "潮汐", entryCount: 165 }, { change: "attached", name: "港口", entryCount: 1 }],
+      added: [], removed: [], modified: [] },
+  }) };
+  const el = await mount();
+  expect(el.querySelector("[data-diff-chips]")!.textContent).toContain("世界書 取下 1 本、新增 1 本");
+  expect(el.querySelector("[data-diff-worldbook]")?.textContent).toContain("取下《潮汐》（165 條）");
+  expect(el.querySelector("[data-diff-worldbook]")?.textContent).toContain("新增《港口》（1 條）");
+  expect(el.querySelector("[data-diff-entry]")).toBeNull();
 });

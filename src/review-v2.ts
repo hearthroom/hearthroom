@@ -1,7 +1,10 @@
 import { effectiveCharacters, reviewLength } from './review-length';
 import { FLIP_HIDDEN, reviewCounts } from './review';
-import type { UpstreamRole } from './upstream';
-import { HttpError } from './types';
+import { CANONICAL_ASSET_ORIGIN, canonicalAssetUrl, hasBucketAssetOrigin, LEGACY_ASSET_ORIGIN, legacyAssetUrl } from './asset-origin';
+import { upstream, type UpstreamRole } from './upstream';
+import { introductionKeys } from '../shared/review-introduction';
+import type { ProviderId } from './providers';
+import { HttpError, type Env } from './types';
 import { isReviewReason, REVIEW_REASONS } from '../shared/review-reasons';
 
 /**
@@ -39,22 +42,22 @@ async function sha256Hex(value: string): Promise<string> {
 // 封存時背景、橫式背景、分享圖會複製成新的版本路徑（Harbor SealHosted 的 frozenImages）、世界書會換新編號：
 // 這些欄位每次封存都不同，不能進指紋，改用作者草稿上的網址（同一張圖不重傳就不變，換了圖就變）。
 // 頭像不在複製之列，留在封存版的設定裡比：只換頭像也算改了（草稿的 avatarUrl 會被背景蓋過，不能拿來比）。
-const SEALED_MEDIA_FIELDS = ['roleBackground', 'roleBackgroundLandscape', 'roleShareImage'];
+// 介紹與譯文由 introductionFields 只投影非空文字，保留原文，排除衍生的媒體摘要。
+const NON_FINGERPRINT_FIELDS = new Set(['roleBackground', 'roleBackgroundLandscape', 'roleShareImage', 'readmeMedia']);
 
-/**
- * 內容指紋：判斷「不受理後原樣重送」。白名單＝封存版的設定、開場與序章、世界卡成員、世界書（含停用條目）、
- * 正規表示式與樣式，加上草稿的圖片網址、分級問卷答案與原作。版本號、狀態、封存產生的編號都不進。
- * 算不出來（讀不到設定）回 null：交人工，一律回待審。誤判「不同」只是回到佇列，誤判「相同」會讓改過的卡卡住。
- */
-export async function contentFingerprint(
+async function hashContentPayload(
   settings: Record<string, unknown>,
   draft: Pick<UpstreamRole, 'backgroundUrl' | 'backgroundLandscapeUrl' | 'shareImageUrl'>,
   extra: { ratingAnswers: string; fandomKey: string; alternateCoverDigest?: string | null },
+  mapUrl: (url: string) => string,
 ): Promise<string | null> {
   const document = record(settings.document);
   if (!('roleDetailDesc' in document)) return null;
   const doc: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(document)) if (!SEALED_MEDIA_FIELDS.includes(k)) doc[k] = v;
+  for (const [k, v] of Object.entries(document)) {
+    if (NON_FINGERPRINT_FIELDS.has(k)) continue;
+    doc[k] = k === 'roleAvatar' && typeof v === 'string' ? mapUrl(v) : v;
+  }
   const books = (Array.isArray(settings.worldbooks) ? settings.worldbooks : settings.worldbook ? [settings.worldbook] : []).map((b) => {
     const { worldbookId: _id, ...rest } = record(b);
     return rest;
@@ -66,13 +69,57 @@ export async function contentFingerprint(
     worldbooks: books,
     authorAsset: asset,
     media: {
-      background: draft.backgroundUrl ?? '', landscape: draft.backgroundLandscapeUrl ?? '', share: draft.shareImageUrl ?? '',
+      background: mapUrl(draft.backgroundUrl ?? ''), landscape: mapUrl(draft.backgroundLandscapeUrl ?? ''), share: mapUrl(draft.shareImageUrl ?? ''),
       ...(extra.alternateCoverDigest ? { alternate: extra.alternateCoverDigest } : {}),
     },
     ratingAnswers: extra.ratingAnswers,
     fandom: extra.fandomKey,
   };
   return FINGERPRINT_PREFIX + (await sha256Hex(JSON.stringify(canonical(payload))));
+}
+
+/**
+ * 內容指紋：判斷「不受理後原樣重送」。白名單＝封存版的設定、開場與序章、世界卡成員、世界書（含停用條目）、
+ * 正規表示式與樣式，加上草稿的圖片網址（同桶雙網域正規化為 Arkolink）、分級問卷答案與原作。
+ * 版本號、狀態、封存產生的編號都不進。算不出來（讀不到設定）回 null：交人工，一律回待審。
+ * 誤判「不同」只是回到佇列，誤判「相同」會讓改過的卡卡住。
+ */
+export async function contentFingerprint(
+  settings: Record<string, unknown>,
+  draft: Pick<UpstreamRole, 'backgroundUrl' | 'backgroundLandscapeUrl' | 'shareImageUrl'>,
+  extra: { ratingAnswers: string; fandomKey: string; alternateCoverDigest?: string | null },
+): Promise<string | null> {
+  return hashContentPayload(settings, draft, extra, canonicalAssetUrl);
+}
+
+/**
+ * 送審比對用的指紋候選集合：canonical 寫入新紀錄，candidates 另外涵蓋切換前以舊素材網域
+ * 算出的既有未結案不受理案件指紋。
+ */
+export async function contentFingerprintCandidates(
+  settings: Record<string, unknown>,
+  draft: Pick<UpstreamRole, 'backgroundUrl' | 'backgroundLandscapeUrl' | 'shareImageUrl'>,
+  extra: { ratingAnswers: string; fandomKey: string; alternateCoverDigest?: string | null },
+): Promise<{ canonical: string | null; candidates: string[] }> {
+  const canonicalFp = await hashContentPayload(settings, draft, extra, canonicalAssetUrl);
+  if (!canonicalFp) return { canonical: null, candidates: [] };
+  const document = record(settings.document);
+  const urls = [
+    typeof document.roleAvatar === 'string' ? document.roleAvatar : '',
+    draft.backgroundUrl ?? '',
+    draft.backgroundLandscapeUrl ?? '',
+    draft.shareImageUrl ?? '',
+  ];
+  const candidates = new Set<string>([canonicalFp]);
+  if (urls.some(hasBucketAssetOrigin)) {
+    const legacyFp = await hashContentPayload(settings, draft, extra, legacyAssetUrl);
+    if (legacyFp) candidates.add(legacyFp);
+    if (urls.some((u) => u.startsWith(CANONICAL_ASSET_ORIGIN)) && urls.some((u) => u.startsWith(LEGACY_ASSET_ORIGIN))) {
+      const rawFp = await hashContentPayload(settings, draft, extra, (u) => u);
+      if (rawFp) candidates.add(rawFp);
+    }
+  }
+  return { canonical: canonicalFp, candidates: [...candidates] };
 }
 
 export interface SubmissionFeatures {
@@ -119,7 +166,7 @@ export function submissionRecordStatements(db: D1Database, input: {
        (SELECT p.status FROM review_submissions p WHERE p.card_id=?4 AND p.reopen_of IS NULL AND p.id<>?1 AND p.status IN ('approved','rejected') AND NOT ${FLIP_HIDDEN('p')} ORDER BY p.submitted_at DESC,p.rowid DESC LIMIT 1),
        EXISTS(SELECT 1 FROM cards c WHERE c.id=?4 AND c.approved_version_id IS NOT NULL),?5,?6,?7
       WHERE ${exists.replace('?', '?1')}`)
-      .bind(input.submissionId, REVIEW_SPEC_VERSION, input.memberId, input.cardId, input.closeCaseId ? 1 : 0, JSON.stringify(input.features), input.now),
+      .bind(input.submissionId, REVIEW_SPEC_VERSION, input.memberId, input.cardId, input.closeCaseId ? 1 : 0, JSON.stringify({ ...input.features, introductionCompared: true }), input.now),
     reviewEventStatement(db, { key: 'submit:' + input.submissionId, submissionId: input.submissionId, cardId: input.cardId, at: input.now, action: 'submit', to: 'pending', actorKind: 'author', actorMemberId: null, requireSubmission: true }),
   ];
   if (input.deviceHash) {
@@ -146,13 +193,38 @@ export function submissionRecordStatements(db: D1Database, input: {
   return out;
 }
 
+// The original submission determines which fields were compared. A later
+// drop or automatic resubmission can be on a different application version.
+async function sameIntroduction(env: Env, caseId: string, settings: Record<string, unknown>): Promise<boolean> {
+  const original = await env.DB.prepare(`SELECT json_extract(f.features,'$.introductionCompared') AS compared,
+      v.hosted_revision_id AS revision, v.provider
+    FROM review_drops d
+    LEFT JOIN review_submission_features f ON f.submission_id=d.submission_id
+    LEFT JOIN hosting_versions v ON v.submission_id=d.submission_id
+    WHERE d.case_id=? AND d.source<>'auto_same_content' LIMIT 1`)
+    .bind(caseId).first<{ compared: number | null; revision: string | null; provider: ProviderId | null }>();
+  if (original?.compared === 1) return true;
+  if (!original?.revision || !original.provider) return false;
+  try {
+    const prior = await upstream.readSealedForReview(env, original.revision, original.provider);
+    const before = record(prior.document), after = record(settings.document);
+    return 'roleDetailDesc' in before && introductionKeys.every(key => text(before[key]) === text(after[key]));
+  } catch {
+    // Do not remove a submission from the queue without a verified match.
+    return false;
+  }
+}
+
 /** 送審前要決定的事：原樣重送就沿用哪個不受理案件；改版重送就結束哪個案件。 */
-export async function dropCaseForSubmission(db: D1Database, input: { cardId: string | null; memberId: string; fingerprint: string | null }): Promise<{ autoDrop: { caseId: string } | null; closeCaseId: string | null }> {
-  if (input.fingerprint) {
+export async function dropCaseForSubmission(env: Env, settings: Record<string, unknown>, input: { cardId: string | null; memberId: string; fingerprint: string | null; fingerprints?: readonly string[] }): Promise<{ autoDrop: { caseId: string } | null; closeCaseId: string | null }> {
+  const db = env.DB;
+  const fps = [...new Set((input.fingerprints?.length ? input.fingerprints : input.fingerprint ? [input.fingerprint] : []).filter(Boolean))];
+  if (fps.length) {
     // 同作者複製成另一張卡原樣送也算：看作者與卡號兩邊
-    const same = await db.prepare(`SELECT id FROM review_drop_cases WHERE closed_at IS NULL AND fingerprint=? AND (card_id=? OR author_member_id=?) ORDER BY opened_at DESC LIMIT 1`)
-      .bind(input.fingerprint, input.cardId === null ? -1 : Number(input.cardId), input.memberId).first<{ id: string }>();
-    if (same) return { autoDrop: { caseId: same.id }, closeCaseId: null };
+    const fpClause = fps.length === 1 ? 'fingerprint=?' : `fingerprint IN (${fps.map(() => '?').join(',')})`;
+    const same = await db.prepare(`SELECT id FROM review_drop_cases WHERE closed_at IS NULL AND ${fpClause} AND (card_id=? OR author_member_id=?) ORDER BY opened_at DESC LIMIT 1`)
+      .bind(...fps, input.cardId === null ? -1 : Number(input.cardId), input.memberId).first<{ id: string }>();
+    if (same && await sameIntroduction(env, same.id, settings)) return { autoDrop: { caseId: same.id }, closeCaseId: null };
   }
   if (input.cardId === null) return { autoDrop: null, closeCaseId: null };
   const open = await db.prepare(`SELECT id FROM review_drop_cases WHERE closed_at IS NULL AND card_id=? ORDER BY opened_at DESC LIMIT 1`).bind(Number(input.cardId)).first<{ id: string }>();

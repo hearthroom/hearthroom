@@ -1,3 +1,4 @@
+import { readmeMedia, suffixes, translations } from "../shared/review-introduction";
 import { MAX_OPENING_MARKUP, openingMarkup, openingPreviewDocument, openingRules, type OpeningRule } from "./review-opening";
 import { applyBatchMarks, authorProfiles, deviceSignals } from "./review-profile";
 import { weeklyLimitAt, weeklyUsageForMember } from "./quota";
@@ -24,12 +25,13 @@ export const AI_REASONS = ["opening.no_reply_hook", "opening.no_focused_event", 
 /** 審核標記：只給審核與數據，作者看不到 */
 export const AI_FLAGS = ["ai_unedited", "copied_text", "mass_produced"] as const;
 export const AI_HANDOFF_CAUSES = ["unsure", "refusal", "invalid_output", "timeout", "error", "too_large"] as const;
-const QUALITY_HANDOFF_NOTES = {
+const UNSURE_HANDOFF_NOTES = {
   quality_evidence: "現有資料不足以判斷這張卡的玩法是否經過設計，請人工比對。",
   suspected_template: "疑似套用相同模板，請人工比對作者的其他卡片。",
   update_diff_unavailable: "讀不到可比較的前版差異，請人工確認這次更新是否讓品質下降。",
+  introduction_content: "卡片介紹或譯文的內容需要人工確認。",
 } as const;
-export const AI_HANDOFF_REASONS = Object.keys(QUALITY_HANDOFF_NOTES) as (keyof typeof QUALITY_HANDOFF_NOTES)[];
+export const AI_HANDOFF_REASONS = Object.keys(UNSURE_HANDOFF_NOTES) as (keyof typeof UNSURE_HANDOFF_NOTES)[];
 export const UNSURE_REASON_ERROR = "review_unsure_reason_required";
 export const AI_FEEDBACK = ["ai_right", "ai_wrong", "both_ok"] as const;
 /** 已定案的單，送審後多久內還能讓 AI 讀（試跑用） */
@@ -90,8 +92,33 @@ export function aiOpeningText(settings: Record<string, unknown>, surface: string
     nextOffset: boundary < view.text.length ? boundary : null } as const;
 }
 
+function introductionInput(doc: Record<string, unknown>, offset: number) {
+  const readme = (source: string) => {
+    if (!source.trim()) return {};
+    const chars = Array.from(source);
+    const end = offset + LIMITS.setting;
+    const { images, externalLinks } = readmeMedia(source);
+    return { readme: {
+      text: chars.slice(offset, end).join(""), offset, clipped: end < chars.length,
+      nextOffset: end < chars.length ? end : null, imageCount: images.length, externalLinks,
+    } };
+  };
+  const localized: Record<string, unknown> = {};
+  for (const suffix of suffixes) {
+    const name = text(doc[`roleName${suffix}`]);
+    const summary = text(doc[`roleDesc${suffix}`]);
+    const welcome = text(doc[`roleWelcome${suffix}`]);
+    const fields = {
+      ...(name && { name }), ...(summary && { summary }), ...(welcome && { welcome }),
+      ...readme(text(doc[`roleReadme${suffix}`])),
+    };
+    if (Object.keys(fields).length) localized[translations[suffix]] = fields;
+  }
+  return { ...readme(text(doc.roleReadme)), ...(Object.keys(localized).length && { translations: localized }) };
+}
+
 /** 送給 AI 的卡片內容：長文截斷；統計數字用全文算。只有審卡員讀卡才套用顯示規則。 */
-export function aiCardInput(settings: Record<string, unknown>, meta: { tags: string[]; fandom: string }, opts: { applyRules?: boolean; includeObservations?: boolean } = {}) {
+export function aiCardInput(settings: Record<string, unknown>, meta: { tags: string[]; fandom: string }, opts: { applyRules?: boolean; includeObservations?: boolean; readmeOffset?: number } = {}) {
   const { doc, greetings, asset, pageHtml, mode, rules, activeRules, welcome, alternates, names } = openingContext(settings);
   const page = openingMarkup(pageHtml);
   const books = Array.isArray(settings.worldbooks) ? settings.worldbooks : settings.worldbook ? [settings.worldbook] : [];
@@ -127,6 +154,7 @@ export function aiCardInput(settings: Record<string, unknown>, meta: { tags: str
     card: {
       name: text(doc.roleName),
       summary: clip(text(doc.roleDesc), LIMITS.text),
+      ...introductionInput(doc, opts.readmeOffset ?? 0),
       ...(promoImages.length ? { promoImages } : {}),
       tags: meta.tags,
       originalWork: meta.fandom ? meta.fandom : null,
@@ -395,7 +423,7 @@ export function parseSuggestion(body: Record<string, unknown>, opts: { tagsOnly?
     if (body.handoffCause !== undefined && !oneOf(body.handoffCause, AI_HANDOFF_CAUSES)) bad("handoffCause");
     handoffCause = (body.handoffCause as string | undefined) ?? "unsure";
   } else if (body.handoffCause !== undefined && body.handoffCause !== null) bad("handoffCause");
-  let unsureReason: keyof typeof QUALITY_HANDOFF_NOTES | null = null;
+  let unsureReason: keyof typeof UNSURE_HANDOFF_NOTES | null = null;
   if (handoffCause === "unsure") {
     const selected = Array.isArray(body.reasons) && body.reasons.length === 1 ? body.reasons[0] : null;
     if (!oneOf(selected, AI_HANDOFF_REASONS)) {
@@ -426,7 +454,7 @@ export function parseSuggestion(body: Record<string, unknown>, opts: { tagsOnly?
   });
   return {
     criteriaVersion: criteriaVersion as string, model: model as string, verdict, reasons, flags, flagsGiven, confidence,
-    note: unsureReason ? QUALITY_HANDOFF_NOTES[unsureReason] : (note as string).trim(),
+    note: unsureReason ? UNSURE_HANDOFF_NOTES[unsureReason] : (note as string).trim(),
     handoffCause, authorNote: (authorNote as string).trim(),
     inputTokens: count(body.inputTokens, "inputTokens"), outputTokens: count(body.outputTokens, "outputTokens"),
     costUsd: count(body.costUsd, "costUsd", 100), latencyMs: count(body.latencyMs, "latencyMs", 86_400_000),

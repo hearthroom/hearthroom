@@ -9,7 +9,7 @@ import WorkshopIcon from "./WorkshopIcon.vue";
 import PlayWorkshopPackList from "./PlayWorkshopPackList.vue";
 import PlayPrivateModEntries from "./PlayPrivateModEntries.vue";
 import { ApiError } from "@/lib/api";
-import { fetchConversationMods, applyConversationMod, listUniversalMods } from "@/lib/workshop";
+import { fetchConversationMods, applyConversationMod, listUniversalMods, workshopResidentLimit } from "@/lib/workshop";
 import { WORKSHOP_INLINE_PACKS, type ConversationMod, type ConversationMods, type ModAction, type ModPack, type UniversalModChoice } from "@/lib/workshop-mods";
 import { useLocalePath } from "@/lib/use-locale";
 
@@ -56,6 +56,8 @@ let conversationGeneration = 0;
 let refreshAfterWrite = false;
 let universalRequest = 0;
 
+const LAYERS: Partial<Record<ConversationMod["kind"], string>> = { dlc: "dlc", universal: "universal", own: "own" };
+const rowName = (item: ConversationMod) => item.name || t(item.requiresAdultConfirmation ? "workshop.defaultAttach.ageTitle" : "workshop.mine.row.untitled");
 const items = computed(() => (view.value?.items ?? []).filter(item => !ageLocked.value || !item.requiresAdultConfirmation));
 const onCount = computed(() => items.value.filter(item => item.status === "resident" || item.status === "triggered").length);
 const autoNotice = computed(() => props.trialWorkshopId || view.value?.workshopClosed ? undefined : view.value?.autoAttached);
@@ -485,13 +487,15 @@ async function saveNotice() {
                   <span v-else class="mod-window__expand-space" aria-hidden="true" />
                   <ExtensionCover class="mod-window__cover" :src="item.coverUrl ?? ''" :name="item.name" square />
                   <div class="mod-window__row-copy">
-                    <strong>{{ item.name || (item.requiresAdultConfirmation ? t("workshop.defaultAttach.ageTitle") : "") }}</strong>
+                    <strong>{{ rowName(item) }}</strong>
                     <div class="mod-window__meta">
-                      <span class="chip">{{ tr(item.kind === "dlc" ? "layer.dlc" : item.kind === "universal" ? "layer.universal" : "layer.ext") }}</span>
+                      <span class="chip">{{ tr("layer." + (LAYERS[item.kind] ?? "ext")) }}</span>
+                      <span v-if="item.onlyMe" data-mod-own>{{ tr("row.ownOnly") }}</span>
                       <span v-if="item.defaultAttached" class="chip">{{ t("workshop.defaultAttach.authorChip") }}</span>
                       <span v-if="item.requiresAdultConfirmation">{{ t("workshop.defaultAttach.ageActionHint") }}</span>
                       <span v-else-if="item.status === 'removed'">{{ tr("row.removedChip") }} · {{ tr("row.removedSub") }}</span>
                       <span v-else-if="view.workshopClosed || !item.enabled">{{ tr(item.enabled ? "row.pausedChip" : "row.offChip") }}</span>
+                      <span v-else-if="item.reason === 'constant_char_limit'" data-mod-over>{{ tr("row.ownOver", { max: n(workshopResidentLimit("lorebook")) }) }}</span>
                       <template v-else>
                         <span v-if="item.status === 'triggered'">{{ tr("row.demoted") }}</span>
                         <span v-if="item.residentChars">{{ tr("row.resident", { chars: n(item.residentChars) }) }}</span>
@@ -500,8 +504,8 @@ async function saveNotice() {
                     </div>
                   </div>
                   <template v-if="sorted && !view.workshopClosed">
-                    <button class="btn btn--ghost mod-window__icon" type="button" :aria-label="tr('a11y.moveUp', { name: item.name })" :disabled="busy || loading || index === 0" @click="move(index, -1)">↑</button>
-                    <button class="btn btn--ghost mod-window__icon" type="button" :aria-label="tr('a11y.moveDown', { name: item.name })" :disabled="busy || loading || index === items.length - 1" @click="move(index, 1)">↓</button>
+                    <button class="btn btn--ghost mod-window__icon" type="button" :aria-label="tr('a11y.moveUp', { name: rowName(item) })" :disabled="busy || loading || index === 0" @click="move(index, -1)">↑</button>
+                    <button class="btn btn--ghost mod-window__icon" type="button" :aria-label="tr('a11y.moveDown', { name: rowName(item) })" :disabled="busy || loading || index === items.length - 1" @click="move(index, 1)">↓</button>
                   </template>
                   <button
                     v-else-if="!trialWorkshopId && item.status === 'removed' && !item.defaultAttached" class="btn btn--ghost" type="button" :disabled="busy || loading || view.workshopClosed"
@@ -514,7 +518,7 @@ async function saveNotice() {
                   </button>
                   <button
                     v-else-if="item.status !== 'removed' && (!trialWorkshopId || view.canToggleTrialDlc)" class="mod-window__switch" role="switch" type="button" :aria-checked="item.enabled"
-                    :aria-label="tr('a11y.toggle', { name: item.name })" :disabled="busy || loading || view.workshopClosed"
+                    :aria-label="tr('a11y.toggle', { name: rowName(item) })" :disabled="busy || loading || view.workshopClosed"
                     @click="mutate({ action: 'toggle', workshopId: item.workshopId, enabled: !item.enabled }, item.workshopId)"
                   ><span /></button>
                 </div>
