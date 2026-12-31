@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 test('deployed heat cron runs hourly at :52 separately from existing maintenance', () => {
   const config = readFileSync(new URL('../wrangler.toml', import.meta.url), 'utf8');
@@ -127,4 +130,94 @@ test('Workshop internal sync callbacks and public detail entrypoints reach the W
  for (const path of ['/internal/workshop/events', '/internal/workshop/sync', '/workshops/ws-example']) {
   assert.ok(patterns.some(p=>p.endsWith('*')?path.startsWith(p.slice(0,-1)):path===p),`${path} bypasses Worker`);
  }
+});
+
+test('package prepare only sets core.hooksPath when unset so npm ci preserves public push checks', (t) => {
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const prepare = pkg.scripts?.prepare;
+  assert.equal(typeof prepare, 'string');
+  const dir = mkdtempSync(join(tmpdir(), 'hearthroom-prepare-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const run = (cmd, args) => {
+    const result = spawnSync(cmd, args, { cwd: dir, encoding: 'utf8' });
+    assert.equal(result.status, 0, `${cmd} ${args.join(' ')}\n${result.stdout}\n${result.stderr}`);
+  };
+  run('git', ['init', '-q']);
+  writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'prepare-fixture', version: '1.0.0', scripts: { prepare } }));
+  writeFileSync(join(dir, 'package-lock.json'), JSON.stringify({
+    name: 'prepare-fixture', version: '1.0.0', lockfileVersion: 3, requires: true,
+    packages: { '': { name: 'prepare-fixture', version: '1.0.0' } },
+  }));
+  run('git', ['config', 'core.hooksPath', '/tmp/public-hooks-keep']);
+  run('npm', ['ci', '--no-audit', '--no-fund']);
+  assert.equal(spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: dir, encoding: 'utf8' }).stdout.trim(), '/tmp/public-hooks-keep');
+  run('git', ['config', '--unset', 'core.hooksPath']);
+  run('npm', ['ci', '--no-audit', '--no-fund']);
+  assert.equal(spawnSync('git', ['config', '--get', 'core.hooksPath'], { cwd: dir, encoding: 'utf8' }).stdout.trim(), '.githooks');
+});
+
+test('independent clone can run npm install and push with .githooks active', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'hearthroom-external-clone-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+  const prepare = pkg.scripts?.prepare;
+  assert.equal(typeof prepare, 'string');
+  const hook = readFileSync(new URL('../.githooks/pre-push', import.meta.url), 'utf8');
+  const remote = join(dir, 'origin.git'), seed = join(dir, 'seed'), clone = join(dir, 'clone');
+  const git = (cwd, ...args) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+  assert.equal(git(dir, 'init', '-q', '--bare', '--initial-branch=main', remote).status, 0);
+  assert.equal(git(dir, 'init', '-q', '--initial-branch=main', seed).status, 0);
+  mkdirSync(join(seed, '.githooks'), { recursive: true });
+  writeFileSync(join(seed, 'package.json'), JSON.stringify({ name: 'external-hearthroom-fixture', version: '1.0.0', scripts: { prepare } }));
+  writeFileSync(join(seed, 'package-lock.json'), JSON.stringify({
+    name: 'external-hearthroom-fixture', version: '1.0.0', lockfileVersion: 3, requires: true,
+    packages: { '': { name: 'external-hearthroom-fixture', version: '1.0.0' } },
+  }));
+  writeFileSync(join(seed, '.githooks', 'pre-push'), hook, { mode: 0o755 });
+  chmodSync(join(seed, '.githooks', 'pre-push'), 0o755);
+  assert.equal(git(seed, 'add', '-A').status, 0);
+  const initial = git(seed, '-c', 'user.name=External', '-c', 'user.email=external@example.test', 'commit', '-qm', 'Clone fixture');
+  assert.equal(initial.status, 0, initial.stderr);
+  assert.equal(git(seed, 'remote', 'add', 'origin', remote).status, 0);
+  const seeded = git(seed, 'push', '-q', 'origin', 'HEAD:refs/heads/main');
+  assert.equal(seeded.status, 0, seeded.stderr);
+
+  assert.equal(git(dir, 'clone', '-q', remote, clone).status, 0);
+  const install = spawnSync('npm', ['install', '--no-audit', '--no-fund'], { cwd: clone, encoding: 'utf8' });
+  assert.equal(install.status, 0, `${install.stdout}\n${install.stderr}`);
+  assert.equal(git(clone, 'config', '--get', 'core.hooksPath').stdout.trim(), '.githooks');
+  writeFileSync(join(clone, 'external-change.txt'), 'external contributor change\n');
+  assert.equal(git(clone, 'add', 'external-change.txt').status, 0);
+  const change = git(clone, '-c', 'user.name=External', '-c', 'user.email=external@example.test', 'commit', '-qm', 'External change');
+  assert.equal(change.status, 0, change.stderr);
+  const push = git(clone, 'push', 'origin', 'HEAD:refs/heads/main');
+  assert.equal(push.status, 0, push.stderr);
+  assert.equal(git(dir, '--git-dir', remote, 'rev-parse', '--verify', 'refs/heads/main').status, 0, 'external push must publish');
+});
+
+test('monorepo push under .githooks stops instead of skipping the public hooks check', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'hearthroom-monorepo-push-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const publicHooks = join(dir, 'monorepo', '.claude', 'scripts', 'git-hooks', 'public');
+  mkdirSync(publicHooks, { recursive: true });
+  writeFileSync(join(publicHooks, 'pre-push'), '#!/bin/bash\nexit 0\n', { mode: 0o755 });
+  const repo = join(dir, 'monorepo', 'hearthroom'), remote = join(dir, 'remote.git');
+  mkdirSync(join(repo, '.githooks'), { recursive: true });
+  const hook = readFileSync(new URL('../.githooks/pre-push', import.meta.url), 'utf8');
+  writeFileSync(join(repo, '.githooks', 'pre-push'), hook, { mode: 0o755 });
+  chmodSync(join(repo, '.githooks', 'pre-push'), 0o755);
+  const run = (cwd, args, options) => spawnSync('git', args, { cwd, encoding: 'utf8', ...options });
+  assert.equal(run(dir, ['init', '-q', '--bare', '--initial-branch=main', remote]).status, 0);
+  assert.equal(run(repo, ['init', '-q', '--initial-branch=main']).status, 0);
+  assert.equal(run(repo, ['config', 'core.hooksPath', '.githooks']).status, 0);
+  writeFileSync(join(repo, 'sample.txt'), 'safe\n');
+  assert.equal(run(repo, ['add', 'sample.txt']).status, 0);
+  const commit = run(repo, ['-c', 'user.name=Suki', '-c', 'user.email=suki@sukisuki.ai', 'commit', '-qm', 'sample']);
+  assert.equal(commit.status, 0, commit.stderr);
+  assert.equal(run(repo, ['remote', 'add', 'origin', remote]).status, 0);
+  const push = run(repo, ['push', 'origin', 'HEAD:refs/heads/main']);
+  assert.notEqual(push.status, 0);
+  assert.match(push.stderr, /public repository hooks are not active/);
+  assert.doesNotMatch(push.stderr, /\.claude|\.githooks|公開倉/);
+  assert.notEqual(run(dir, ['--git-dir', remote, 'rev-parse', '--verify', 'refs/heads/main']).status, 0, 'blocked push must not publish');
 });

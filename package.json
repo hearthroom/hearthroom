@@ -31,7 +31,7 @@
     "deploy": "npm run archive:assets && wrangler deploy",
     "build:stage": "npm --prefix stage ci --no-audit --no-fund && npm --prefix stage run build:stage && npm --prefix stage run build:sandbox && node scripts/copy-sandbox.mjs",
     "sync:stage": "node scripts/sync-stage.mjs",
-    "prepare": "git config core.hooksPath .githooks 2>/dev/null || true"
+    "prepare": "git config --get core.hooksPath >/dev/null 2>&1 || git config core.hooksPath .githooks 2>/dev/null || true"
   },
   "dependencies": {
     "@block65/webcrypto-web-push": "^2.0.0",

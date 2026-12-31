@@ -1,0 +1,24 @@
+#!/bin/bash
+# hearthroom-public-hooks-guard
+# This hook runs only when core.hooksPath points at .githooks instead of a
+# managed public hooks directory. Inside the monorepo, stop so the public
+# name and identity checks cannot be skipped; standalone clones keep normal
+# pushes working.
+set -eu
+repo_root="$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
+directory="$repo_root"
+inside_monorepo=0
+while [ -n "$directory" ]; do
+  if [ -f "$directory/.claude/scripts/git-hooks/public/pre-push" ]; then
+    inside_monorepo=1
+    break
+  fi
+  parent="$(dirname "$directory")"
+  [ "$parent" = "$directory" ] && break
+  directory="$parent"
+done
+if [ "$inside_monorepo" = "1" ]; then
+  echo "[pre-push] Push blocked because the public repository hooks are not active for this checkout. Restore the public hooks configuration and try again." >&2
+  exit 1
+fi
+exit 0
