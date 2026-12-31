@@ -407,12 +407,12 @@ try {
 
 #### Name
 
-`sdk.save.limits` - read the size limits of saves
+`sdk.save.limits` - read the limits of saves
 
 #### Synopsis
 
 ```ts
-sdk.save.limits(): { maxKeys: number; maxValueBytes: number; maxTotalBytes: number }
+sdk.save.limits(): { maxKeys: number; maxValueBytes: number; maxTotalBytes: number; writesPerMinute: number }
 ```
 
 #### Description
@@ -426,6 +426,7 @@ The limits:
 - `maxKeys`: The number of keys, 10.
 - `maxValueBytes`: The largest single value in bytes, 1048576.
 - `maxTotalBytes`: All values together in bytes, 1048576.
+- `writesPerMinute`: The most `sdk.save.set` calls in any 60 seconds, 60. The platform counts them per player, so every card and device the player has open shares it. `sdk.save.remove` is not counted.
 
 #### Errors
 
@@ -434,8 +435,9 @@ None.
 #### Versions
 
 - Available since 2026-12-20.
+- 2026-12-31: Added `writesPerMinute`.
 
-Check `typeof sdk.save.limits === 'function'`. A page without the method allows 65,536 bytes for each value.
+Check `typeof sdk.save.limits === 'function'`. A page without the method allows 65,536 bytes for each value. A result without `writesPerMinute` does not mean writes are unlimited.
 
 #### Examples
 

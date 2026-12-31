@@ -1013,7 +1013,7 @@
       },
       "save.limits": {
         "params": [],
-        "returns": "{ maxKeys: number; maxValueBytes: number; maxTotalBytes: number }"
+        "returns": "{ maxKeys: number; maxValueBytes: number; maxTotalBytes: number; writesPerMinute: number }"
       },
       "save.remove": {
         "params": [
@@ -2097,9 +2097,10 @@
     "maxKeys": 10,
     "maxValueBytes": 1048576,
     "maxTotalBytes": 1048576,
+    "writesPerMinute": 60,
     "totalCounts": "every key of this card for this player, including writes still in flight",
     "overQuota": "INVALID_ARGS",
-    "limits": "save.limits() returns { maxKeys, maxValueBytes, maxTotalBytes }; synchronous, available before saves load; absent on older hosts (assume 65536 per value)",
+    "limits": "save.limits() returns { maxKeys, maxValueBytes, maxTotalBytes, writesPerMinute }; synchronous, available before saves load; absent on older hosts (assume 65536 per value). writesPerMinute is the number of save.set calls allowed in any 60 seconds: the platform counts it per player across every card and device, and save.remove is not counted; older hosts do not return this field",
     "valueMeasuredAs": "UTF-8 bytes of JSON.stringify(value)",
     "syncReadBeforeLoad": "HOST_DENIED",
     "crossDevice": true,
@@ -3146,5 +3147,5 @@
     "fact:save.versions",
     "method:save.version"
   ],
-  "stageCommit": "c868e713f02f0cfc10b704e1bf3e7a797d612d23"
+  "stageCommit": "2c6ff1a0a0c59f6ea6597d2743c81c7eabbd0e1b"
 }

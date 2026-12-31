@@ -407,12 +407,12 @@ try {
 
 #### 名称
 
-`sdk.save.limits` — 读取存档的大小限制
+`sdk.save.limits` — 读取存档的限制
 
 #### 语法
 
 ```ts
-sdk.save.limits(): { maxKeys: number; maxValueBytes: number; maxTotalBytes: number }
+sdk.save.limits(): { maxKeys: number; maxValueBytes: number; maxTotalBytes: number; writesPerMinute: number }
 ```
 
 #### 说明
@@ -426,6 +426,7 @@ sdk.save.limits(): { maxKeys: number; maxValueBytes: number; maxTotalBytes: numb
 - `maxKeys`：key 的数量，10。
 - `maxValueBytes`：单个值的上限，1048576 字节。
 - `maxTotalBytes`：所有值合计的上限，1048576 字节。
+- `writesPerMinute`：任何 60 秒内 `sdk.save.set` 的次数上限，60。平台按玩家计算，同一位玩家打开的所有卡片与设备合用。`sdk.save.remove` 不计。
 
 #### 错误
 
@@ -434,8 +435,9 @@ sdk.save.limits(): { maxKeys: number; maxValueBytes: number; maxTotalBytes: numb
 #### 版本
 
 - 2026-12-20 起提供。
+- 2026-12-31：增加 `writesPerMinute`。
 
-检查 `typeof sdk.save.limits === 'function'`。没有这个方法的页面，每个值最多 65,536 字节。
+检查 `typeof sdk.save.limits === 'function'`。没有这个方法的页面，每个值最多 65,536 字节。返回值没有 `writesPerMinute`，不代表没有次数上限。
 
 #### 示例
 
