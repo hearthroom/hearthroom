@@ -4857,6 +4857,7 @@
   "studio.lead": "생성한 이미지는 먼저 여기에 모이고, 저장하거나 내려받지 않은 것은 7일 뒤 자동으로 삭제돼요.",
   "studio.prompt.label": "이미지 설명",
   "studio.prompt.hint": "원하는 장면을 설명해 주세요. 참고 이미지를 더할 수 있고 / 로 스킬을 쓸 수 있어요.",
+  "studio.prompt.hintTextOnly": "원하는 장면을 설명해 주세요. / 로 스킬을 쓸 수 있어요.",
   "studio.ref.add": "참고 이미지 추가",
   "studio.ref.library": "보관함에서 고르기",
   "studio.ref.upload": "이 기기에서 올리기",

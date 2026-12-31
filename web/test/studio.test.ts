@@ -57,13 +57,13 @@ const settle = async () => {
   for (let i = 0; i < 60; i++) await Promise.resolve();
   await nextTick();
 };
-async function mount(path = "/studio", withModels = true, profileLate = false) {
+async function mount(path = "/studio", withModels: boolean | typeof models = true, profileLate = false) {
   setProvider("arkolink");
   await loadLocale("en");
   i18n.global.locale.value = "en";
   mocks.token.mockResolvedValue("token-harbor");
   mocks.connect.mockResolvedValue(undefined);
-  if (withModels) mocks.models.mockResolvedValue(models);
+  if (withModels) mocks.models.mockResolvedValue(withModels === true ? models : withModels);
   if (!mocks.planEstimate.getMockImplementation()) mocks.planEstimate.mockResolvedValue(null);
   mocks.folders.mockResolvedValue([{ folderId: "f1", name: "Mira", imageCount: 2 }]);
   const pinia = createPinia();
@@ -229,6 +229,71 @@ it("starts with the library image the resources page handed over as the referenc
   mocks.list.mockResolvedValue({ tasks: [], next: null });
   await mount("/studio?ref=https%3A%2F%2Fassets.test%2Fu%2F7%2Fportrait.png");
   expect(root.querySelector<HTMLImageElement>(".composer__ref img")!.getAttribute("src")).toBe("https://assets.test/u/7/portrait.png");
+});
+
+const textOnly = [models[0]!];
+
+it("offers no way to add a reference image when no model takes one", async () => {
+  mocks.list.mockResolvedValue({ tasks: [done("t1")], next: null });
+  await mount("/studio?ref=https%3A%2F%2Fassets.test%2Fu%2F7%2Fportrait.png", textOnly);
+  expect(root.querySelector(".composer__refs")).toBeNull();
+  expect(root.querySelector<HTMLTextAreaElement>(".composer__input")!.placeholder).toBe("Describe the image you want; type / for skills.");
+  expect(button(root, "Use as reference")).toBeUndefined();
+  root.querySelector<HTMLButtonElement>(".shot__open")!.click();
+  await settle();
+  expect(document.querySelector(".lightbox")).not.toBeNull();
+  expect(button(document, "Use as reference")).toBeUndefined();
+  button(document.querySelector(".lightbox")!, "Close")!.click();
+  await settle();
+  [...root.querySelectorAll<HTMLButtonElement>(".pill")].find((b) => b.textContent?.trim() === "Skills")!.click();
+  await settle();
+  [...root.querySelectorAll<HTMLButtonElement>(".pop__row")].find((b) => b.textContent?.includes("Expression"))!.click();
+  await settle();
+  expect(root.querySelector(".composer__skill")).not.toBeNull();
+  expect(root.querySelector(".composer__tip")).toBeNull();
+  // 從別頁帶進來的圖不留下，照樣能送
+  await type("smiling, shy");
+  mocks.create.mockResolvedValue(done("t2"));
+  await generate();
+  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ model: "dawn", images: [] }), expect.any(String));
+});
+
+it("runs an old description again without the reference image it was made with", async () => {
+  rememberRecipe("t1", { prompt: "same girl, full body", references: ["https://assets.test/u/7/portrait.png"] });
+  mocks.list.mockResolvedValue({ tasks: [done("t1")], next: null });
+  mocks.create.mockResolvedValue(done("t2"));
+  await mount("/studio", textOnly);
+  button(root, "Generate again")!.click();
+  await settle();
+  expect(root.querySelector(".composer__ref")).toBeNull();
+  expect(root.querySelector<HTMLButtonElement>(".composer__go")!.disabled).toBe(false);
+  await generate();
+  expect(mocks.create).toHaveBeenCalledWith(expect.objectContaining({ model: "dawn", prompt: "same girl, full body", images: [] }), expect.any(String));
+});
+
+it("plans without reference images when no model takes one", async () => {
+  mocks.planEstimate.mockResolvedValue({ typical: 3, max: 12 });
+  mocks.list.mockResolvedValue({ tasks: [], next: null });
+  mocks.plan.mockResolvedValue({ summary: "", credits: 3, shots: [
+    { title: "Portrait", skill: "portrait", prompt: "Mira, full body", shape: "tall", count: 1, reference: "none" },
+    { title: "Faces", skill: "expressions", prompt: "Mira, four expressions", shape: "square", count: 1, reference: "anchor" },
+  ] });
+  // 第一組失敗也不該拖住第二組：它本來就拿不到參考圖
+  mocks.create.mockRejectedValueOnce(new ApiError(502, "down")).mockResolvedValue(done("t2"));
+  await mount("/studio?ref=https%3A%2F%2Fassets.test%2Fu%2F7%2Fportrait.png", textOnly);
+  [...root.querySelectorAll<HTMLButtonElement>(".pill")].find((b) => b.textContent?.trim() === "Generate")!.click();
+  await settle();
+  [...root.querySelectorAll<HTMLButtonElement>(".pop__row")].find((b) => b.textContent?.includes("Agent mode"))!.click();
+  await settle();
+  await type("a card kit for Mira");
+  await generate();
+  expect(mocks.plan).toHaveBeenCalledWith(expect.objectContaining({ hasReference: false }));
+  expect(root.querySelector(".plan")!.textContent).not.toContain("Reference");
+  button(root.querySelector(".plan")!, "Generate all · about 70 credits")!.click();
+  await settle();
+  await settle();
+  expect(mocks.create).toHaveBeenCalledTimes(2);
+  expect(mocks.create.mock.calls[1]![0]).toEqual(expect.objectContaining({ model: "dawn", prompt: "Mira, four expressions", images: [] }));
 });
 
 it("explains a credit shortfall with a way to top up, and keeps the order key only for a dropped connection", async () => {

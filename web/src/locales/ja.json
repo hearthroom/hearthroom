@@ -4857,6 +4857,7 @@
   "studio.lead": "生成した画像はまずここに並び、保存もダウンロードもしなかったものは 7 日後に自動で削除されます。",
   "studio.prompt.label": "画像の説明",
   "studio.prompt.hint": "描きたい画面を説明してください。参考画像も追加でき、/ でスキルを使えます。",
+  "studio.prompt.hintTextOnly": "描きたい画面を説明してください。/ でスキルを使えます。",
   "studio.ref.add": "参考画像を追加",
   "studio.ref.library": "ライブラリから選ぶ",
   "studio.ref.upload": "この端末からアップロード",

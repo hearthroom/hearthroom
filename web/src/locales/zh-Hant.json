@@ -4857,6 +4857,7 @@
   "studio.lead": "生成的圖片先出現在這裡，挑滿意的存進資源庫或下載，沒處理的 7 天後自動刪除。",
   "studio.prompt.label": "描述畫面",
   "studio.prompt.hint": "描述想要的畫面，可以加參考圖；輸入 / 使用技能。",
+  "studio.prompt.hintTextOnly": "描述想要的畫面，輸入 / 使用技能。",
   "studio.ref.add": "新增參考圖",
   "studio.ref.library": "從資源庫選",
   "studio.ref.upload": "上傳本機圖片",

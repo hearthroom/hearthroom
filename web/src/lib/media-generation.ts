@@ -12,6 +12,9 @@ export class ImageCreditsError extends ApiError {
   }
 }
 
+/** 有沒有模型收參考圖。沒有時，各頁都不提供加參考圖的入口。 */
+export const takesReferences = (models: GenerationModel[]) => models.some((m) => m.maxReferences > 0);
+
 export interface GenerationModel {
   id: string;
   name: string;

@@ -4857,6 +4857,7 @@
   "studio.lead": "New images appear here first, and the ones you don’t save or download are deleted after 7 days.",
   "studio.prompt.label": "Describe the image",
   "studio.prompt.hint": "Describe the image you want and add a reference if you have one; type / for skills.",
+  "studio.prompt.hintTextOnly": "Describe the image you want; type / for skills.",
   "studio.ref.add": "Add a reference image",
   "studio.ref.library": "Choose from library",
   "studio.ref.upload": "Upload from this device",

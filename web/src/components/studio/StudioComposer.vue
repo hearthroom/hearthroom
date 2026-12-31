@@ -5,7 +5,7 @@
  */
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import { useI18n } from "vue-i18n";
-import type { GenerationModel, PlanEstimate } from "@/lib/media-generation";
+import { takesReferences, type GenerationModel, type PlanEstimate } from "@/lib/media-generation";
 import { SKILLS, fitSize, ratioBox, ratioLabel, splitCount, usesFor, type Recipe, type Skill } from "@/lib/studio";
 
 const props = defineProps<{
@@ -32,6 +32,8 @@ const mode = ref<"generate" | "agent">("generate");
 const text = ref("");
 const skill = ref<Skill | null>(null);
 const references = ref<string[]>([]);
+// 沒有模型收參考圖時，從哪裡帶進來的都不留：留著會讓可用的模型變成零個，送不出去。
+const canReference = computed(() => takesReferences(props.models));
 const usable = computed(() => (references.value.length ? props.models.filter((m) => m.maxReferences > 0) : props.models));
 const modelId = ref("");
 const model = computed(() => usable.value.find((m) => m.id === modelId.value) ?? usable.value[0]);
@@ -108,7 +110,7 @@ function useSkill(s: Skill) {
 }
 
 function addReference(url: string) {
-  if (!url || references.value.includes(url)) return;
+  if (!url || !canReference.value || references.value.includes(url)) return;
   const cap = Math.max(...props.models.map((m) => m.maxReferences), 0);
   if (references.value.length >= cap) references.value = references.value.slice(1);
   references.value = [...references.value, url];
@@ -152,7 +154,7 @@ function fill(recipe: Recipe, task: { model?: string; size?: string; n?: number 
   mode.value = "generate";
   text.value = recipe.prompt;
   skill.value = SKILLS.find((s) => s.id === recipe.skill) ?? null;
-  references.value = recipe.references ?? [];
+  references.value = canReference.value ? (recipe.references ?? []) : [];
   if (task.model && props.models.some((m) => m.id === task.model)) modelId.value = task.model;
   void nextTick(() => {
     if (task.size && model.value?.sizes.includes(task.size)) size.value = task.size;
@@ -170,7 +172,7 @@ defineExpose({ fill, addReference, clear, focus: () => field.value?.focus() });
 <template>
   <form ref="root" class="composer panel" @submit.prevent="submit">
     <div class="composer__top">
-      <div class="composer__refs">
+      <div v-if="canReference" class="composer__refs">
         <button type="button" class="composer__add" :aria-label="$t('studio.ref.add')" :aria-expanded="menu === 'add'" :disabled="uploading" @click="toggle('add')">
           <span v-if="uploading" class="spinner" aria-hidden="true" />
           <svg v-else viewBox="0 0 20 20" aria-hidden="true"><path d="M10 4v12M4 10h12" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" /></svg>
@@ -199,11 +201,11 @@ defineExpose({ fill, addReference, clear, focus: () => field.value?.focus() });
           rows="3"
           :maxlength="PROMPT_MAX"
           :aria-label="$t('studio.prompt.label')"
-          :placeholder="mode === 'agent' ? $t('studio.agent.hint') : skill ? $t(`studio.skill.${skill.id}.hint`) : $t('studio.prompt.hint')"
+          :placeholder="mode === 'agent' ? $t('studio.agent.hint') : skill ? $t(`studio.skill.${skill.id}.hint`) : $t(canReference ? 'studio.prompt.hint' : 'studio.prompt.hintTextOnly')"
           @keydown.enter="onEnter"
         />
         <p v-if="mode === 'agent'" class="composer__tip subtle">{{ $t("studio.agent.note", { ...agent }) }}</p>
-        <p v-else-if="skill?.wantsReference && !references.length" class="composer__tip subtle">{{ $t("studio.skill.wantsReference") }}</p>
+        <p v-else-if="canReference && skill?.wantsReference && !references.length" class="composer__tip subtle">{{ $t("studio.skill.wantsReference") }}</p>
       </div>
     </div>
 
@@ -281,8 +283,8 @@ defineExpose({ fill, addReference, clear, focus: () => field.value?.focus() });
 
 <style scoped>
 .composer { position: relative; display: grid; gap: var(--s-3); padding: var(--s-4); border-radius: var(--r-lg); }
-.composer__top { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--s-3); align-items: start; }
-.composer__refs { position: relative; display: flex; flex-direction: column; gap: var(--s-2); }
+.composer__top { display: flex; gap: var(--s-3); align-items: flex-start; }
+.composer__refs { flex: none; position: relative; display: flex; flex-direction: column; gap: var(--s-2); }
 .composer__add {
   display: grid; place-items: center; width: 64px; height: 64px; border-radius: var(--r-md);
   border: 1px dashed var(--line-strong); background: var(--surface-2); color: var(--text-2); cursor: pointer;
@@ -296,7 +298,7 @@ defineExpose({ fill, addReference, clear, focus: () => field.value?.focus() });
   position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: 0;
   background: var(--text); color: var(--surface); font-size: 14px; line-height: 22px; cursor: pointer;
 }
-.composer__text { display: grid; gap: var(--s-2); min-width: 0; }
+.composer__text { flex: 1; display: grid; gap: var(--s-2); min-width: 0; }
 .composer__skill {
   justify-self: start; display: inline-flex; align-items: center; gap: var(--s-1); padding: 2px 4px 2px 10px;
   border-radius: var(--r-pill); background: var(--accent-soft); color: var(--accent-text); font-size: 13px; font-weight: 600;

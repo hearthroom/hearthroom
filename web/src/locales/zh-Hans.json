@@ -4857,6 +4857,7 @@
   "studio.lead": "生成的图片先出现在这里，挑满意的存进资源库或下载，没处理的 7 天后自动删除。",
   "studio.prompt.label": "描述画面",
   "studio.prompt.hint": "描述想要的画面，可以加参考图；输入 / 使用技能。",
+  "studio.prompt.hintTextOnly": "描述想要的画面，输入 / 使用技能。",
   "studio.ref.add": "添加参考图",
   "studio.ref.library": "从资源库选",
   "studio.ref.upload": "上传本机图片",

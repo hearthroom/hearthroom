@@ -16,6 +16,8 @@ defineProps<{
   /** 這份計畫全部生成大約要多少點（照目前的模型）。 */
   estimate: number;
   hasReference: boolean;
+  /** 有沒有模型收參考圖；沒有就不出現參考方式。 */
+  canReference: boolean;
   state: "editing" | "running" | "done";
 }>();
 const emit = defineEmits<{ run: []; discard: []; remove: [index: number] }>();
@@ -52,7 +54,7 @@ const SHAPES = ["tall", "wide", "square"] as const;
               <option v-for="n in 4" :key="n" :value="n">{{ n }}</option>
             </select>
           </label>
-          <label>
+          <label v-if="canReference">
             <span>{{ $t("studio.agent.reference") }}</span>
             <select v-model="shot.reference" class="input" :disabled="state !== 'editing'">
               <option value="none">{{ $t("studio.agent.refs.none") }}</option>
@@ -91,14 +93,15 @@ const SHAPES = ["tall", "wide", "square"] as const;
 .shot-card--done .shot-card__status { color: var(--success); }
 .shot-card--failed .shot-card__status, .shot-card--skipped .shot-card__status { color: var(--danger); }
 .shot-card__prompt { width: 100%; resize: vertical; font-size: 14px; line-height: 1.6; }
-.shot-card__opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-2); }
+/* 沒有參考方式那一格時，剩下的兩格平分 */
+.shot-card__opts { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: var(--s-2); }
 .shot-card__opts label { display: grid; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--text-2); min-width: 0; }
 .shot-card__opts .input { font-weight: 400; color: var(--text); }
 .plan__done { margin: 0; }
 .plan__actions { display: flex; justify-content: flex-end; gap: var(--s-2); flex-wrap: wrap; }
 @media (max-width: 640px) {
-  .shot-card__opts { grid-template-columns: 1fr 1fr; }
-  .shot-card__opts label:last-child { grid-column: 1 / -1; }
+  .shot-card__opts { grid-auto-flow: row; grid-template-columns: 1fr 1fr; }
+  .shot-card__opts label:nth-child(3) { grid-column: 1 / -1; }
   .plan__actions .btn { flex: 1 1 auto; }
 }
 </style>

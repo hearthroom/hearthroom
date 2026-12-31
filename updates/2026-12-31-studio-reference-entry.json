@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "AI 生圖目前不支援參考圖，已先收起加圖的入口，不會再卡住無法生成。",
+    "zh-Hans": "AI 生图目前不支持参考图，已先收起加图入口，不会再卡住没法生成。",
+    "en": "Image creation doesn't support reference images right now, so the option is hidden and no longer blocks generating.",
+    "ja": "画像生成は今、参考画像に未対応のため追加ボタンを隠し、生成が止まらないようにしました。",
+    "ko": "지금은 이미지 생성에 참고 이미지를 쓸 수 없어, 생성이 막히지 않도록 추가 버튼을 숨겼어요."
+  }
+}

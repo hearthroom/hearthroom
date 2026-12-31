@@ -20,7 +20,7 @@ import { ApiError, fetchLibraryFolders, uploadImage, type LibraryFolder } from "
 import { whole } from "@/lib/format";
 import { confirmDialog } from "@/lib/confirm";
 import { connectAccount } from "@/lib/connections";
-import { ImageCreditsError, type GenerationModel, type GenerationTask, type PlanEstimate } from "@/lib/media-generation";
+import { ImageCreditsError, takesReferences, type GenerationModel, type GenerationTask, type PlanEstimate } from "@/lib/media-generation";
 import { useSession } from "@/lib/session";
 import { defaultName, extensionOf, fitSize, recipeOf, rememberRecipe, splitCount, type Recipe } from "@/lib/studio";
 import { track } from "@/lib/track";
@@ -251,6 +251,7 @@ const planEstimate = ref<PlanEstimate | null>(null);
 const planning = ref(false);
 const planError = ref("");
 const agent = ref<{ summary: string; credits: number; shots: AgentShot[]; references: string[]; model: string; state: "editing" | "running" | "done" } | null>(null);
+const canReference = computed(() => takesReferences(imageGen.value?.models ?? []));
 const modelOf = (id: string) => imageGen.value?.models.find((m) => m.id === id);
 /** 這一組用哪個模型：要參考圖時，目前的模型收不了就換最便宜、收得了的那個。 */
 function modelFor(shot: AgentShot, withReference: boolean): GenerationModel | undefined {
@@ -269,7 +270,7 @@ async function plan(input: { idea: string; references: string[]; model: string }
   planError.value = "";
   try {
     const p = await (await generator()).plan({ idea: input.idea, language: String(locale.value), hasReference: input.references.length > 0, maxImages: 4 });
-    agent.value = reactive({ ...p, shots: p.shots.map((s) => ({ ...s })), references: input.references, model: input.model, state: "editing" as const });
+    agent.value = reactive({ ...p, shots: p.shots.map((s) => ({ ...s, reference: canReference.value ? s.reference : ("none" as const) })), references: input.references, model: input.model, state: "editing" as const });
     composer.value?.clear();
     if (tab.value !== "unsaved") switchTab("unsaved");
     void scrollToBottom(true);
@@ -531,12 +532,12 @@ const nameFor = (entry: Entry, index: number) => defaultName(entry.recipe?.promp
                 <template v-if="tab === 'unsaved'">
                   <button type="button" class="btn btn--sm" @click="openSave(entry, s.index, s.url, 'library')">{{ $t("studio.image.toLibrary") }}</button>
                   <button type="button" class="btn btn--sm" @click="openSave(entry, s.index, s.url, 'local')">{{ $t("studio.image.download") }}</button>
-                  <button type="button" class="btn btn--sm btn--ghost" @click="useAsReference(s.url)">{{ $t("studio.image.reference") }}</button>
+                  <button v-if="canReference" type="button" class="btn btn--sm btn--ghost" @click="useAsReference(s.url)">{{ $t("studio.image.reference") }}</button>
                   <button type="button" class="btn btn--sm btn--ghost shot__delete" :aria-label="$t('studio.delete.oneLabel', { n: s.index + 1 })" @click="removeImages(entry, s.index)">{{ $t("studio.delete.one") }}</button>
                 </template>
                 <template v-else>
                   <button type="button" class="btn btn--sm" @click="openSave(entry, s.index, s.url, 'local')">{{ $t("studio.image.download") }}</button>
-                  <button type="button" class="btn btn--sm btn--ghost" @click="useAsReference(s.url)">{{ $t("studio.image.reference") }}</button>
+                  <button v-if="canReference" type="button" class="btn btn--sm btn--ghost" @click="useAsReference(s.url)">{{ $t("studio.image.reference") }}</button>
                 </template>
               </div>
             </li>
@@ -556,6 +557,7 @@ const nameFor = (entry: Entry, index: number) => defaultName(entry.recipe?.promp
           :shots="agent.shots"
           :estimate="estimate"
           :has-reference="agent.references.length > 0"
+          :can-reference="canReference"
           :state="agent.state"
           @remove="agent.shots.splice($event, 1)"
           @run="runPlan"
@@ -592,7 +594,7 @@ const nameFor = (entry: Entry, index: number) => defaultName(entry.recipe?.promp
         <div class="lightbox__bar">
           <button v-if="tab === 'unsaved'" type="button" class="btn btn--sm" @click="openSave(shown.entry, shown.index, shown.url, 'library')">{{ $t("studio.image.toLibrary") }}</button>
           <button type="button" class="btn btn--sm" @click="openSave(shown.entry, shown.index, shown.url, 'local')">{{ $t("studio.image.download") }}</button>
-          <button type="button" class="btn btn--sm" @click="useAsReference(shown.url)">{{ $t("studio.image.reference") }}</button>
+          <button v-if="canReference" type="button" class="btn btn--sm" @click="useAsReference(shown.url)">{{ $t("studio.image.reference") }}</button>
           <button v-if="tab === 'unsaved'" type="button" class="btn btn--sm" @click="removeImages(shown.entry, shown.index)">{{ $t("studio.delete.one") }}</button>
           <button type="button" class="btn btn--sm btn--ghost" @click="lightbox = null">{{ $t("dialog.close") }}</button>
         </div>

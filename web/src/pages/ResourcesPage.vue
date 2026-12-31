@@ -32,6 +32,7 @@ import { useLocalePath } from "@/lib/use-locale";
 import ResourcePreview from "@/components/ResourcePreview.vue";
 import ResourceSelect from "@/components/ResourceSelect.vue";
 import AccountIcon from "@/components/AccountIcon.vue";
+import { takesReferences } from "@/lib/media-generation";
 import { useImageGeneration } from "@/lib/use-image-generation";
 const { lp } = useLocalePath();
 const session = useSession(),
@@ -185,7 +186,7 @@ async function client(id = provider.value) {
   return resourceClient(c.id, c.token);
 }
 // 「以這張為參考」只在有模型收參考圖時出現。
-const canReference = computed(() => imageGen.value?.access === "ready" && imageGen.value.models.some((m) => m.maxReferences > 0));
+const canReference = computed(() => imageGen.value?.access === "ready" && takesReferences(imageGen.value.models));
 let generationProbed = "";
 function probeGeneration() {
   generationProbed = provider.value;
