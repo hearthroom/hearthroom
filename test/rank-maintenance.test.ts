@@ -9,6 +9,7 @@ import {RANK_RETRY_CRON} from '../src/rank-maintenance';
 import {cardRewardTransport} from '../src/card-reward-service';
 import {settleRankSnapshot} from '../src/rank-awards';
 import {workshopUpstream} from '../src/workshop-gateway';
+import {opsMetrics} from '../src/ops-metrics';
 let member:string;const at=Date.parse('2026-10-17T00:00:00+08:00'),real={...rankTransport},token=cardRewardTransport.token,statsRead=badgeStatsTransport.read;
 beforeEach(async()=>{await resetDb();member=await makeMember(11);cardRewardTransport.token=async()=> 'service-only';});
 afterEach(()=>{vi.restoreAllMocks();Object.assign(rankTransport,real);cardRewardTransport.token=token;badgeStatsTransport.read=statsRead;restoreUpstream()});
@@ -324,4 +325,98 @@ it('asks for heat v2 per cohort and never settles a v2 window on an answer witho
  rankTransport.heats=async(_env,windows)=>windows.map(w=>({...w,heat:100,complete:true}));
  await rankMaintenance(env,dayDone+60000);
  expect(await env.DB.prepare("SELECT COUNT(*) n FROM rank_settlements WHERE window='day'").first('n')).toBe(2);
+});
+
+/** Months of 30-day windows are what a slow Provider times out on; `slow` cards time out in any request that carries them. */
+async function cohortOfCards(count:number,published=Date.parse('2026-11-05T12:00:00+08:00')){
+ await env.DB.prepare("INSERT INTO cards(id,source_role_id,author_num_id,names,summaries,registered_at,last_synced_at,status,provider,rating) SELECT 100001+value,'c-'||(100001+value),11,'{}','{}',?+value,1,'approved','arkolink','G' FROM json_each(?)").bind(published,JSON.stringify(Array.from({length:count},(_,i)=>i))).run();
+ await env.DB.prepare('INSERT INTO rank_publications SELECT id,registered_at,registered_at FROM cards').run();
+ // The day and week boards of these cards are settled already; only the month is due.
+ await env.DB.prepare("INSERT INTO rank_settlements(zone,window,period,settled_at,receipt,snapshot) SELECT z.value,json_extract(w.value,'$[0]'),json_extract(w.value,'$[1]'),1,z.value||w.key,'{}' FROM json_each('[\"clean\",\"all\"]') z,json_each(?) w").bind(JSON.stringify([['day','2026-11-05'],['week','2026-11-02']])).run();
+}
+const monthDue=Date.parse('2027-01-01T00:00:00+08:00'),tick=180_000;
+const isMonth=(w:{from:string;to:string})=>Date.parse(w.to)-Date.parse(w.from)>=30*86_400_000;
+const settledMonths=async()=>(await env.DB.prepare("SELECT zone,period FROM rank_settlements WHERE window='month' ORDER BY zone").all()).results;
+const monthAwards=async()=>(await env.DB.prepare("SELECT card_id,zone,rank FROM rank_awards WHERE window='month' ORDER BY zone,rank").all<{card_id:number;zone:string;rank:number}>()).results;
+const heatOf=(roleId:string)=>1000-(Number(roleId.slice(2))-100000);
+
+it('settles a month whose requests time out at the size the board used to ask for',async()=>{
+ await cohortOfCards(230);
+ const sizes:number[]=[];
+ rankTransport.heats=async(_env,windows)=>{sizes.push(windows.length);if(windows.length>10)throw new Error('timeout');return windows.map(w=>({...w,heat:heatOf(w.roleId),complete:true}));};
+ let runs=0;for(;runs<40&&!(await settledMonths()).length;runs++)await rankMaintenance(env,monthDue+runs*tick);
+ expect(await settledMonths()).toEqual([{zone:'all',period:'2026-11-01'},{zone:'clean',period:'2026-11-01'}]);
+ expect((await monthAwards()).filter(a=>a.zone==='all').map(a=>a.card_id)).toEqual(Array.from({length:10},(_,i)=>100001+i));
+ // One failure at most per run, and the working size is remembered instead of failing again from the top.
+ expect(sizes.filter(size=>size>10).length).toBeLessThanOrEqual(runs/2+1);
+ const calls=sizes.length;await rankMaintenance(env,monthDue+runs*tick);
+ expect(sizes.length).toBe(calls);expect(await monthAwards()).toHaveLength(20);
+ expect(await env.DB.prepare("SELECT COUNT(*) n FROM community_settings WHERE key LIKE 'rank_fetch:%'").first('n')).toBe(0);
+});
+
+it('keeps scoring the other cards while one card times out, holds the board without it and settles once when it answers',async()=>{
+ await cohortOfCards(60);
+ let slow=true,failures=0;
+ // The slow card is the hottest one: dropping it or scoring it 0 would hand its prize to someone else.
+ rankTransport.heats=async(_env,windows)=>{if(slow&&windows.some(w=>w.roleId==='c-100001')){failures++;throw new Error('timeout');}return windows.map(w=>({...w,heat:heatOf(w.roleId),complete:true}));};
+ for(let run=0;run<14;run++){const before=failures;await rankMaintenance(env,monthDue+run*tick);expect(failures-before).toBeLessThanOrEqual(1);}
+ expect(await env.DB.prepare("SELECT COUNT(*) n FROM rank_window_scores WHERE window='month'").first('n')).toBe(59);
+ expect(await settledMonths()).toEqual([]);expect(await monthAwards()).toEqual([]);
+ slow=false;await rankMaintenance(env,monthDue+14*tick);await rankMaintenance(env,monthDue+15*tick);
+ expect(await settledMonths()).toHaveLength(2);
+ const awards=await monthAwards();expect(awards).toHaveLength(20);
+ expect(awards.filter(a=>a.rank===1).map(a=>a.card_id)).toEqual([100001,100001]);
+ const pay=vi.fn<typeof rankTransport.pay>(async(_env,_token,input)=>input);rankTransport.pay=pay;
+ for(let run=0;run<6;run++)await rankPaymentMaintenance(env,monthDue+(16+run)*tick);
+ expect(pay).toHaveBeenCalledTimes(20);expect(new Set(pay.mock.calls.map(([,,input])=>input.key)).size).toBe(20);
+});
+
+it('stores the finished scores of a request in which one card is incomplete',async()=>{
+ await cohortOfCards(20);let complete=false;
+ rankTransport.heats=async(_env,windows)=>windows.map(w=>({...w,heat:heatOf(w.roleId),complete:complete||w.roleId!=='c-100003'}));
+ await rankMaintenance(env,monthDue);
+ expect(await env.DB.prepare("SELECT COUNT(*) n FROM rank_window_scores WHERE window='month'").first('n')).toBe(19);
+ expect(await settledMonths()).toEqual([]);
+ complete=true;await rankMaintenance(env,monthDue+tick);
+ expect(await settledMonths()).toHaveLength(2);expect(await monthAwards()).toHaveLength(20);
+});
+
+it('excludes nobody and recovers by itself after the Provider was down for hours',async()=>{
+ await cohortOfCards(60);let down=true,calls=0;
+ rankTransport.heats=async(_env,windows)=>{calls++;if(down)throw new Error('down');return windows.map(w=>({...w,heat:heatOf(w.roleId),complete:true}));};
+ for(let run=0;run<40;run++)await rankMaintenance(env,monthDue+run*tick);
+ expect(calls).toBe(40);
+ expect(await env.DB.prepare('SELECT COUNT(*) n FROM rank_window_scores').first('n')).toBe(0);
+ down=false;let runs=40;for(;runs<60&&!(await settledMonths()).length;runs++)await rankMaintenance(env,monthDue+runs*tick);
+ expect(await settledMonths()).toHaveLength(2);
+ expect(JSON.parse((await env.DB.prepare("SELECT snapshot FROM rank_settlements WHERE window='month' LIMIT 1").first<string>('snapshot'))!).excludedCardIds).toEqual([]);
+});
+
+it('settles the day and week boards while the month cannot get an answer',async()=>{
+ await cohortOfCards(60);
+ await env.DB.prepare("DELETE FROM rank_settlements").run();
+ rankTransport.heats=async(_env,windows)=>{if(windows.some(isMonth))throw new Error('timeout');return windows.map(w=>({...w,heat:heatOf(w.roleId),complete:true}));};
+ for(let run=0;run<4;run++)await rankMaintenance(env,monthDue+run*tick);
+ expect((await env.DB.prepare("SELECT DISTINCT window FROM rank_settlements ORDER BY window").all()).results).toEqual([{window:'day'},{window:'week'}]);
+});
+
+it('reports which board is more than six hours past due, and only then',async()=>{
+ await cohortOfCards(3);
+ rankTransport.heats=async()=>{throw new Error('timeout');};
+ // The last card of the cohort came out on 11-05, so its 30 days and the month are over at the start of 12-06.
+ const due=Date.parse('2026-12-06T00:00:00+08:00'),overdue=(board:string)=>`hearthroom_rank_settlements_total{operation="${board}",outcome="overdue"}`;
+ await rankMaintenance(env,due+5*3600_000);
+ const early=await opsMetrics(env.DB);
+ expect(early).toContain('hearthroom_rank_settlements_total{operation="month",outcome="pending"} 1');expect(early).not.toContain(overdue('month'));
+ await rankMaintenance(env,due+7*3600_000);
+ const late=await opsMetrics(env.DB);
+ expect(late).toContain(`${overdue('month')} 1`);expect(late).not.toContain(overdue('day'));expect(late).not.toContain(overdue('week'));
+});
+
+it('stops asking for heat after half a minute and carries on in the next run',async()=>{
+ await cohortOfCards(100);let clock=Date.now(),calls=0;
+ vi.spyOn(Date,'now').mockImplementation(()=>clock);
+ rankTransport.heats=async(_env,windows)=>{calls++;clock+=9_000;return windows.map(w=>({...w,heat:heatOf(w.roleId),complete:true}));};
+ await rankMaintenance(env,monthDue);expect(calls).toBe(4);expect(await settledMonths()).toEqual([]);
+ await rankMaintenance(env,monthDue+tick);expect(calls).toBe(5);expect(await settledMonths()).toHaveLength(2);
 });
