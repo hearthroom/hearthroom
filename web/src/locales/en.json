@@ -5951,6 +5951,7 @@
   "workshop.window.empty.title": "No extensions in this chat yet",
   "workshop.window.empty.body": "Add Author DLC or player extensions from Workshop, or write your own entries below.",
   "workshop.window.error.toggleFailed": "Couldn’t update this switch. The setting wasn’t changed.",
+  "workshop.window.error.toggleRefused": "“{name}” can’t be switched right now. The setting wasn’t changed.",
   "workshop.window.error.sortFailed": "Couldn’t save the new order. Moved back to its previous spot.",
   "workshop.window.error.actionFailed": "Couldn’t complete that. Please try again.",
   "workshop.mineEntries.title": "My entries",

@@ -7,7 +7,7 @@ import { createMemoryHistory, createRouter } from "vue-router";
 import { i18n } from "../src/lib/i18n";
 import { ApiError } from "../src/lib/api";
 import type { CardWorkshopPage, ExtensionSummary } from "../src/lib/workshop";
-import type { ConversationMods } from "../src/lib/workshop-mods";
+import type { ConversationMod, ConversationMods } from "../src/lib/workshop-mods";
 import { openPlayModDefaultNotice, recordPlayModDefaultNotice, setPlayModScope } from "../src/lib/play-mod-window";
 
 const ws = vi.hoisted(() => ({ listUniversalMods: vi.fn(), fetchPlayerShares: vi.fn(), fetchCardWorkshop: vi.fn(), fetchWorkshopsByIds: vi.fn(), fetchConversationMods: vi.fn(), applyConversationMod: vi.fn() }));
@@ -269,4 +269,62 @@ it("keeps the reopened save's latest notice when a stale acknowledgement fetch r
   await settle();
   expect(document.querySelector("[data-mod-auto-attached]")?.textContent ?? "").toContain("新批次 DLC");
   expect(ws.applyConversationMod).toHaveBeenCalledTimes(1);
+});
+
+const trialRows = (): ConversationMod[] => [
+  { workshopId: "d", name: "雨夜篇", kind: "dlc", residentChars: 0, status: "resident", enabled: true, defaultAttached: true,
+    packs: [{ id: "p", name: "港口", residentChars: 0, defaultEnabled: true, enabled: true }] },
+  { workshopId: "mine", name: "我的書房", kind: "own", residentChars: 12, status: "resident", enabled: true },
+  // A trial cannot confirm this one, so it must not ask.
+  { workshopId: "adult", name: "", kind: "dlc", residentChars: 0, status: "unavailable", enabled: true, requiresAdultConfirmation: true },
+];
+// The ordinary play page opens a trial save without knowing it is one.
+it.each([
+  ["ordinary", undefined], ["trial", "mine"],
+] as const)("a player's trial save opened from the %s page offers no switch that cannot work", async (_entry, trialWorkshopId) => {
+  ws.fetchConversationMods.mockResolvedValue(view({ items: trialRows(), trialWorkshopId: "mine", availableCount: 2 }));
+  await mount(PlayModWindow, {
+    open: true, conversationId: "trial-save", trialWorkshopId, token: async () => "tok",
+    acceptedTurn: 0, settingsChanged: 0, browseHref: "/cards/100001?tab=workshop",
+  });
+  const dialog = document.querySelector("dialog")!;
+  expect(dialog.textContent).toContain("我的書房");
+  dialog.querySelector<HTMLButtonElement>("[aria-expanded=false]")!.click();
+  await settle();
+  expect(dialog.textContent).toContain("港口");
+  expect(dialog.querySelectorAll("[role=switch]")).toHaveLength(0);
+  // Close and the pack list's own arrow; nothing else here can be changed in a trial.
+  expect(dialog.querySelectorAll("button")).toHaveLength(2);
+  expect(dialog.querySelectorAll("a")).toHaveLength(0);
+  expect(ws.listUniversalMods).not.toHaveBeenCalled();
+});
+
+it.each([undefined, "mine"])("the card author switches a trial save from either page (%s)", async (trialWorkshopId) => {
+  const advertised = view({ items: trialRows(), trialWorkshopId: "mine", canToggleTrialDlc: true });
+  ws.fetchConversationMods.mockResolvedValue(advertised);
+  await mount(PlayModWindow, {
+    open: true, conversationId: "trial-save", trialWorkshopId, token: async () => "tok",
+    acceptedTurn: 0, settingsChanged: 0, browseHref: "/cards/100001?tab=workshop",
+  });
+  const dialog = document.querySelector("dialog")!;
+  dialog.querySelector<HTMLButtonElement>("[aria-expanded=false]")!.click();
+  await settle();
+  expect(dialog.querySelectorAll("[role=switch]")).toHaveLength(3);
+  expect(dialog.querySelector("[data-mod-private]")).toBeNull();
+  ws.applyConversationMod.mockResolvedValueOnce(view({ ...advertised, version: "rev2" }));
+  dialog.querySelector<HTMLButtonElement>("[role=switch]")!.click();
+  await settle();
+  expect(ws.applyConversationMod).toHaveBeenCalledWith("trial-save", "rev1", { action: "toggle", workshopId: "d", enabled: false }, "tok", "mine");
+});
+
+it("says so when a switch is refused, and shows what is really on", async () => {
+  const dialog = await mountWindow(view());
+  ws.applyConversationMod.mockRejectedValueOnce(new ApiError(404, "not found", "not_found"));
+  ws.fetchConversationMods.mockResolvedValue(view({ version: "rev2", items: [{ ...view().items[0], status: "disabled", enabled: false }] }));
+  dialog.querySelectorAll<HTMLButtonElement>("[role=switch]")[1].click();
+  await settle();
+  const alert = dialog.querySelector("[role=alert]");
+  expect(alert?.textContent).toContain("「月下書房」現在不能切換，設定維持原樣。");
+  expect(alert?.querySelector("button")).toBeNull();
+  expect([...dialog.querySelectorAll("[role=switch]")].map(el => el.getAttribute("aria-checked"))).toEqual(["false"]);
 });

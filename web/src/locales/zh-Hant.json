@@ -5951,6 +5951,7 @@
   "workshop.window.empty.title": "這場對話還沒有加入擴充",
   "workshop.window.empty.body": "到工坊挑選作者 DLC 或玩家擴充，也能在下方寫自己的條目。",
   "workshop.window.error.toggleFailed": "這次沒有切換成功，設定維持原樣。",
+  "workshop.window.error.toggleRefused": "「{name}」現在不能切換，設定維持原樣。",
   "workshop.window.error.sortFailed": "順序沒有存起來，已退回原本的位置。",
   "workshop.window.error.actionFailed": "這次沒有完成，請再試一次。",
   "workshop.mineEntries.title": "我的條目",

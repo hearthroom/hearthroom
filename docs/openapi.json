@@ -23663,7 +23663,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Current settings for the owned conversation. The player’s own unshared extensions for this card are listed with kind own, off until switched on, and only to that player. onlyMe marks one that no other account can read. An author’s matching trial response includes canToggleTrialDlc when whole-DLC switching is available."
+            "description": "Current settings for the owned conversation. The player’s own unshared extensions for this card are listed with kind own, off until switched on, and only to that player. onlyMe marks one that no other account can read. A trial save includes trialWorkshopId whether or not the request names the trial. It also includes canToggleTrialDlc when this account can switch extensions and packs in it; without it the trial’s settings are read-only."
           },
           "404": {
             "description": "Conversation unavailable."
@@ -23790,7 +23790,7 @@
         },
         "responses": {
           "200": {
-            "description": "Settings after the write. An author’s matching trial response includes canToggleTrialDlc when whole-DLC switching is available."
+            "description": "Settings after the write. A trial save includes trialWorkshopId whether or not the request names the trial. It also includes canToggleTrialDlc when this account can switch extensions and packs in it; without it the trial’s settings are read-only."
           },
           "404": {
             "description": "Conversation unavailable."

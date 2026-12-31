@@ -4,7 +4,7 @@ import { useI18n } from "vue-i18n";
 import WorkshopPackList from "./WorkshopPackList.vue";
 import { filterWorkshopPacks, type ModPack } from "@/lib/workshop-mods";
 
-const props = defineProps<{ packs: ModPack[]; busy: boolean; scriptManaged?: boolean }>();
+const props = defineProps<{ packs: ModPack[]; busy: boolean; scriptManaged?: boolean; readOnly?: boolean }>();
 const emit = defineEmits<{ toggle: [pack: ModPack] }>();
 const { t, n } = useI18n();
 const search = ref("");
@@ -28,7 +28,7 @@ const results = computed(() => filterWorkshopPacks(props.packs, search.value));
               <span v-if="item.residentChars">{{ t("workshop.window.row.resident", { chars: n(item.residentChars) }) }}</span>
             </div>
           </div>
-          <button class="mod-window__switch mod-window__switch--pack" role="switch" type="button" :aria-checked="item.enabled"
+          <button v-if="!readOnly" class="mod-window__switch mod-window__switch--pack" role="switch" type="button" :aria-checked="item.enabled"
                   :aria-label="t('workshop.window.pack.a11yToggle', { name: item.name })" :disabled="busy"
                   @click="emit('toggle', item)"><span /></button>
         </div>

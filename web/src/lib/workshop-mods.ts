@@ -33,6 +33,8 @@ export interface ConversationMods {
   availableCount: number;
   triggeredCount: number;
   workshopClosed: boolean;
+  /** 這場對話是試玩時才有：試玩的是哪一份擴充。從一般入口打開同一份存檔也會帶。 */
+  trialWorkshopId?: string;
   canToggleTrialDlc?: boolean;
   openingName?: string;
   privateEntryCount: number;

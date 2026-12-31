@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "從一般入口回到試玩擴充的對話，不會再出現按了沒有作用的開關。",
+    "zh-Hans": "从一般入口回到试玩扩展包的对话，不会再出现点了没有作用的开关。",
+    "en": "Reopening an extension trial from the regular chat page no longer shows switches that don’t work.",
+    "ja": "拡張のお試しプレイを通常の画面から開き直したとき、押しても反応しないスイッチが出なくなりました。",
+    "ko": "확장팩 체험 대화를 일반 화면에서 다시 열어도 눌러도 반응 없는 스위치가 나오지 않아요."
+  }
+}

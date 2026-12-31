@@ -5951,6 +5951,7 @@
   "workshop.window.empty.title": "这场对话还没有添加扩展包",
   "workshop.window.empty.body": "到工坊挑选作者 DLC 或玩家扩展包，也能在下方写自己的条目。",
   "workshop.window.error.toggleFailed": "这次没有切换成功，设置保持原样。",
+  "workshop.window.error.toggleRefused": "“{name}”现在不能切换，设置保持原样。",
   "workshop.window.error.sortFailed": "顺序没有存起来，已退回原本的位置。",
   "workshop.window.error.actionFailed": "这次没有完成，请再试一次。",
   "workshop.mineEntries.title": "我的条目",

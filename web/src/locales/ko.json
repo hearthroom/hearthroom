@@ -5951,6 +5951,7 @@
   "workshop.window.empty.title": "이 대화에 추가한 확장팩이 아직 없어요",
   "workshop.window.empty.body": "창작마당에서 작가 DLC나 플레이어 확장팩을 추가하거나, 아래에서 내 항목을 직접 적어 보세요.",
   "workshop.window.error.toggleFailed": "전환하지 못했어요. 이전 설정이 유지돼요.",
+  "workshop.window.error.toggleRefused": "지금은 ‘{name}’ 확장팩을 전환할 수 없어요. 이전 설정이 유지돼요.",
   "workshop.window.error.sortFailed": "순서를 저장하지 못해 원래 위치로 되돌렸어요.",
   "workshop.window.error.actionFailed": "완료하지 못했어요. 다시 시도해 주세요.",
   "workshop.mineEntries.title": "내 항목",

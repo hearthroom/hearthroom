@@ -5951,6 +5951,7 @@
   "workshop.window.empty.title": "この会話にはまだ拡張パックがありません",
   "workshop.window.empty.body": "ワークショップから作者DLCやプレイヤー拡張を追加するか、下の「マイ項目」で自分の設定を書けます。",
   "workshop.window.error.toggleFailed": "切り替えできませんでした。設定は元のままです。",
+  "workshop.window.error.toggleRefused": "「{name}」は今は切り替えできません。設定は元のままです。",
   "workshop.window.error.sortFailed": "順番を保存できなかったため、元の位置に戻しました。",
   "workshop.window.error.actionFailed": "完了できませんでした。もう一度お試しください。",
   "workshop.mineEntries.title": "マイ項目",
