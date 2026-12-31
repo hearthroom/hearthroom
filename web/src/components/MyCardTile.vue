@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import CoverSensitiveBadge from "./CoverSensitiveBadge.vue";
 import { stageAvailable } from "@stage-site";
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { RouterLink } from "vue-router";
 import { platformPath } from "@/lib/distribution";
 import { compact } from "@/lib/format";
@@ -11,14 +11,15 @@ import { can, currentProvider } from "@/lib/provider";
 import { cardStill, cardThumb } from "@/lib/card-thumb";
 import type { MyCard } from "@/lib/api";
 import RatingMark from "./RatingMark.vue";
+import { navigateMenu } from "@/lib/menu-navigation";
 import { visibilityStateKey } from "@/lib/visibility-presentation";
 import { ratingName } from "@/lib/rating";
 import { useI18n } from "vue-i18n";
 import { isDeclineReason, reasonSummary } from "@/lib/review-reasons";
 
 /** eager：首屏那幾張，封面不等捲到才載（最大內容繪製就是它們）。held：參賽卡已通過、等著公開時的文案鍵 */
-const props = defineProps<{ card: MyCard & {sourceAvailable?:boolean}; busy: boolean; eager?: boolean; visibilityEnabled?:boolean; held?: string }>();
-const emit = defineEmits<{ toggle: [] }>();
+const props = defineProps<{ card: MyCard & {sourceAvailable?:boolean}; busy: boolean; eager?: boolean; visibilityEnabled?:boolean; held?: string; pin?: "pin" | "unpin"; pinBusy?: boolean }>();
+const emit = defineEmits<{ toggle: []; pin: ["pin" | "unpin"] }>();
 
 const { lp } = useLocalePath();
 const { t, locale } = useI18n();
@@ -135,15 +136,28 @@ function onArtError() {
 const menuOpen = ref(false);
 const more = ref<HTMLElement | null>(null);
 function onDown(e: PointerEvent) { if (!more.value?.contains(e.target as Node)) closeMenu(); }
-function onKey(e: KeyboardEvent) { if (e.key === "Escape") closeMenu(); }
+const panel = ref<HTMLElement | null>(null);
+function onKey(e: KeyboardEvent) {
+  if (e.key === "Escape") return pick();
+  if (e.key === "Tab") return closeMenu();
+  if (panel.value?.contains(e.target as Node)) navigateMenu(e, panel.value);
+}
 function listen(on: boolean) {
   const method = on ? "addEventListener" : "removeEventListener";
   document[method]("pointerdown", onDown as EventListener);
   document[method]("keydown", onKey as EventListener);
 }
-function toggleMenu() { menuOpen.value = !menuOpen.value; listen(menuOpen.value); }
+async function toggleMenu() {
+  if (menuOpen.value) return closeMenu();
+  menuOpen.value = true; listen(true);
+  await nextTick();
+  panel.value?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true });
+}
 function closeMenu() { if (!menuOpen.value) return; menuOpen.value = false; listen(false); }
-function withdraw() { const trigger=more.value?.querySelector<HTMLButtonElement>('.card__more-btn');closeMenu();trigger?.focus();emit("toggle"); }
+/** 選完收選單，焦點回到「⋯」 */
+function pick() { const trigger=more.value?.querySelector<HTMLButtonElement>('.card__more-btn');closeMenu();trigger?.focus({ preventScroll: true }); }
+function withdraw() { pick(); emit("toggle"); }
+function pinPick() { if (!props.pin) return; const action = props.pin; pick(); emit("pin", action); }
 onBeforeUnmount(() => listen(false));
 </script>
 
@@ -176,15 +190,16 @@ onBeforeUnmount(() => listen(false));
         <span class="sr-only">{{ $t(status.descriptionKey ?? status.key) }}<template v-if="heldKey"> · {{ $t(heldKey) }}</template><template v-if="card.workVisibility ? card.workVisibility.access==='public'&&card.workVisibility.draftChanged&&card.workVisibility.update==='none' : card.draftChanged"> · {{ $t("mine.badge.draftChanged") }}</template><template v-if="card.registered && card.rating === 'R'"> · {{ ratingName("R", String($i18n.locale)) }}</template></span>
         <!-- 送審、重新送審都在編輯頁；這裡只留已登記卡的「撤回」（別處沒有這個入口）。
              放在名字旁邊而不是操作列：每張卡的操作列都是同樣兩顆鍵，排起來才整齊 -->
-        <div v-if="visibilityEnabled" ref="more" class="card__more">
+        <div v-if="visibilityEnabled || pin" ref="more" class="card__more" :data-pin-menu="card.num">
           <button
             type="button" class="btn btn--ghost btn--icon btn--sm card__more-btn" :aria-label="$t('mine.action.more')"
             aria-haspopup="menu" :aria-expanded="menuOpen" :disabled="busy || card.sourceAvailable===false" @click="toggleMenu"
           >
             <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="4.5" cy="10" r="1.5" /><circle cx="10" cy="10" r="1.5" /><circle cx="15.5" cy="10" r="1.5" /></svg>
           </button>
-          <div v-if="menuOpen" class="card__menu" role="menu">
-            <button type="button" role="menuitem" class="card__menu-item" @click="withdraw">{{ $t("visibility.menu") }}</button>
+          <div v-if="menuOpen" ref="panel" class="card__menu" role="menu">
+            <button v-if="pin" type="button" role="menuitem" class="card__menu-item card__menu-item--plain" :disabled="pinBusy" @click="pinPick">{{ $t(`pins.${pin}`) }}</button>
+            <button v-if="visibilityEnabled" type="button" role="menuitem" class="card__menu-item" @click="withdraw">{{ $t("visibility.menu") }}</button>
           </div>
         </div>
       </div>
@@ -331,7 +346,8 @@ onBeforeUnmount(() => listen(false));
 /* 「⋯」疊在整張卡的連結上面（z-index），右緣往外推一點，視覺上跟卡片內距對齊 */
 .card__title { display: flex; align-items: flex-start; gap: 2px; min-width: 0; }
 .card__title .card__name { flex: 1; min-width: 0; }
-.card__more { position: relative; z-index: 1; flex: none; margin: -5px -6px 0 0; }
+/* 展開的選單會落在操作列上；同層的話後面的操作列會蓋住它 */
+.card__more { position: relative; z-index: 2; flex: none; margin: -5px -6px 0 0; }
 .card__more-btn { color: var(--text-3); }
 .card__more-btn svg { width: 16px; height: 16px; fill: currentColor; }
 .card__menu {
@@ -345,6 +361,9 @@ onBeforeUnmount(() => listen(false));
   text-align: left; font: inherit; font-size: 13px; font-weight: 500; color: var(--danger); cursor: pointer; white-space: nowrap;
 }
 .card__menu-item:hover, .card__menu-item:focus-visible { background: color-mix(in srgb, var(--danger) 10%, var(--surface)); }
+.card__menu-item--plain { color: var(--text); }
+.card__menu-item--plain:hover, .card__menu-item--plain:focus-visible { background: var(--surface-2); }
+.card__menu-item:disabled { opacity: .45; cursor: not-allowed; }
 /* 手指點的裝置：按鈕撐到 44px */
 @media (pointer: coarse) {
   .card__act { height: var(--h-lg); }
