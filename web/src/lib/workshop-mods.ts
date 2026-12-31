@@ -10,6 +10,8 @@ export interface ModPack {
 export interface ConversationMod {
   workshopId: string;
   kind: "dlc" | "lorebook" | "universal" | "own";
+  /** 玩家自己做的、沒有給作者看過也沒公開過。 */
+  onlyMe?: boolean;
   name: string;
   coverUrl?: string;
   defaultAttached?: boolean;

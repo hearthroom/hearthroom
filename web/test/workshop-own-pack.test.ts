@@ -1,5 +1,5 @@
 /**
- * 玩家替別人的卡做的擴充：沒有公開也列在自己的對話裡，標明只有自己看得到。
+ * 玩家替別人的卡做的擴充：沒有公開也列在自己的對話裡；真的沒有別人看得到時才標「只有你看得到」。
  */
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { createApp, h, nextTick, type App } from "vue";
@@ -18,7 +18,7 @@ beforeEach(() => { i18n.global.locale.value = "zh-Hant"; ws.listUniversalMods.mo
 afterEach(() => { app?.unmount(); app = undefined; document.body.innerHTML = ""; vi.clearAllMocks(); });
 
 const own = (over: Partial<ConversationMod> = {}): ConversationMod => ({
-  workshopId: "mine", name: "雨夜的書店", kind: "own", residentChars: 320, status: "disabled", reason: "player_disabled", enabled: false, ...over,
+  workshopId: "mine", name: "雨夜的書店", kind: "own", onlyMe: true, residentChars: 320, status: "disabled", reason: "player_disabled", enabled: false, ...over,
 });
 const view = (item: ConversationMod): ConversationMods => ({
   version: "rev1", triggeredCount: 0, availableCount: 0, workshopClosed: false, privateEntryCount: 0, activePrivateEntryCount: 0,
@@ -51,6 +51,19 @@ it("lists the player's own extension as theirs alone and switches it on", async 
   expect(ws.applyConversationMod).toHaveBeenCalledWith("c1", "rev1", { action: "toggle", workshopId: "mine", enabled: true }, "tok", undefined);
   expect(toggle.getAttribute("aria-checked")).toBe("true");
   expect(row.textContent).toContain("320");
+});
+
+it("does not call it private once the card's author can read it", async () => {
+  const row = await open(own({ onlyMe: undefined }));
+  expect(row.querySelector(".chip")?.textContent).toBe("我的擴充");
+  expect(row.querySelector("[data-mod-own]")).toBeNull();
+});
+
+it("names a row that has no title", async () => {
+  await open(own({ name: "" }));
+  const row = [...document.querySelectorAll<HTMLElement>(".mod-window__list > li")].find(li => li.textContent?.includes("我的擴充"))!;
+  expect(row.querySelector("strong")?.textContent).toBe("未命名擴充");
+  expect(row.querySelector("[role=switch]")?.getAttribute("aria-label")).toContain("未命名擴充");
 });
 
 it("says why an oversized extension is not applied", async () => {
