@@ -1,0 +1,10 @@
+{
+  "tier": "fix",
+  "title": {
+    "zh-Hant": "卡片剛更新時，卡片頁的介紹不會再空白。",
+    "zh-Hans": "卡片刚更新时，卡片页的介绍不会再空白。",
+    "en": "Card pages no longer show a blank introduction right after a card is updated.",
+    "ja": "更新されたばかりのカードで、紹介文が空白になることがある問題を直しました。",
+    "ko": "방금 업데이트된 카드의 소개가 비어 보이던 문제를 고쳤어요."
+  }
+}
