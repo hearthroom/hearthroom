@@ -17,6 +17,8 @@ it('installs review HTTP/WS base and keeps review activity out of the normal lib
  const options=install.mock.calls[0]![1] as any;
  expect(new URL(options.api.base).pathname).toBe('/arkolink-api/reviews/11111111-1111-4111-8111-111111111111');
  await events.get('conversationActivity')?.({roleId:'pending-version',conversationId:'synthetic-conversation'});expect(record).not.toHaveBeenCalled();
+ const {reviewOmitted}=await import('../src/lib/review-omitted');
+ options.host.reviewOmittedDefaults('c1',[{workshopId:'w1',reason:'region'}]);expect(reviewOmitted.value?.conversationId).toBe('c1');
  const assign=vi.spyOn(window.location,'assign').mockImplementation(()=>{});
  await expect(ensureStage({app,router,session,provider:'arkolink',currentPath:()=>'/play/7',lp:p=>p})).rejects.toThrow('stage_context_reloading');
  expect(assign).toHaveBeenCalledWith('/play/7');expect(install).toHaveBeenCalledTimes(1);assign.mockRestore();

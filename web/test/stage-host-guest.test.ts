@@ -40,4 +40,6 @@ it("遊客：被拒的請求不換頁；送出要登入時叫宿主給的 onSign
   expect(onAiSignInRequired).toHaveBeenCalledTimes(1);
   expect(onSignInRequired).toHaveBeenCalledTimes(1);
   expect(options.auth.user).toBeUndefined();
+  // 沒帶上的預設擴充只在審核試玩說明，一般遊玩的舞台拿不到這個接口。
+  expect((options as unknown as { host: object }).host).not.toHaveProperty("reviewOmittedDefaults");
 });

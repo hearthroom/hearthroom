@@ -10,7 +10,7 @@
  * 才在原地彈登入框（GuestSignInSheet）。這時候他最想玩，登入（＝註冊）完回到同一頁，草稿還在。
  * 遊客只走公開的路：上架中的卡、本站這一家。續玩紀錄、審核、作者試玩、別家供應商照舊要先登入。
  */
-import { computed, getCurrentInstance, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component } from "vue";
+import { computed, defineAsyncComponent, getCurrentInstance, onBeforeUnmount, onMounted, ref, shallowRef, watch, type Component } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { useI18n } from "vue-i18n";
 import { playProvider } from '@/lib/play-context';
@@ -51,6 +51,7 @@ import PlayInfoPanel from "@/components/PlayInfoPanel.vue";
 import PlayModWindow from "@/components/workshop/PlayModWindow.vue";
 import AdultConsentDialog from "@/components/AdultConsentDialog.vue";
 import { adultAsk, settleAdultAsk } from "@/lib/adult-ask";
+import { reviewOmitted, setReviewOmitted } from "@/lib/review-omitted";
 import { dismissPlayModNotice, managePlayModNotice, playModNotice } from "@/lib/play-mod-notice";
 import { playModWindow, recordPlayModDefaultNotice, setPlayModScope } from "@/lib/play-mod-window";
 import { fetchCardWorkshop, fetchPolicy } from "@/lib/workshop";
@@ -154,6 +155,7 @@ const playModNoticeText = computed(() => {
   if (!notice) return "";
   return t(`workshop.window.notice.${notice.count === 1 ? "autoAttachedOne" : "autoAttachedMany"}`, { name: notice.name ?? "", n: n(notice.count) }, notice.count);
 });
+const ReviewOmittedNotice = defineAsyncComponent(() => import("@/components/ReviewOmittedNotice.vue"));
 const covering = computed(() => !error.value && !gated.value && !regionBlocked.value && !coverExpired.value && stageContentSeq.value <= readyBaseline.value);
 let coverTimer: ReturnType<typeof setTimeout> | undefined;
 function resetCover() {
@@ -348,7 +350,7 @@ async function replaceLinkedResume(conversationId: string, successorId: string |
   }
 }
 let playerProvider = "";
-onBeforeUnmount(() => { generation++; playReportEntry.value = null; registerPlayCard(null); setPlayShare(null); setPlayModScope(""); setSandboxCard(null); settleAdultAsk(false); playRoom.leavePage(); });
+onBeforeUnmount(() => { generation++; setReviewOmitted("", null); playReportEntry.value = null; registerPlayCard(null); setPlayShare(null); setPlayModScope(""); setSandboxCard(null); settleAdultAsk(false); playRoom.leavePage(); });
 onMounted(() => {
   const app = getCurrentInstance()?.appContext.app;
   if (!app) return;
@@ -374,6 +376,7 @@ onMounted(() => {
     backToReview.value = false;
     reportCard.value = null;
     registerPlayCard(null);
+    setReviewOmitted("", null);
     setPlayModScope("");
     setSandboxCard(null);
     workshopAllowed.value = false;
@@ -630,6 +633,7 @@ watch(locale, () => { void remergeStageMessages(); });
       </div>
       <ActionToast v-for="notice in stageNotices.list" :key="notice.id" class="play__toast play__toast--warning play__notice" data-stage-notice :message="notice.text" :action-label="notice.actionLabel" :busy="notice.busy" :close-label="t('dialog.close')" stay @action="notice.run()" @dismiss="dismissStageNotice(notice.id)" />
       <ActionToast v-if="playModNotice && !covering" :key="playModNotice.id" class="play__toast play__notice play__notice--info" data-stage-notice :message="playModNoticeText" :action-label="t('workshop.window.notice.manage')" :close-label="t('dialog.close')" @action="managePlayModNotice" @dismiss="dismissPlayModNotice" />
+      <ReviewOmittedNotice v-if="reviewOmitted && !covering" v-bind="reviewOmitted" :settings-href="siteUrl('/settings/content')" />
     </div>
   </div>
 </template>
@@ -660,7 +664,7 @@ watch(locale, () => { void remergeStageMessages(); });
 .play__notice--info.action-toast { border-left-color: var(--accent); }
 .play__notice:lang(ja) { word-break: auto-phrase; }
 /* 會停留的提示：手機讓開頂列的返回與選單鍵 */
-@media (max-width: 760px) { .play__toasts:has(.play__notice) { top: calc(56px + env(safe-area-inset-top, 0px)); } }
+@media (max-width: 760px) { .play__toasts:has(.play__notice, [data-review-omitted]) { top: calc(56px + env(safe-area-inset-top, 0px)); } }
 /* 全螢幕時錄音中的小標示在頂端正中央，提示往下讓 */
 .play:has(#lt-mic-live[data-full]:not([hidden])) .play__toasts { top: calc(56px + env(safe-area-inset-top, 0px)); }
 @media (max-width: 480px) {

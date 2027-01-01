@@ -26,6 +26,7 @@ import { UPSTREAM_API } from "@/lib/config";
 import { deleteCardSave, fetchCardSaves, registerPlayWindow, writeCardSave, fetchSandboxSources, putCardSave, replayCardSaves, writeCardSaveChecked } from "@/lib/api";
 import { createSaveReplay, type SaveReplay } from "@/lib/save-replay";
 import { confirmDialog } from "@/lib/confirm";
+import { setReviewOmitted } from "@/lib/review-omitted";
 import { askAdult } from "@/lib/adult-ask";
 import { useAppearance } from "@/lib/appearance";
 import { loginPath } from "@/lib/login-return";
@@ -470,6 +471,7 @@ export function ensureStage(page: StageDeps): Promise<Component> {
             return false;
           },
         } } : {}),
+      ...(deps.reviewId ? { reviewOmittedDefaults: setReviewOmitted } : {}),
       // 卡片要開分級較高的作者 DLC：由網站開聲明窗。沒登入不會走到這裡（舞台先擋）。
       confirmAdult: () => (deps.session.me ? askAdult() : Promise.resolve(false)),
       ui: {
