@@ -23,6 +23,7 @@ import {
 import type { WorkshopOutboxEvent } from "./workshop-gateway";
 import { getModerationWorkshopContent,revokeWorkshopByStaff } from "./workshop-staff";
 import { DEFAULT_PROVIDER } from './providers';
+import { claimedReview } from "./review-play-access";
 
 
 const pageOf = (raw: string | undefined) => Math.min(500, Math.max(1, Math.floor(Number(raw)) || 1));
@@ -65,6 +66,13 @@ workshopRoutes.get("/internal/cards/restricted", async (c) => {
   return c.json({ roleId, restricted: card.rating === "R" });
 });
 
+// The viewer's own confirmation and region, never implied by being allowed to review.
+async function defaultAttachAdultGate(db: D1Database, member: string | null) {
+  const access = member ? await memberNsfw(db, member) : null;
+  return !access || !access.countryRegion || access.countryRegion === "CN" ? "unavailable"
+    : libraryAllowsNsfw(access) ? "confirmed" : "confirmation_required";
+}
+
 workshopRoutes.get("/internal/workshop/default-attach-access", async (c) => {
   c.header("Cache-Control", "private, no-store");
   assertHostingServiceKey(c);
@@ -73,6 +81,14 @@ workshopRoutes.get("/internal/workshop/default-attach-access", async (c) => {
   const accountNumId = Number(rawAccount);
   if (!roleId || !/^[1-9]\d*$/.test(rawAccount) || !Number.isSafeInteger(accountNumId)) {
     throw new HttpError(404, "not_found");
+  }
+  // In a review trial roleId is the submitted version. It may not be listed, or may
+  // be an update rated differently from the listed one, so only the review answers.
+  const reviewId = c.req.query("reviewId");
+  if (reviewId !== undefined) {
+    const review = await claimedReview(c.env.DB, reviewId, rawAccount, roleId);
+    if (!review || !isRating(review.rating)) throw new HttpError(404, "not_found");
+    return c.json({ roleId, accountNumId, rating: review.rating, adultGate: await defaultAttachAdultGate(c.env.DB, review.member_id) });
   }
   const [cards, member] = await Promise.all([
     c.env.DB.prepare(DEFAULT_ATTACH_CARD_ACCESS).bind(roleId)
@@ -87,10 +103,7 @@ workshopRoutes.get("/internal/workshop/default-attach-access", async (c) => {
   if (cards.results.length > 1 || card?.public_blocked || (!listed && !ownerPreview)) {
     throw new HttpError(404, "not_found");
   }
-  const access = member ? await memberNsfw(c.env.DB, member) : null;
-  const adultGate = !access || !access.countryRegion || access.countryRegion === "CN" ? "unavailable"
-    : libraryAllowsNsfw(access) ? "confirmed" : "confirmation_required";
-  return c.json({ roleId, accountNumId, rating: card && isRating(card.rating) ? card.rating : "G", adultGate });
+  return c.json({ roleId, accountNumId, rating: card && isRating(card.rating) ? card.rating : "G", adultGate: await defaultAttachAdultGate(c.env.DB, member) });
 });
 
 workshopRoutes.post('/v1/workshops/:id/owner-action', async c => {
