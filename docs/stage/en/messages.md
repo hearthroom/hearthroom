@@ -120,6 +120,34 @@ The display rules of a long card can finish after `message:mount` and `message:d
 - An element that the card appended to `message-body` stays.
 - A change that the card made to an element drawn by a rule is lost, and so is a handler on it. The card must handle clicks on `document`, or watch `message-body` with a `MutationObserver` and make the change again.
 
+### Add the same part only once {#once}
+
+[A script that belongs to a message](scripts.md#message-scripts) is not guaranteed to run only once. The same script runs again when the player changes to another conversation or scrolls back to a message that was taken off the page. A mark on `window` that says it has already run may have been cleared, while a `MutationObserver` it created earlier still works.
+
+Before it adds a part, the script must therefore check whether the page already has it. A variable alone must not be used to remember this. This script adds one line to each `<div class="choices"></div>`, and there is still only one line when it runs again:
+
+```html
+<script>
+(() => {
+  const addHint = () => {
+    for (const box of document.querySelectorAll('.choices')) {
+      if (box.querySelector('.choices-hint')) continue
+      const hint = document.createElement('p')
+      hint.className = 'choices-hint'
+      hint.textContent = 'Choose one to begin'
+      box.append(hint)
+    }
+  }
+  addHint()
+  if (document.body.dataset.choicesWatched) return
+  document.body.dataset.choicesWatched = 'yes'
+  new MutationObserver(addHint).observe(document.body, { childList: true, subtree: true })
+})()
+</script>
+```
+
+Stopping the earlier `MutationObserver` first does not replace this check: on the classic page, it can add the part before the script runs again.
+
 ## Change the latest reply {#edit}
 
 ```js

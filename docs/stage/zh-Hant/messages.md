@@ -120,6 +120,34 @@ sdk.on('message:mount', ({ role }) => {
 - 卡片加在 `message-body` 最後的元素會保留。
 - 卡片對規則畫出的元素所做的修改會消失，加在上面的處理函式也是。點擊要在 `document` 上處理；其他修改要用 `MutationObserver` 監看 `message-body`，內容改變後再做一次。
 
+### 避免重複加上同一個內容 {#once}
+
+[屬於訊息的腳本](scripts.md#message-scripts)不保證只執行一次。玩家換到另一段對話，或捲動回到先前拿掉的訊息時，同一支腳本會再執行，`window` 上「已經執行過」的記號可能已被清除，先前建立的 `MutationObserver` 則仍在運作。
+
+所以加上內容之前，必須先看頁面上是不是已經有了，不得只用變數記住。以下腳本替每個 `<div class="choices"></div>` 加上一行說明，重複執行也只有一行：
+
+```html
+<script>
+(() => {
+  const addHint = () => {
+    for (const box of document.querySelectorAll('.choices')) {
+      if (box.querySelector('.choices-hint')) continue
+      const hint = document.createElement('p')
+      hint.className = 'choices-hint'
+      hint.textContent = '選一個開始'
+      box.append(hint)
+    }
+  }
+  addHint()
+  if (document.body.dataset.choicesWatched) return
+  document.body.dataset.choicesWatched = 'yes'
+  new MutationObserver(addHint).observe(document.body, { childList: true, subtree: true })
+})()
+</script>
+```
+
+先停掉上一個 `MutationObserver` 不能代替這項檢查：在傳統頁，它可能在腳本再次執行之前就已經加上一次。
+
 ## 改寫最新的回覆 {#edit}
 
 ```js
