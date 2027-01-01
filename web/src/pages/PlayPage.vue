@@ -624,7 +624,7 @@ watch(locale, () => { void remergeStageMessages(); });
       :settings-changed="playModWindow.settingsChanged" :capacity-pending="!!playModWindow.showCapacity"
       @close="playModWindow.open = false" @capacity="showWorkshopCapacity" @default-notice-shown="recordPlayModDefaultNotice"
     />
-    <AdultConsentDialog v-if="adultAsk.open" higher-rated-extension @close="settleAdultAsk(false)" @done="settleAdultAsk(true)" />
+    <AdultConsentDialog v-if="adultAsk.open" :higher-rated-extension="!reviewOmitted" @close="settleAdultAsk(false)" @done="settleAdultAsk(true)" />
     <GuestSignInSheet v-if="signInOpen" :return-to="route.fullPath" :variant="signInFor" @close="closeSignIn" />
     <div class="play__toasts" aria-live="polite">
       <div v-for="toast in stageToasts.list" :key="toast.id" class="play__toast" :class="`play__toast--${toast.kind}`" :role="toast.kind === 'error' ? 'alert' : 'status'" :aria-live="toast.kind === 'error' ? 'assertive' : 'polite'" aria-atomic="true">

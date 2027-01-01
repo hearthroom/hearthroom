@@ -60,6 +60,7 @@ it('turns the adult line into "added in a new conversation" once it is confirmed
   expect(adultAsk.open).toBe(true);
   await nextTick();
   expect(el.querySelector('.omitted')!.classList).toContain('omitted--behind');
+  expect([...el.querySelectorAll('button')].map((b) => b.tabIndex)).toEqual([-1, -1]);
   session.profile!.adultConsent = true;
   settleAdultAsk(true);
   await vi.waitFor(() => expect(document.activeElement).toBe(el.querySelector('.omitted__fold')));
@@ -88,6 +89,20 @@ it('opens settings in a new tab and rereads the account on the way back', async 
   document.dispatchEvent(new Event('visibilitychange'));
   await nextTick();
   expect(api.fetchSiteMe).toHaveBeenCalledTimes(1);
+});
+
+it('drops a slow account read when adult content was confirmed here meanwhile', async () => {
+  const { session } = await mount([item('adult_confirmation')], { ...OPEN, adultConsent: false });
+  vi.spyOn(useSession(), 'accessToken').mockResolvedValue('tok');
+  let answer!: (me: object) => void;
+  api.fetchSiteMe.mockReturnValue(new Promise((resolve) => { answer = resolve; }));
+  document.dispatchEvent(new Event('visibilitychange'));
+  await vi.waitFor(() => expect(api.fetchSiteMe).toHaveBeenCalled());
+  Object.assign(session.profile!, { adultConsent: true, showNsfw: true });
+  answer({ ...OPEN, adultConsent: false, showNsfw: false });
+  await new Promise((resolve) => setTimeout(resolve));
+  expect(session.profile).toMatchObject({ adultConsent: true, showNsfw: true });
+  expect(rowText()).toEqual(['1 個開新對話後會加入']);
 });
 
 it('folds to a chip that survives a reload, and opens again for the next conversation', async () => {

@@ -35,12 +35,14 @@ async function confirmAdult() {
 // 國家／地區與成人內容也可能在另一個分頁改：回到這一頁時重讀帳號，那幾行才會跟著變。
 async function refreshViewer() {
   if (document.hidden || rows.value.every(({ row }) => row === "ready" || row === "lookup")) return;
-  const member = session.me?.accountNumId;
+  // 讀取期間換了帳號、或同一頁剛完成確認，晚到的回應就不套用。
+  const now = () => [session.me?.accountNumId, session.profile?.countryRegion, session.profile?.ageVerified, session.profile?.adultConsent, session.profile?.showNsfw].join();
+  const before = now();
   try {
     const bearer = await session.accessToken();
     if (!bearer) return;
     const { countryRegion, ageVerified, adultConsent, showNsfw } = await fetchSiteMe(bearer);
-    if (session.profile && member !== undefined && session.me?.accountNumId === member) {
+    if (session.me && session.profile && now() === before) {
       Object.assign(session.profile, { countryRegion, ageVerified, adultConsent, showNsfw });
     }
   } catch { /* 讀不到就維持原樣，下次回來再讀 */ }
@@ -62,14 +64,14 @@ onBeforeUnmount(() => document.removeEventListener("visibilitychange", refreshVi
   <section v-else class="omitted" :class="{ 'omitted--behind': adultAsk.open }" role="status" data-review-omitted>
     <div class="omitted__head">
       <strong>{{ text("title", items.length) }}</strong>
-      <button ref="toggle" type="button" class="omitted__fold" aria-expanded="true" :aria-label="t('play.reviewOmitted.fold')" @click="fold(true)">
+      <button ref="toggle" type="button" class="omitted__fold" :tabindex="adultAsk.open ? -1 : undefined" aria-expanded="true" :aria-label="t('play.reviewOmitted.fold')" @click="fold(true)">
         <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>
       </button>
     </div>
     <ul class="omitted__rows">
       <li v-for="{ row, count } in rows" :key="row" :data-row="row">
         <span>{{ text(row, count) }}</span>
-        <button v-if="row === 'adult'" type="button" class="omitted__action" @click="confirmAdult">{{ t("play.reviewOmitted.adultAction") }}</button>
+        <button v-if="row === 'adult'" type="button" class="omitted__action" :tabindex="adultAsk.open ? -1 : undefined" @click="confirmAdult">{{ t("play.reviewOmitted.adultAction") }}</button>
         <a v-else-if="row === 'regionUnset'" class="omitted__action" :href="settingsHref" target="_blank" rel="noopener">{{ t("play.reviewOmitted.regionAction") }}</a>
       </li>
     </ul>
