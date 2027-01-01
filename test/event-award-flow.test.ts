@@ -105,6 +105,19 @@ const tick = async (times = 1, step = 3_600_000) => { for (let i = 0; i < times;
 const payouts = async (where = "1") => (await env.DB.prepare(`SELECT id,status,reason,amount FROM event_payouts WHERE ${where} ORDER BY id`).all<{ id: string; status: string; reason: string | null; amount: number }>()).results;
 
 describe("settlement", () => {
+  it("settles the pick over several runs when the heat request for all entries times out", async () => {
+    await cohort();
+    const all = rankTransport.heats;
+    rankTransport.heats = async (e, windows) => { if (windows.length > 5) throw new Error("timeout"); return all(e, windows); };
+    await settle();
+    expect(await count("event_award_lists")).toBe(0);
+    expect(await count("community_settings", "key LIKE 'rank_fetch:pick:%'")).toBe(1);
+    for (let i = 0; i < 6; i++) { at(now + 180_000); await settle(); }
+    expect(await count("event_award_lists")).toBe(1);
+    expect((await get()).cards[0]).toMatchObject({ cardId: 100001, rank: 1 });
+    expect(await count("community_settings", "key LIKE 'rank_fetch:pick:%'")).toBe(0);
+  });
+
   it("R1 writes one list at the settle time and nothing that pays or shows a rank", async () => {
     await cohort();
     at(SETTLE - 1); await settle();

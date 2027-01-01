@@ -41,10 +41,12 @@ export type WindowScore={id:number;from:number;to:number;heat:number;excluded:0|
 /** Cards per heat request. The Provider reads every receipt of each card inside one 5 s limit, so older cohorts ask for fewer. */
 export const HEAT_BATCH:Record<RankWindow,number>={day:200,week:50,month:20};
 /** Heat requests one maintenance run may send, and how long it may keep starting them. */
-export const HEAT_REQUESTS=10,HEAT_RUN_MS=30_000;
+const HEAT_REQUESTS=10;
+export const HEAT_RUN_MS=30_000;
 export type HeatBudget={left:number;until?:number};
-/** Where a cohort's scoring stands between runs: the request size that is working, and the cards that failed alone. */
-type HeatPlace={size:number;slow:number[]};
+/** Where a cohort's scoring stands between runs: the request size that is working, the cards the Provider answered as
+ * unfinished, and the cards that failed alone. Both lists are asked for after the rest, longest untried first. */
+type HeatPlace={size:number;unfinished:number[];slow:number[]};
 const heatPlaceKey=(window:RankWindow,period:string)=>`rank_fetch:${window}:${period}`;
 /**
  * Fetches heat for windows that have no stored score and stores each answer before the next request. A window the
@@ -60,14 +62,18 @@ export async function fetchWindowScores(env:Env,window:RankWindow,now:number,mis
  const same=(a:RequestWindow,e:RequestWindow)=>a.roleId===e.roleId&&Date.parse(a.from)===Date.parse(e.from)&&Date.parse(a.to)===Date.parse(e.to)&&a.formula===e.formula;
  const full=HEAT_BATCH[window];
  const saved=key?await env.DB.prepare('SELECT value FROM community_settings WHERE key=?').bind(key).first<string>('value'):null;
- const {size,slow}:HeatPlace=saved?JSON.parse(saved):{size:full,slow:[]};
+ const start:HeatPlace={size:full,unfinished:[],slow:[]};
+ const {size,unfinished,slow}:HeatPlace=saved?JSON.parse(saved):start;
  const requests=new Map(missing.map(m=>[m.r.id,m]));
- const late=slow.filter(id=>requests.has(id)),ready=missing.filter(m=>!late.includes(m.r.id));
- const chunks:ScoreRequest[][]=[];
- for(let i=0;i<ready.length;i+=size)chunks.push(ready.slice(i,i+size));
- chunks.push(...late.map(id=>[requests.get(id)!]));
- let failed:ScoreRequest[]|undefined;
- for(const chunk of chunks){
+ const take=(ids:number[])=>ids.flatMap(id=>{const m=requests.get(id);requests.delete(id);return m?[m]:[];});
+ const split=(cards:ScoreRequest[],by:number)=>Array.from({length:Math.ceil(cards.length/by)},(_,i)=>cards.slice(i*by,(i+1)*by));
+ const late=take(slow),again=take(unfinished),untried=[...requests.values()];
+ const chunks=[...split(untried,size).map(cards=>({cards,retry:false})),...split(again,size).map(cards=>({cards,retry:true})),...split(late,1).map(cards=>({cards,retry:false}))];
+ const open=new Set<number>(),scored=new Set<number>();
+ let failed:ScoreRequest[]|undefined,stalled=false;
+ for(const {cards:chunk,retry}of chunks){
+  // Still unfinished: one request per run is enough to notice when the Provider catches up.
+  if(retry&&stalled)continue;
   if(budget.left<=0||Date.now()>=(budget.until??Infinity))break;
   budget.left--;
   let scores:Awaited<ReturnType<typeof rankTransport.heats>>;
@@ -77,20 +83,24 @@ export async function fetchWindowScores(env:Env,window:RankWindow,now:number,mis
    const score=scores.find(s=>same(s,expected));
    if(!score&&scores.unavailable?.some(w=>same(w,expected)))completed.push({id:r.id,from:r.published_at,to,heat:0,excluded:1});
    else if(score?.complete===true&&Number.isSafeInteger(score.heat)&&score.heat>=0)completed.push({id:r.id,from:r.published_at,to,heat:score.heat,excluded:0});
+   else open.add(r.id);
   }
+  stalled||=completed.length<chunk.length;
   if(!completed.length)continue;
   const payload=JSON.stringify(completed);
   await (store?store(payload):env.DB.prepare(SCORE_INSERT).bind(window,now,payload).run());
-  completed.forEach(onScore);
+  for(const score of completed){scored.add(score.id);onScore(score);}
  }
  if(!key)return;
  const alone=failed?.length===1?failed[0].r.id:undefined;
+ const left=(cards:ScoreRequest[])=>cards.map(m=>m.r.id).filter(id=>!scored.has(id)&&!open.has(id)&&id!==alone);
  const place:HeatPlace={
   size:!failed?Math.min(full,size*2):alone===undefined?Math.ceil(failed.length/2):size,
-  slow:alone===undefined?late:[...late.filter(id=>id!==alone),alone],
+  unfinished:[...left(again),...open],
+  slow:alone===undefined?left(late):[...left(late),alone],
  };
  const value=JSON.stringify(place);
- if(value!==(saved??JSON.stringify({size:full,slow:[]})))await env.DB.prepare('INSERT INTO community_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at').bind(key,value,now).run();
+ if(value!==(saved??JSON.stringify(start)))await env.DB.prepare('INSERT INTO community_settings(key,value,updated_at) VALUES(?,?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=excluded.updated_at').bind(key,value,now).run();
 }
 type PayableAward={id:string;account_no:number;amount:number;attempted_at:number|null};
 /**
@@ -258,8 +268,8 @@ export async function rankMaintenance(env:Env,now=Date.now(),heatBatchBudget=HEA
  const budget:HeatBudget={left:Math.max(1,Math.min(HEAT_REQUESTS,Math.trunc(heatBatchBudget))),until:Date.now()+HEAT_RUN_MS};
  await capturePublications(env,now);
  // Without the original date we cannot even know which cohort is incomplete.
- // Hold rather than silently dropping an otherwise eligible entrant.
- if(await hasUnknownPublication(env)){await bumpOp(env.DB,'rank_settlement','day','pending');return;}
+ // Hold rather than silently dropping an otherwise eligible entrant; overdue boards are still counted below.
+ const held=await hasUnknownPublication(env);
  const settlements=(await env.DB.prepare('SELECT zone,window,period FROM rank_settlements').all<SettlementKey>()).results;
  const settled=new Set(settlements.map(settlementKey));
  const supplemented=new Set((await env.DB.prepare('SELECT zone,window,period FROM rank_settlement_supplements WHERE supplement_key=?').bind(PRE_LAUNCH_SUPPLEMENT_KEY).all<SettlementKey>()).results.map(settlementKey));
@@ -307,7 +317,7 @@ export async function rankMaintenance(env:Env,now=Date.now(),heatBatchBudget=HEA
     }
     dueJobs.push({window,period,entries,supplementZones:[]});continue;
    }
-   if(window==='month')continue;
+   if(window==='month'||held)continue;
    const preEntries=entries.filter(r=>r.published_at<RANK_PAYOUT_START);
    if(!preEntries.length||!entries.some(r=>r.published_at>=RANK_PAYOUT_START))continue;
    const supplementZones:RankZone[]=[];
@@ -322,6 +332,7 @@ export async function rankMaintenance(env:Env,now=Date.now(),heatBatchBudget=HEA
   }
  }
  for(const window of overdue)await bumpOp(env.DB,'rank_settlement',window,'overdue');
+ if(held){await bumpOp(env.DB,'rank_settlement','day','pending');return;}
  // Longest untried first; among those picked the short boards go first, so a large month leaves them their requests.
  const picked=dueJobs.sort((a,b)=>(attempts.get(`${a.window}:${a.period}`)??0)-(attempts.get(`${b.window}:${b.period}`)??0)).slice(0,3)
   .sort((a,b)=>RANK_WINDOWS.indexOf(a.window)-RANK_WINDOWS.indexOf(b.window));
