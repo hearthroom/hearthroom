@@ -10,7 +10,7 @@ const api = vi.hoisted(() => ({
   discardWorkshopChanges: vi.fn(), deleteWorkshop: vi.fn(), createWorkshop: vi.fn(), fetchWorkshopCards: vi.fn(),
 }));
 const dialogs = vi.hoisted(() => ({ confirmDialog: vi.fn(), confirmForm: vi.fn() }));
-const cards = vi.hoisted(() => ({ fetchCard: vi.fn() }));
+const cards = vi.hoisted(() => ({ fetchCard: vi.fn(), uploadImage: vi.fn() }));
 vi.mock("../src/lib/api", async (original) => ({ ...(await original<object>()), ...cards }));
 vi.mock("../src/lib/workshop", async (original) => ({ ...(await original<object>()), ...api }));
 vi.mock("../src/lib/confirm", async (original) => ({ ...(await original<object>()), ...dialogs }));
@@ -69,6 +69,15 @@ async function mountAt(path: string) {
 }
 const button = (sel: string) => document.querySelector<HTMLButtonElement>(sel);
 function type(el: HTMLInputElement | HTMLTextAreaElement, value: string) { el.value = value; el.dispatchEvent(new Event("input")); }
+const coverField = () => [...document.querySelectorAll<HTMLElement>(".field")].find((el) => el.querySelector("label")?.textContent?.includes(t("workshop.editor.cover")))!;
+const coverImage = () => coverField()?.querySelector<HTMLImageElement>(".frame img");
+async function uploadCover(url: string) {
+  cards.uploadImage.mockResolvedValueOnce(url);
+  const input = coverField().querySelector<HTMLInputElement>('input[type="file"]')!;
+  Object.defineProperty(input, "files", { value: [new File(["cover"], "cover.png", { type: "image/png" })], configurable: true });
+  input.dispatchEvent(new Event("change"));
+  await until(() => coverImage()?.getAttribute("src") === url);
+}
 
 it.each([["dlc", 5000, 5000], ["dlc", 5001, 5000], ["lorebook", 1501, 1500]] as const)("checks resident lore for %s with %i characters against %i", async (kind, used, max) => {
   api.fetchDraft.mockResolvedValue(makeDraft({ kind, worldbook: [entry("雪".repeat(1200)), entry("夜".repeat(used - 1200)), entry("不算".repeat(900), false)] }));
@@ -205,6 +214,29 @@ it("player extension: only basics, lorebook and sharing; saving never sends rege
 const noShare = { state: "private" as const, allowed: false, everAllowed: false, draftRevision: 3, generation: 0, new: false, hasUpdate: false, joinCount: 0 };
 const nonOwnerCard = { roleId: "r1", cardId: "100001", num: 100001, name: "雪國", ownerIsMe: false };
 
+it("replacing only the cover enables save, sends just the new cover, and shows it after reopening", async () => {
+  const original = makeDraft({ kind: "lorebook", card: nonOwnerCard, coverUrl: "https://img/old.png" });
+  api.fetchDraft.mockResolvedValue(original);
+  api.fetchMyWorkshops.mockResolvedValue({ items: [mineItem("live", { kind: "lorebook", coverUrl: "https://img/old.png" })] });
+  api.saveDraft.mockResolvedValue({ revision: 4, errors: [] });
+  await mountAt("/mine/workshops/w1/edit?section=basic");
+  expect(button("[data-save]")!.disabled).toBe(true);
+  await uploadCover("https://img/new.png");
+  expect(button("[data-save]")!.disabled).toBe(false);
+  button("[data-save]")!.click(); await settle();
+  expect(api.saveDraft).toHaveBeenCalledTimes(1);
+  const payload = api.saveDraft.mock.calls[0][3];
+  expect(payload.coverUrl).toBe("https://img/new.png");
+  expect(payload.name).toBe(original.name);
+  expect(payload.worldbook).toEqual(original.worldbook);
+  expect(button("[data-save]")!.disabled).toBe(true);
+
+  app!.unmount(); app = undefined; document.body.innerHTML = "";
+  api.fetchDraft.mockResolvedValue({ ...original, revision: 4, coverUrl: "https://img/new.png" });
+  await mountAt("/mine/workshops/w1/edit?section=basic");
+  expect(coverImage()?.getAttribute("src")).toBe("https://img/new.png");
+});
+
 it("asks before the first share and withdraws without leaving the draft", async () => {
   api.fetchDraft.mockResolvedValue(makeDraft({ kind: "lorebook", card: nonOwnerCard, playerShare: noShare }));
   api.fetchMyWorkshops.mockResolvedValue({ items: [mineItem("draft", { kind: "lorebook" })] });
@@ -279,6 +311,23 @@ it("new: creates for the card, moves to the edit URL, and the leave guard still 
   await router.push("/mine"); await settle();
   expect(dialogs.confirmDialog).toHaveBeenCalledTimes(1);
   expect(router.currentRoute.value.path).toBe("/mine/workshops/w1/edit");
+});
+
+it("new: uploading only a cover enables saving without changing anything else", async () => {
+  api.fetchWorkshopCards.mockResolvedValue({ items: [{ cardId: "100001", num: 100001, name: "雪國", author: { name: "原作者" }, roleId: "r1", allowNew: true }] });
+  api.createWorkshop.mockResolvedValue({ workshopId: "w1" });
+  const blank = makeDraft({ workshopId: "w1", revision: 1, kind: "lorebook", card: nonOwnerCard, name: "", summary: "", readme: "", coverUrl: "", worldbook: [], rating: null });
+  api.fetchDraft.mockResolvedValue(blank);
+  api.fetchMyWorkshops.mockResolvedValue({ items: [] });
+  api.saveDraft.mockResolvedValue({ revision: 2, errors: [] });
+  await mountAt("/mine/workshops/new?card=100001");
+  await until(() => Boolean(document.querySelector("#ws-name")));
+  expect(button("[data-save]")!.disabled).toBe(true);
+  await uploadCover("https://img/new.png");
+  expect(button("[data-save]")!.disabled).toBe(false);
+  button("[data-save]")!.click(); await settle();
+  expect(api.saveDraft).toHaveBeenCalledTimes(1);
+  expect(api.saveDraft.mock.calls[0][3]).toEqual(expect.objectContaining({ name: "", coverUrl: "https://img/new.png" }));
 });
 
 it("new: a card closed to extensions explains why and links back to the card", async () => {
