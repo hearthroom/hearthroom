@@ -3707,7 +3707,10 @@ it('keeps an image selected without a name, then provisions privately without tu
  await pickFile(imageField().querySelector('input[type=file]')!,png);
  expect(api.uploadImage).not.toHaveBeenCalled();
  expect(api.provisionRole).not.toHaveBeenCalled();
+ expect(imageField().textContent).toContain(i18n.global.t('editor.image.waiting'));
+ expect(btnIn(imageField(),i18n.global.t('editor.image.continueUpload')).disabled).toBe(true);
  await type($('#f-name'),'Pending image card');
+ expect(btnIn(imageField(),i18n.global.t('editor.image.continueUpload')).disabled).toBe(false);
  btnIn(imageField(),i18n.global.t('editor.image.continueUpload')).click();await flush();
  expect(api.provisionRole).toHaveBeenCalledTimes(1);
  const sent=api.provisionRole.mock.calls[0] as unknown as [Record<string,unknown>,string];

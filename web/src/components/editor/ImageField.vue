@@ -3,7 +3,7 @@
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import LibraryPicker from "./LibraryPicker.vue";
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   label: string;
   requiredLabel?: string;
   requiredHint?: string;
@@ -22,7 +22,7 @@ const props = defineProps<{
   generateLabel?: string;
   ready?: boolean;
   importedFile?: File | null;
-}>();
+}>(), { ready: true });
 
 const emit = defineEmits<{
   "update:modelValue": [string];

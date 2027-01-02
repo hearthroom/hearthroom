@@ -1,0 +1,11 @@
+{
+  "tier": "fix",
+  "audience": "authors",
+  "title": {
+    "zh-Hant": "編輯擴充時，橫式背景圖現在可以上傳並儲存了。",
+    "zh-Hans": "编辑扩展包时，横版背景图现在可以上传并保存了。",
+    "en": "You can now upload and save a wide cover image while editing an extension.",
+    "ja": "拡張パックを編集するとき、横長の背景画像をアップロードして保存できるようになりました。",
+    "ko": "확장팩을 편집할 때 가로 배경 이미지를 올리고 저장할 수 있어요."
+  }
+}
