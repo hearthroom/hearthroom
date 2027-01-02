@@ -444,6 +444,10 @@ async function onPickImage(file: File, ok: (url: string) => void, fail: (message
     fail(message(err, "state.uploadFailed"));
   }
 }
+function onAdoptImage(_imageId: string, ok: (url: string) => void, fail: (message: string) => void, url?: string) {
+  if (url) ok(url);
+  else fail(t("state.uploadFailed"));
+}
 
 const ratingShown = computed(() => {
   const d = draft.value;
@@ -643,7 +647,7 @@ watch(error, async (text) => {
             <FieldText id="ws-summary" v-model="draft.summary" :label="$t('workshop.editor.summary')" required :rows="2" />
             <ImageField v-model="draft.coverUrl" :label="$t('workshop.editor.cover')" :hint="$t('workshop.editor.cover.hint')"
                         :pick-label="$t('editor.image.pick')" :clear-label="$t('editor.image.clear')" :library-label="$t('editor.image.library')"
-                        :uploading="$t('editor.image.uploading')" ratio="wide" @pick="onPickImage" />
+                        :uploading="$t('editor.image.uploading')" ratio="wide" :library-copy="false" @pick="onPickImage" @adopt="onAdoptImage" />
             <div class="field ws-ed__rating" data-rating>
               <label>{{ $t("workshop.editor.rating") }}</label>
               <div class="ws-ed__rating-row">

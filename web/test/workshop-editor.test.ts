@@ -10,7 +10,7 @@ const api = vi.hoisted(() => ({
   discardWorkshopChanges: vi.fn(), deleteWorkshop: vi.fn(), createWorkshop: vi.fn(), fetchWorkshopCards: vi.fn(),
 }));
 const dialogs = vi.hoisted(() => ({ confirmDialog: vi.fn(), confirmForm: vi.fn() }));
-const cards = vi.hoisted(() => ({ fetchCard: vi.fn(), uploadImage: vi.fn() }));
+const cards = vi.hoisted(() => ({ fetchCard: vi.fn(), uploadImage: vi.fn(), fetchLibraryFolders: vi.fn(), fetchLibraryImages: vi.fn() }));
 vi.mock("../src/lib/api", async (original) => ({ ...(await original<object>()), ...cards }));
 vi.mock("../src/lib/workshop", async (original) => ({ ...(await original<object>()), ...api }));
 vi.mock("../src/lib/confirm", async (original) => ({ ...(await original<object>()), ...dialogs }));
@@ -235,6 +235,30 @@ it("replacing only the cover enables save, sends just the new cover, and shows i
   api.fetchDraft.mockResolvedValue({ ...original, revision: 4, coverUrl: "https://img/new.png" });
   await mountAt("/mine/workshops/w1/edit?section=basic");
   expect(coverImage()?.getAttribute("src")).toBe("https://img/new.png");
+});
+
+it("picks an existing library image as the cover without copying it or getting stuck", async () => {
+  const original = makeDraft({ kind: "lorebook", card: nonOwnerCard, coverUrl: "https://img/old.png" });
+  api.fetchDraft.mockResolvedValue(original);
+  api.fetchMyWorkshops.mockResolvedValue({ items: [mineItem("live", { kind: "lorebook", coverUrl: "https://img/old.png" })] });
+  api.saveDraft.mockResolvedValue({ revision: 4, errors: [] });
+  cards.fetchLibraryFolders.mockResolvedValue([]);
+  cards.fetchLibraryImages.mockResolvedValue({
+    items: [{ id: 11, imageUrl: "https://img/lib.png", kind: "image", byteSize: 10, pixelWidth: 512, pixelHeight: 768, createTime: "" }],
+    total: 1, quota: 10, usedBytes: 10, byteQuota: 100, libraryPrefix: "",
+  });
+  await mountAt("/mine/workshops/w1/edit?section=basic");
+  const library = [...coverField().querySelectorAll<HTMLButtonElement>("button")].find((el) => el.textContent?.trim() === t("editor.image.library"))!;
+  library.click(); await settle();
+  await until(() => Boolean(document.querySelector(".lp .tile__pick")));
+  expect(document.body.textContent).not.toContain(t("editor.image.libraryCopyNote"));
+  document.querySelector<HTMLButtonElement>(".lp .tile__pick")!.click();
+  await until(() => coverImage()?.getAttribute("src") === "https://img/lib.png");
+  expect(coverField().querySelector(".frame")?.classList.contains("frame--busy")).toBe(false);
+  expect(button("[data-save]")!.disabled).toBe(false);
+  button("[data-save]")!.click(); await settle();
+  expect(api.saveDraft).toHaveBeenCalledTimes(1);
+  expect(api.saveDraft.mock.calls[0][3].coverUrl).toBe("https://img/lib.png");
 });
 
 it("asks before the first share and withdraws without leaving the draft", async () => {

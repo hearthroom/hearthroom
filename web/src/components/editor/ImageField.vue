@@ -18,16 +18,18 @@ const props = withDefaults(defineProps<{
   /** 畫出中央 75%×75% 的安全區虛線：背景在舞台用 cover 裁邊，重要元素要放在這裡面。 */
   safeZone?: boolean;
   libraryLabel: string;
+  /** 資源庫選圖時是否顯示會複製一份的提示；直接引用圖庫的欄位（擴充封面）不顯示。 */
+  libraryCopy?: boolean;
   /** 有給才出現「生成」：用登入身分生圖，對話框與存放位置由編輯器管。 */
   generateLabel?: string;
   ready?: boolean;
   importedFile?: File | null;
-}>(), { ready: true });
+}>(), { ready: true, libraryCopy: true });
 
 const emit = defineEmits<{
   "update:modelValue": [string];
   pick: [File, (url: string) => void, (message: string, kind?: "retry" | "gone" | "stale" | "invalid") => void];
-  adopt: [string, (url: string) => void, (message: string, kind?: "retry" | "gone" | "stale" | "invalid") => void];
+  adopt: [string, (url: string) => void, (message: string, kind?: "retry" | "gone" | "stale" | "invalid") => void, string];
   needsName: [];
   pending: [boolean];
   busy: [boolean];
@@ -41,6 +43,7 @@ const error = ref("");
 const dragging = ref(false);
 const selected = ref<File | null>(null);
 const selectedAsset = ref("");
+const selectedAssetUrl = ref("");
 const preview = ref("");
 const failureKind = ref<"retry" | "gone" | "stale" | "invalid" | null>(null);
 const hasPending = computed(() => Boolean(selected.value || selectedAsset.value));
@@ -49,7 +52,7 @@ const canUpload = computed(() => props.ready !== false);
 watch(hasPending, value => emit("pending", value));
 function clearSelection() {
   if (selected.value && preview.value) URL.revokeObjectURL(preview.value);
-  selected.value = null; selectedAsset.value = ""; preview.value = "";
+  selected.value = null; selectedAsset.value = ""; selectedAssetUrl.value = ""; preview.value = "";
   error.value = ""; failureKind.value = null;
 }
 onBeforeUnmount(() => { clearSelection(); emit("pending", false); });
@@ -79,7 +82,7 @@ function pick(file: File) {
   send();
 }
 function pickedLibrary(url: string, id: string) {
-  clearSelection(); selectedAsset.value = id; preview.value = url; send();
+  clearSelection(); selectedAsset.value = id; selectedAssetUrl.value = url; preview.value = url; send();
 }
 function send() {
   if (busy.value || !hasPending.value || !canUpload.value) return;
@@ -89,11 +92,11 @@ function send() {
     error.value = message; failureKind.value = kind; busy.value = false;
     if (kind === "gone") {
       if (selected.value && preview.value) URL.revokeObjectURL(preview.value);
-      selected.value = null; selectedAsset.value = ""; preview.value = "";
+      selected.value = null; selectedAsset.value = ""; selectedAssetUrl.value = ""; preview.value = "";
     }
   };
   if (selected.value) emit("pick", selected.value, ok, fail);
-  else emit("adopt", selectedAsset.value, ok, fail);
+  else emit("adopt", selectedAsset.value, ok, fail, selectedAssetUrl.value);
 }
 function requestLibrary() { if (!canUpload.value) emit("needsName"); else picking.value = true; }
 function requestGenerate() { if (!canUpload.value) emit("needsName"); else emit("generate"); }
@@ -145,7 +148,7 @@ watch(() => props.importedFile, file => { if (file) pick(file); }, { immediate: 
       </div>
     </div>
     <input ref="input" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="sr-only" @change="choose" />
-    <LibraryPicker v-if="picking" card-copy @pick="pickedLibrary" @close="picking = false" />
+    <LibraryPicker v-if="picking" :card-copy="libraryCopy" @pick="pickedLibrary" @close="picking = false" />
   </div>
 </template>
 
